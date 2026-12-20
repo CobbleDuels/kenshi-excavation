@@ -4,7 +4,9 @@ using Meitou.Data.Gameplay;
 using Meitou.Simulation;
 using Meitou.Simulation.Ai;
 using Meitou.Data.Gameplay.Ai;
+using Meitou.Data.Characters;
 using Meitou.Simulation.Construction;
+using Meitou.Simulation.Items;
 using Meitou.Simulation.Movement;
 using Meitou.Simulation.Population;
 
@@ -37,8 +39,9 @@ static class Residents
         "11624-Dialogue (10).mod", "1083-gamedata.base", "defaultEmpireFactionSID", "51646-Dialogue.mod", "56777-Dialogue.mod", "18000-gamedata.base",
         "1233-gamedata.base", "1088-gamedata.base", "18891-rebirth.mod", "41162-Dialogue.mod", "48814-Dialogue.mod", "58229-Dialogue.mod", "49377-rebirth.mod",
     ];
-    static readonly string[] Beasts = ["wolf", "spider", "skimmer", "gorillo", "beak", "crab", "bat", "raptor"];
+    // Squads the map's own events use, or too big for a cave. Only a veto: a name that says nothing is judged by its data.
     static readonly string[] NotInCaves = ["caravan", "lost", "escape", "solo skeleton", "invasion", "dead", "alive", "broken", "override", "diaspora", "weakened", "robot", "massive", "elder", "mega"];
+    static readonly string[] TooBig = ["massive", "levi", "army"];
 
     const string Campfire = "16848-nodes_otto1.mod", Bed = "16845-nodes_otto1.mod", Chest = "3466-otto.mod", Torch = "5437-new_furniture_otto.mod", LargeTorch = "44905-rebirth.mod", Cage = "1783-gamedata.base",
         Boxes = "5193-TwoStorey.mod", Throne = "56107-Newwworld.mod", Barrels = "896-gamedata.base";
@@ -64,7 +67,7 @@ static class Residents
         "1359-gamedata.base", // advanced first aid kit
     ];
 
-    readonly record struct Crew(string Model, string Faction);
+    readonly record struct Crew(string Model, string Faction, int Weight = 1);
 
     /// Who comes to take an empty cave. FromOutside: appears there and walks in; without it they are already inside. Occupied: the player lives in it.
     public readonly record struct Wave(Vector2? FromOutside, int Owner);
@@ -74,15 +77,16 @@ static class Residents
     {
         string owner = data.Db.Find(data.FactionId(faction) ?? "")?.Name ?? "Somebody";
         if (data.Db.Find(model) is not { } crew || crew.GetReferences("squad").Count + crew.GetReferences("leader").Count > 0) return (owner, false);
-        string? animal = crew.GetReferences("animals").Select(a => data.Db.Find(a.TargetStringId)?.Name).FirstOrDefault(n => !string.IsNullOrEmpty(n));
+        string? animal = crew.GetReferences("animals").Concat(crew.GetReferences("animals2"))
+            .Select(a => data.Db.Find(a.TargetStringId)?.Name).FirstOrDefault(n => !string.IsNullOrEmpty(n));
         if (animal is not null && !animal.EndsWith('s')) animal += "s";
         return (animal ?? owner, animal is not null);
     }
 
-    public static string FactionOf(PopulationData data, string name) => Bandits.Concat(Major).FirstOrDefault(f => data.Db.Find(f)?.Name == name) ?? "";
+    public static string FactionOf(PopulationData data, string name) => data.Factions.FirstOrDefault(f => f.Name == name)?.Id ?? "";
 
     /// Bandits don't say thanks for a cleared cave.
-    public static bool HasTowns(string faction) => Towns.Contains(faction);
+    public static bool PrefersTown(string faction) => Towns.Contains(faction);
 
     /// false while the cave floor can't be walked on yet.
     public static bool Settle(World world, Cave cave, string mod, Wave? wave = null)
@@ -91,12 +95,12 @@ static class Residents
         if (!Array.TrueForAll(rooms, s => world.Walkability.IsWalkable(s.X, s.Z, s.Y))) return false;
         if (world.SystemOf<PopulationSystem>() is not { } population || world.SystemOf<ConstructionSystem>() is not { } digs) return true;
 
-        var data = population._data;
+        var data = population.Data;
         var r = new Random(unchecked(cave.Seed + (wave is null ? 0 : 104729 * (cave.Waves + 1))));
         var radii = cave.Radii;
         int deep = Enumerable.Range(0, rooms.Length).MaxBy(i => Vector2.DistanceSquared(Planned(rooms[i]), cave.Mouth));
         int largest = Enumerable.Range(0, rooms.Length).MaxBy(i => radii[i]);
-        var (beasts, people, camp) = OfRegion(data, cave.Mouth);
+        var (beasts, people, camp) = OfRegion(data, cave.Mouth, world);
         if (wave is { } incoming)
         {
             Arrive(incoming);
@@ -107,14 +111,14 @@ static class Residents
         switch (cave.Kind)
         {
             case CaveKind.Den:
-                var animal = beasts.Count > 0 ? beasts[r.Next(beasts.Count)] : new(RobotSpiders, AncientMachines);
+                var animal = Pick(beasts, t => t.Weight, new(RobotSpiders, AncientMachines));
                 MoveIn(animal, deep, r.Next(3, 7), AttackAll, false);
                 if (rooms.Length > 2) MoveIn(animal, 1 + r.Next(rooms.Length - 1), r.Next(1, 4), AttackAll, true);
                 break;
 
             case CaveKind.Hideout:
             {
-                var crew = PickKind(Bandits, PickKind(Major, new(DustBandits, DustFaction)));
+                var crew = PickKind(large: false, new(DustBandits, DustFaction));
                 MoveIn(crew, largest, r.Next(4, 8), BehaviorOf(crew), false);
                 MoveIn(crew, largest, 2, BehaviorOf(crew), true);
                 SetUpCamp(crew.Faction, largest, r.Next(2, 4), false);
@@ -123,7 +127,7 @@ static class Residents
 
             case CaveKind.Base:
             {
-                var crew = PickKind(Major, PickKind(Bandits, new(DustBandits, DustFaction)));
+                var crew = PickKind(large: true, new(DustBandits, DustFaction));
                 string style = BehaviorOf(crew);
                 MoveIn(crew, largest, 8, style, false);
                 for (int i = 0; i < 3; i++) MoveIn(crew, i == 0 ? 0 : largest, r.Next(3, 6), style, true);
@@ -142,70 +146,62 @@ static class Residents
                 break;
         }
 
-        bool inhabited = cave.Kind is CaveKind.Hideout or CaveKind.Base;
-        for (int i = 0; i < rooms.Length; i++)
-            for (int n = r.Next(1, inhabited ? 6 : 3); n > 0; n--)
-            {
-                var (item, limit) = Common[r.Next(Common.Length)];
-                DropItems(item, r.Next(1, limit + 1), rooms[i], radii[i] * 0.5f);
-            }
-        for (int n = cave.Kind is CaveKind.Ruin or CaveKind.Base ? 4 : 1; n > 0; n--)
-            DropItems(Rare[r.Next(Rare.Length)], 1, n > 1 ? rooms[largest] : cave.DeadEnd, n > 1 ? radii[largest] * 0.6f : 6);
+        cave.LootWave = 0;
         return true;
 
         // Ancient robots don't come back; otherwise the size of the cave favors whoever fits it, and always people or animals of this region.
         void Arrive(Wave incoming)
         {
-            beasts.RemoveAll(f => f.Faction == AncientMachines || data.Db.Find(f.Model)?.Name.Contains("lone", StringComparison.OrdinalIgnoreCase) == true);
+            beasts.RemoveAll(f => f.Faction == AncientMachines);
             if (incoming.Owner >= 0)
                 people.RemoveAll(crew => data.Relations.IsTacticalAlly(data.FactionIndex(crew.Faction), incoming.Owner));
             // A rival, not reinforcements: whoever contests it is always someone else.
             if (cave.Groups.Count > 0)
             {
-                beasts.RemoveAll(f => Name(data, f.Model, data.FactionIndex(f.Faction)).Name == cave.Who);
-                people.RemoveAll(g => Name(data, g.Model, data.FactionIndex(g.Faction)).Name == cave.Who);
+                var residents = cave.Groups.Select(g => world.Platoons.FindByTag(mod, g.Tag)).OfType<Meitou.Simulation.Factions.Platoon>().ToArray();
+                beasts.RemoveAll(t => residents.Any(p => p.TemplateId == t.Model));
+                people.RemoveAll(t => residents.Any(p => p.Faction == data.FactionIndex(t.Faction)));
             }
             bool contested = cave.Groups.Count > 0;
             var (animal, majors) = cave.Kind switch { CaveKind.Den => (60, 8), CaveKind.Empty => (50, 10), CaveKind.Hideout => (30, 15), CaveKind.Ruin => (35, 25), _ => (20, 50) };
             int random = r.Next(100);
             Crew none = default;
-            var crew = random < animal && beasts.Count > 0 ? beasts[r.Next(beasts.Count)]
-                : random >= 100 - majors ? PickKind(Major, PickKind(Bandits, none)) : PickKind(Bandits, PickKind(Major, none));
+            var crew = random < animal && beasts.Count > 0 ? Pick(beasts, t => t.Weight, none) : PickKind(random >= 100 - majors, none);
             if (crew.Model is null)
             {
                 if (beasts.Count == 0) return;
-                crew = beasts[r.Next(beasts.Count)];
+                crew = Pick(beasts, t => t.Weight, none);
             }
             bool beast = beasts.Contains(crew), large = cave.Kind == CaveKind.Base;
             string style = beast || contested || incoming.Owner >= 0 ? AttackAll : BehaviorOf(crew);
+            int before = cave.Groups.Count;
             MoveIn(crew, largest, large ? 8 : beast ? r.Next(3, 7) : r.Next(4, 8), style, false);
             MoveIn(crew, largest, r.Next(2, 4), style, true);
             if (large && !beast)
                 for (int i = 0; i < rooms.Length; i++)
                     if (i != largest) MoveIn(crew, i, r.Next(2, 5), style, i % 2 == 0);
-            if (incoming.FromOutside is not null || cave.Groups.Count == 0) return; // with the player around, nothing appears out of nowhere
+            if (incoming.FromOutside is not null || cave.Groups.Count == before) return; // with the player around, nothing appears out of nowhere
             if (!beast && !cave.Furnished)
             {
                 SetUpCamp(crew.Faction, largest, r.Next(2, 4), false);
                 cave.Furnished = true;
             }
-            // What they brought, or what is left of the people they caught.
-            for (int i = 0; i < rooms.Length; i++)
-                if (r.Next(3) > 0)
-                {
-                    var (item, limit) = Common[r.Next(Common.Length)];
-                    DropItems(item, r.Next(1, limit + 1), rooms[i], radii[i] * 0.5f);
-                }
-            if (r.Next(large ? 2 : 5) == 0) DropItems(Rare[r.Next(Rare.Length)], 1, rooms[largest], radii[largest] * 0.6f);
+            cave.LootWave = cave.Waves + 1;
         }
 
         // Bandits and hostile factions attack whoever comes in; the others only enemies.
-        string BehaviorOf(Crew crew) => data.Db.Find(crew.Faction)?.GetInt("default relation") < 0 || Bandits.Contains(crew.Faction) ? AttackAll : AttackEnemies;
+        string BehaviorOf(Crew crew) => IsBandit(data, crew.Faction) ? AttackAll : AttackEnemies;
 
-        Crew PickKind(HashSet<string> factions, Crew fallback)
+        Crew PickKind(bool large, Crew fallback) =>
+            Pick(people, t => t.Weight * ((large ? Major : Bandits).Contains(t.Faction)
+                || (large ? RoleOf(data, t.Faction) == FundamentalType.Military : IsBandit(data, t.Faction)) ? 3 : 1), fallback);
+
+        Crew Pick(List<Crew> candidates, Func<Crew, int> weight, Crew fallback)
         {
-            var locals = people.FindAll(t => factions.Contains(t.Faction));
-            return locals.Count > 0 ? locals[r.Next(locals.Count)] : fallback;
+            int draw = r.Next(candidates.Sum(weight));
+            foreach (var crew in candidates)
+                if ((draw -= weight(crew)) < 0) return crew;
+            return fallback;
         }
 
         void MoveIn(Crew crew, int room, int count, string behavior, bool patrols)
@@ -270,22 +266,82 @@ static class Residents
         {
             if (cave.Clearance(spot.X, spot.Y) < clearance || digs.Data(piece) is not { } plan) return;
             var place = new Vector3(spot.X, cave.FloorAt(spot.X, spot.Y), spot.Y);
-            digs.NewSite(world, new PlannedBuilding(piece, place, Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin)), plan, true, data.FactionIndex(faction),
+            var site = digs.NewSite(world, new PlannedBuilding(piece, place, Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin)), plan, true, data.FactionIndex(faction),
                 assignTown: false, townBuilt: true);
-            world.Buildings.Touch();
+            cave.Furniture.Add(site.Id);
         }
+    }
+
+    /// Stock a cave when it is visited, with room left in the world's loose-item limit for ordinary drops.
+    public static void LeaveLoot(World world, Cave cave, PopulationData data, string mod)
+    {
+        if (cave.LootWave is not { } wave) return;
+        var ground = world.GroundItems;
+        if (ground.All.Any(i => i.Item.TagOf(mod) == cave.Id && cave.InPlan(i.Position.X, i.Position.Z))) return;
+        int free = ground.Limit - ground.All.Count(i => i.Item.Saved is null && i.Slot is null && i.Camp is null);
+        int budget = Math.Min(12, free - Math.Max(1, ground.Limit / 8));
+        if (budget < 1) return;
+        cave.LootWave = null;
+        var r = new Random(unchecked(cave.Seed * 17 + 104729 * wave));
+        var rooms = cave.Rooms;
+        var radii = cave.Radii;
+        int largest = Enumerable.Range(0, rooms.Length).MaxBy(i => radii[i]);
+        bool rich = cave.Kind is CaveKind.Ruin or CaveKind.Base;
+        if (wave == 0 || r.Next(rich ? 2 : 5) == 0)
+            DropItems(Rare[r.Next(Rare.Length)], 1, cave.DeadEnd, 6);
+        for (int i = 0; i < rooms.Length && budget > 0; i++)
+        {
+            if (wave > 0 && r.Next(3) == 0) continue;
+            for (int n = wave > 0 ? 1 : r.Next(1, cave.Kind is CaveKind.Hideout or CaveKind.Base ? 6 : 3); n > 0 && budget > 0; n--)
+            {
+                var (item, limit) = Common[r.Next(Common.Length)];
+                DropItems(item, r.Next(1, limit + 1), rooms[i], radii[i] * 0.5f);
+            }
+        }
+        if (wave == 0 && rich)
+            for (int n = 0; n < 3 && budget > 0; n++)
+                DropItems(Rare[r.Next(Rare.Length)], 1, rooms[largest], radii[largest] * 0.6f);
 
         void DropItems(string item, int count, Vector3 spot, float radius)
         {
             if (data.Items.Create(item, count) is not { } stack) return;
+            stack.SetTag(mod, cave.Id);
             if (item == Pickaxe.Item) stack.Charges = stack.MaxCharges * (0.2f + 0.5f * r.NextSingle()); // abandoned, already used
             var p = Planned(spot) + Toward(r.NextSingle() * MathF.Tau) * r.NextSingle() * radius;
-            world.GroundItems.Place(stack, new(p.X, cave.FloorAt(p.X, p.Y), p.Y), r.NextSingle() * MathF.Tau, null, -1);
+            ground.Place(stack, new(p.X, cave.FloorAt(p.X, p.Y), p.Y), r.NextSingle() * MathF.Tau, null, -1);
+            budget--;
         }
     }
 
+    static readonly HashSet<string> CaveFurniture =
+    [
+        Campfire, Bed, Chest, Torch, LargeTorch, Cage, Boxes, Throne, Barrels, LargeTent,
+        AncientHouse, Machine, RobotBed, Refinery, AncientCrate, .. Tents,
+    ];
+
+    internal static BuildSite[] FurnitureIn(World world, Cave cave)
+    {
+        var exact = cave.Furniture.ToHashSet(StringComparer.Ordinal);
+        var legacy = CaveFurniture;
+        if (cave.LegacyFurniture && world.SystemOf<PopulationSystem>() is { Data: var data })
+            legacy = [.. CaveFurniture, .. OfRegion(data, cave.Mouth).Camp.Values.SelectMany(items => items)];
+        return [.. world.Buildings.All.Where(site =>
+        {
+            if (!site.TownBuilt || world.Players.Of(site.Owner) is not null) return false;
+            if (exact.Contains(site.Id)) return true;
+            var p = site.Position;
+            return cave.LegacyFurniture && site.LevelPlacement is null && site.Parent is null && legacy.Contains(site.Record)
+                && cave.InPlan(p.X, p.Z) && MathF.Abs(p.Y - cave.FloorAt(p.X, p.Z)) < 1;
+        })];
+    }
+
     /// The animals, the armed groups and the camp furniture of the region, taken from the game's data.
-    static (List<Crew> Beasts, List<Crew> People, Dictionary<string, string[]> Camp) OfRegion(PopulationData data, Vector2 spot)
+    static FundamentalType RoleOf(PopulationData data, string faction) =>
+        (FundamentalType)(data.Db.Find(faction)?.GetInt("fundamental type") ?? 0);
+
+    static bool IsBandit(PopulationData data, string faction) => RoleOf(data, faction) == FundamentalType.Bandit || Bandits.Contains(faction);
+
+    static (List<Crew> Beasts, List<Crew> People, Dictionary<string, string[]> Camp) OfRegion(PopulationData data, Vector2 spot, World? world = null)
     {
         List<Crew> beasts = [], people = [];
         var furniture = new Dictionary<string, string[]>();
@@ -299,6 +355,8 @@ static class Residents
             foreach (var resident in place.GetReferences("roaming squads")) Look(resident.TargetStringId, owner);
         }
         foreach (var wanderer in region.GetReferences("homeless spawns")) Look(wanderer.TargetStringId, null);
+        // Grazing animals only where nothing hunts.
+        if (beasts.Exists(b => b.Weight > 1)) beasts.RemoveAll(b => b.Weight == 1);
         return (beasts, people, furniture);
 
         void Look(string model, string? owner)
@@ -306,13 +364,24 @@ static class Residents
             if (data.Db.Find(model) is not { Type: FcsRecordType.SquadTemplate } crew) return;
             string name = crew.Name.ToLowerInvariant();
             string faction = crew.GetReferences("faction").Select(f => f.TargetStringId).LastOrDefault() ?? owner ?? Savages;
-            bool members = crew.GetReferences("squad").Count + crew.GetReferences("leader").Count > 0;
+            int index = data.FactionIndex(faction);
+            if (index < 0 || faction == FactionData.PlayerId || world is not null && data.IsPlayerFaction(world, index)) return;
+            var template = SquadTemplate.From(crew);
+            var role = RoleOf(data, faction);
+            if (template.IsTrader || template.Vendors.Count > 0 || role == FundamentalType.Trader
+                || template.AiPackages.Any(p => data.Ai.Package(p.Id) is { } a && PackageClasses.Of(a.Signal) == PackageClass.WanderingTrader)) return;
+            bool members = crew.GetReferences("squad").Count + crew.GetReferences("leader").Count + crew.GetReferences("squad2").Count > 0;
+            bool hostile = world is not null && data.PlayerFactionsOf(world).Any(player => data.Relations.IsHostile(index, player));
             if (!members)
             {
-                bool robot = faction == AncientMachines;
-                if (crew.GetReferences("animals").Count > 0 && (robot || Array.Exists(Beasts, name.Contains)) && !name.Contains("massive") && !name.Contains("levi") && !name.Contains("army")) beasts.Add(new(model, faction));
+                var animals = template.Animals.Concat(template.Animals2).Select(a => data.Db.Find(a.Id))
+                    .Where(a => a is { Type: FcsRecordType.AnimalCharacter } && CharacterAppearance.AnimalRaceId(a) is { } race
+                        && data.Db.Find(race) is { Type: FcsRecordType.Race }).ToArray();
+                if (animals.Length > 0 && !Array.Exists(TooBig, name.Contains)) beasts.Add(new(model, faction, hostile || animals.Any(a => a!.GetReferences("weapon").Count > 0) ? 3 : 1));
             }
-            else if ((Bandits.Contains(faction) || Major.Contains(faction)) && !Array.Exists(NotInCaves, name.Contains)) people.Add(new(model, faction));
+            else if (!Array.Exists(NotInCaves, name.Contains) && (hostile || IsBandit(data, faction) || Major.Contains(faction)
+                || role is FundamentalType.Military or FundamentalType.Slaver or FundamentalType.Adventurer))
+                people.Add(new(model, faction, hostile ? 3 : 1));
         }
     }
 

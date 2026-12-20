@@ -2,7 +2,7 @@
   "id": "excavation",
   "version": "1.3.0",
   "apiVersion": 9,
-  "gameVersion": ">=0.39.0",
+  "gameVersion": ">=0.39.0 <0.40.0",
   "assemblies": ["Excavation.dll"],
   "entry": "Excavation.Excavation"
 }

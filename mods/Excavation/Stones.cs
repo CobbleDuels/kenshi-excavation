@@ -18,7 +18,7 @@ static class Stones
     public static void Install(ModContext c, Func<DigView[]> digs)
     {
         _digs = digs;
-        c.Harmony.Patch(AccessTools.Method(typeof(ZoneGeometryGatherer), "AddFoliageObstacle"), prefix: new(typeof(Stones), nameof(Stays)));
+        Hooks.Patch(c, typeof(ZoneGeometryGatherer), "AddFoliageObstacle", prefix: new(typeof(Stones), nameof(Stays)));
     }
 
     static bool Stays(ZoneGeometryGatherer __instance, FoliageObstacles.FoliageObstacle o)

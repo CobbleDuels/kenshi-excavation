@@ -26,9 +26,10 @@ public static class CaveView
     const string Prefix = "excavation|", OpenSky = "-outside.mesh", OutsideStone = "-stone-outside.mesh";
 
     static readonly TerrainEditLayer Layer = new(); // the terrain patches, minus the tunnels
-    static readonly FieldInfo Edits = AccessTools.Field(typeof(TerrainHeightmap), "<Edits>k__BackingField");
+    static readonly FieldInfo? Edits = AccessTools.Field(typeof(TerrainHeightmap), "<Edits>k__BackingField");
+    static bool _drawCavities;
     static readonly string Root = Path.Combine(Path.GetTempPath(), "excavation-mod"), Folder = Path.Combine(Root, Environment.ProcessId.ToString()); // one per running game
-    static readonly FieldInfo Host = AccessTools.GetDeclaredFields(typeof(CameraSync)).Single(f => f.FieldType == typeof(GameHost));
+    static readonly FieldInfo? Host = Hooks.UniqueField(typeof(CameraSync), typeof(GameHost));
     const int LoadingFrames = 600; // at most
     static readonly Vector2[] Sides = [new(5, 0), new(-5, 0), new(0, 5), new(0, -5)];
 
@@ -74,31 +75,40 @@ public static class CaveView
                 try { Directory.Delete(stale, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // left for next time
         Directory.CreateDirectory(Folder);
 
-        c.Harmony.Patch(AccessTools.Method(typeof(TerrainStreamer), "FollowPatches"), prefix: new(typeof(CaveView), nameof(SwapLayer)));
-        c.Harmony.Patch(AccessTools.Method(typeof(WorldObjectRenderer), "InteriorMasks"), postfix: new(typeof(CaveView), nameof(CutHoles)));
-        c.Harmony.Patch(AccessTools.Method(typeof(InteriorMaskRenderer), "HoldsEye"), prefix: new(typeof(CaveView), nameof(EyeInside)));
-        c.Harmony.Patch(AccessTools.Method(typeof(MaterialResolver), "Candidates"), postfix: new(typeof(CaveView), nameof(ApplyTexture)));
+        if (Edits?.FieldType != typeof(TerrainEditLayer)
+            || AccessTools.Field(typeof(TerrainStreamer), "_terrain")?.FieldType != typeof(TerrainRenderer)
+            || AccessTools.Field(typeof(TerrainStreamer), "_map")?.FieldType != typeof(TerrainHeightmap)
+            || AccessTools.Field(typeof(ModTerrain), "_host")?.FieldType != typeof(ModTerrainHost))
+            c.Log("Disabled cavity rendering: a required terrain field is unavailable.");
+        else _drawCavities = Hooks.Patch(c, typeof(TerrainStreamer), "FollowPatches", prefix: new(typeof(CaveView), nameof(SwapLayer)));
+        if (!_drawCavities) return;
+        Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorMasks", postfix: new(typeof(CaveView), nameof(CutHoles)));
+        Hooks.Patch(c, typeof(InteriorMaskRenderer), "HoldsEye", prefix: new(typeof(CaveView), nameof(EyeInside)));
+        Hooks.Patch(c, typeof(MaterialResolver), "Candidates", postfix: new(typeof(CaveView), nameof(ApplyTexture)));
         // Indoor light from the game itself, with no lamps beyond those the characters carry.
-        c.Harmony.Patch(AccessTools.Method(typeof(WorldObjectRenderer), "IndoorFurniture"), postfix: new(typeof(CaveView), nameof(RockInside)));
-        c.Harmony.Patch(AccessTools.Method(typeof(WorldObjectRenderer), "InteriorAt", [typeof(Vector3), typeof(WorldObjectRenderer.InteriorMemo).MakeByRefType()]),
-            postfix: new(typeof(CaveView), nameof(CharacterInside)));
-        c.Harmony.Patch(AccessTools.Method(typeof(WorldObjectRenderer), "AppearWeight"), postfix: new(typeof(CaveView), nameof(NoFade)));
-        c.Harmony.Patch(AccessTools.Method(typeof(CharacterRenderer), "CollectLamps"), postfix: new(typeof(CaveView), nameof(LightLanterns)));
-        c.Harmony.Patch(AccessTools.GetDeclaredMethods(typeof(IkGround)).Single(m => m.Name == nameof(IkGround.Sample) && m.GetParameters().Length == 8), postfix: new(typeof(CaveView), nameof(FeetOnFloor)));
-        c.Harmony.Patch(AccessTools.GetDeclaredConstructors(typeof(PlayerInterface), searchForStatic: false).Single(), prefix: new(typeof(CaveView), nameof(PlayerGround)));
-        c.Harmony.Patch(AccessTools.Method(typeof(GameHost), "ActiveGround"), postfix: new(typeof(CaveView), nameof(GameGround)));
-        c.Harmony.Patch(AccessTools.Method(typeof(WorldPicking), nameof(WorldPicking.GroundHit)), prefix: new(typeof(CaveView), nameof(ClickGround)));
-        c.Harmony.Patch(AccessTools.Method(typeof(CameraRig), nameof(CameraRig.GroundAt), [typeof(float), typeof(float), typeof(float)]),
-            postfix: new(typeof(CaveView), nameof(CameraGround)));
-        c.Harmony.Patch(AccessTools.Method(typeof(CameraSync), "SendView"), prefix: new(typeof(CaveView), nameof(StopAtRock)));
-        c.Harmony.Patch(AccessTools.Method(typeof(StrategyCamera), "ZoomBy"), prefix: new(typeof(CaveView), nameof(ZoomInside)));
-        c.Harmony.Patch(AccessTools.Method(typeof(StrategyCamera), "Pan"), prefix: new(typeof(CaveView), nameof(BeforePan)),
+        Hooks.Patch(c, typeof(WorldObjectRenderer), "IndoorFurniture", postfix: new(typeof(CaveView), nameof(RockInside)));
+        Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorAt", postfix: new(typeof(CaveView), nameof(CharacterInside)),
+            parameters: [typeof(Vector3), typeof(WorldObjectRenderer.InteriorMemo).MakeByRefType()]);
+        Hooks.Patch(c, typeof(WorldObjectRenderer), "AppearWeight", postfix: new(typeof(CaveView), nameof(NoFade)));
+        Hooks.Patch(c, typeof(CharacterRenderer), "CollectLamps", postfix: new(typeof(CaveView), nameof(LightLanterns)));
+        Hooks.Patch(c, "IkGround.Sample", () => AccessTools.GetDeclaredMethods(typeof(IkGround))
+            .SingleOrDefault(m => m.Name == nameof(IkGround.Sample) && m.GetParameters().Length == 8), postfix: new(typeof(CaveView), nameof(FeetOnFloor)));
+        Hooks.Patch(c, "PlayerInterface constructor", () => AccessTools.GetDeclaredConstructors(typeof(PlayerInterface), searchForStatic: false)
+            .SingleOrDefault(), prefix: new(typeof(CaveView), nameof(PlayerGround)));
+        Hooks.Patch(c, typeof(GameHost), "ActiveGround", postfix: new(typeof(CaveView), nameof(GameGround)));
+        Hooks.Patch(c, typeof(WorldPicking), nameof(WorldPicking.GroundHit), prefix: new(typeof(CaveView), nameof(ClickGround)));
+        Hooks.Patch(c, typeof(CameraRig), nameof(CameraRig.GroundAt), postfix: new(typeof(CaveView), nameof(CameraGround)),
+            parameters: [typeof(float), typeof(float), typeof(float)]);
+        if (Host is null) c.Log("Disabled CameraSync.SendView: game host field unavailable.");
+        else Hooks.Patch(c, typeof(CameraSync), "SendView", prefix: new(typeof(CaveView), nameof(StopAtRock)));
+        Hooks.Patch(c, typeof(StrategyCamera), "ZoomBy", prefix: new(typeof(CaveView), nameof(ZoomInside)));
+        Hooks.Patch(c, typeof(StrategyCamera), "Pan", prefix: new(typeof(CaveView), nameof(BeforePan)),
             postfix: new(typeof(CaveView), nameof(StayInsideWalls)));
-        c.Harmony.Patch(AccessTools.Method(typeof(FreeCamera), "KeepAboveGround"), prefix: new(typeof(CaveView), nameof(FlyInside)));
+        Hooks.Patch(c, typeof(FreeCamera), "KeepAboveGround", prefix: new(typeof(CaveView), nameof(FlyInside)));
         // Plants sit on the drawn terrain, not at the bottom of the trench.
-        c.Harmony.Patch(AccessTools.Method(typeof(FoliageWorld), nameof(FoliageWorld.LoadGrouped)), prefix: new(typeof(CaveView), nameof(PlantOnTop)));
+        Hooks.Patch(c, typeof(FoliageWorld), nameof(FoliageWorld.LoadGrouped), prefix: new(typeof(CaveView), nameof(PlantOnTop)));
         foreach (string m in (string[])["FollowTerrain", "StartLayouts"])
-            c.Harmony.Patch(AccessTools.Method(typeof(FoliageRenderer), m), transpiler: new(typeof(CaveView), nameof(ReadLayer)));
+            Hooks.Patch(c, typeof(FoliageRenderer), m, transpiler: new(typeof(CaveView), nameof(ReadLayer)));
     }
 
     static bool IsOpen(int game)
@@ -113,7 +123,7 @@ public static class CaveView
     {
         Publish();
         _terrain = __instance._terrain;
-        if (!ReferenceEquals(__instance._map.Edits, Layer)) Edits.SetValue(__instance._map, Layer);
+        if (!ReferenceEquals(__instance._map.Edits, Layer)) Edits!.SetValue(__instance._map, Layer);
     }
 
     static void CutHoles(Vector3 eye, float range, List<InteriorVolume> into)
@@ -270,7 +280,7 @@ public static class CaveView
     /// so it also works for the camera that follows a character.
     static void StopAtRock(CameraSync __instance)
     {
-        var game = (GameHost)Host.GetValue(__instance)!;
+        var game = (GameHost)Host!.GetValue(__instance)!;
         _fits = float.PositiveInfinity;
         if (_tunnels.Length == 0) return;
         var camera = game.Camera;
@@ -412,11 +422,10 @@ public static class CaveView
     public static float Height(float x, float z)
     {
         if (_terrain is { } t) return t.HeightAt(x, z);
-        _map ??= TerrainHeightmap.Open(_c.Terrain._host.PathOf(), Layer);
+        if (!_drawCavities) return _c.Terrain.HeightAt(x, z);
+        _map ??= TerrainHeightmap.Open(TerrainHeightmap.PathOf(_c.Terrain._host.Install!), Layer);
         return _map.HeightAt(x, z);
     }
-
-    static readonly Dictionary<(int, int), RgbaImage?> MapTones = [];
 
     /// The terrain tints the cliff texture with the color map of that place; the stones outside match it.
     static Vector3 ToneAt(float x, float z)
@@ -424,11 +433,8 @@ public static class CaveView
         const int side = TerrainMaps.OverlayTiles;
         float u = (x / (float)WorldLayout.WorldSize + 0.5f) * side, v = (z / (float)WorldLayout.WorldSize + 0.5f) * side;
         var leaf = (Math.Clamp((int)u, 0, side - 1), Math.Clamp((int)v, 0, side - 1));
-        if (!MapTones.TryGetValue(leaf, out var map))
-        {
-            string file = TerrainMaps.OverlayTile(_c.Terrain._host.Install!, "colour", leaf.Item1, leaf.Item2);
-            MapTones[leaf] = map = File.Exists(file) ? TextureLoader.LoadImage(File.ReadAllBytes(file)) : null;
-        }
+        string file = TerrainMaps.OverlayTile(_c.Terrain._host.Install!, "colour", leaf.Item1, leaf.Item2);
+        var map = File.Exists(file) ? TextureLoader.LoadImage(File.ReadAllBytes(file)) : null;
         if (map is null) return new(0.7f);
         int i = Math.Clamp((int)((u - leaf.Item1) * map.Width), 0, map.Width - 1), j = Math.Clamp((int)((v - leaf.Item2) * map.Height), 0, map.Height - 1);
         int p = (j * map.Width + i) * 4;
@@ -480,14 +486,13 @@ public static class CaveView
         }
     }
 
-    static TerrainHeightmap? _untouched;
-
     /// Terrain height before any digging.
-    static float Original(float x, float z) => (_untouched ??= TerrainHeightmap.Open(_c.Terrain._host.PathOf(), new())).HeightAt(x, z);
+    static float Original(float x, float z) => _c.Terrain.BaseHeightAt(x, z);
 
     /// Draws this frame's tunnels and caves.
     public static void Draw(DigView[] digs, Cave[] caves, string[] hidden)
     {
+        if (!_drawCavities) return;
         (_digs, _caves, _hidden) = (digs, caves, hidden);
         Publish();
         (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(o => o.Tunnel is not null).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),

@@ -306,7 +306,7 @@ public sealed partial class DigWork
             _wallHits.Remove(dig.Id);
             Cut(dig);
             Notice(world, dig.Owner, "Your dig has broken through to an enemy base");
-            Notice(world, defense.Owner, "An enemy tunnel has broken into your base");
+            Notice(world, defense.Owner, "An enemy tunnel has broken into your base. To seal it, press V over it in digging mode");
         }
         _pendingBreaches.Clear();
         foreach (var (id, job) in _seals.ToArray())
@@ -328,7 +328,7 @@ public sealed partial class DigWork
         void Cut(Dig dig)
         {
             string id = mod + "/" + dig.Id;
-            _cuts.RemoveAll(c => c.Patch.Id == id);
+            _cuts.RemoveAll(c => c is SetTerrainPatch { Patch: var patch } && patch.Id == id);
             changes.Add(new SetTerrainPatch(dig.Terrain().WithId(id)) { Tick = world.Tick });
         }
     }

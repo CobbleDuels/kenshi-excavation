@@ -16,16 +16,18 @@ public enum Tool { Enter, Down, Ramp }
 public static class DigMode
 {
     const string Panel = "dig-bar";
-    const float Width = 660, Height = 158;
+    internal const float Width = 660, Height = 158;
 
     public static bool Active { get; private set; }
-    public static Tool Tool { get; private set; }
+    public static Tool Tool { get; internal set; }
     public static int Index { get; private set; } = 1;
     public static float Scale { get; private set; } = 1;
     public static Shape Shape => Shape.All[Index].Scaled(Scale);
 
     /// What the player asked for since the last frame; whoever handles it reads and clears it.
-    public static bool Clicked, Undo, Cancel, Send;
+    public static bool Clicked, Undo, Cancel, Send, CloseCaves;
+    /// Only whoever hosts the world may close its caves.
+    public static bool Hosting;
     internal static WallWork? Wall;
     /// The cursor is over one of the player's people: the click selects, as always.
     public static bool OverFriend;
@@ -37,20 +39,25 @@ public static class DigMode
 
     static ModKeyAction _key = null!;
     static ModHudHost.ModDock? _dock;
-    static readonly FieldInfo Canvas = AccessTools.GetDeclaredFields(typeof(ModKitCanvasAdapter)).Single(f => f.FieldType == typeof(KitCanvas));
+    static readonly FieldInfo? Canvas = Hooks.UniqueField(typeof(ModKitCanvasAdapter), typeof(KitCanvas));
 
     public static void Install(ModContext c)
     {
         _key = c.AddKeyAction("dig-mode", "Digging mode on / off", _ => Toggle(), Key.G);
         c.MeitouUi.AddUtilityPill("dig", 0, (_, ui, r) =>
         {
-            if (ui.Button("dig", r, $"Dig [{KeyName}]", Active, tooltip: "Dig bases, tunnels and pits into the land")) Toggle();
+            if (ui.Button("dig", r, $"Dig [{KeyName}]", Active, tooltip: ButtonTooltip)) Toggle();
         });
-        c.MeitouUi.AddHudDock(Panel, new MeitouDockOptions("Digging", Width, Height, HudAnchor.BottomCenter, 0, -172), Draw);
-        c.Harmony.Patch(AccessTools.Method(typeof(ModHudHost), nameof(ModHudHost.DrawDocks)), prefix: new(typeof(DigMode), nameof(ShowPanel)));
-        c.Harmony.Patch(AccessTools.Method(typeof(Meitou.Game.Building.BuildMode), "BuildClick"), prefix: new(typeof(DigMode), nameof(OnBuildClick)));
-        c.Harmony.Patch(AccessTools.Method(typeof(PlayerInterface), nameof(PlayerInterface.UiKey)), prefix: new(typeof(DigMode), nameof(OnKey)));
-        c.Harmony.Patch(AccessTools.Method(typeof(PlayerInterface), nameof(PlayerInterface.UiScroll)), prefix: new(typeof(DigMode), nameof(OnWheel)));
+        c.AddUi(new ClassicPanel(c)); // the button above and the panel below only show in the Meitou interface
+        if (Canvas is null) c.Log("Disabled Dig panel: HUD canvas field unavailable.");
+        else
+        {
+            c.MeitouUi.AddHudDock(Panel, new MeitouDockOptions("Digging", Width, Height, HudAnchor.BottomCenter, 0, -172), Draw);
+            Hooks.Patch(c, typeof(ModHudHost), nameof(ModHudHost.DrawDocks), prefix: new(typeof(DigMode), nameof(ShowPanel)));
+        }
+        Hooks.Patch(c, typeof(Meitou.Game.Building.BuildMode), "BuildClick", prefix: new(typeof(DigMode), nameof(OnBuildClick)));
+        Hooks.Patch(c, typeof(PlayerInterface), nameof(PlayerInterface.UiKey), prefix: new(typeof(DigMode), nameof(OnKey)));
+        Hooks.Patch(c, typeof(PlayerInterface), nameof(PlayerInterface.UiScroll), prefix: new(typeof(DigMode), nameof(OnWheel)));
     }
 
     public static string KeyName => _key.Keys is [var k, ..] ? k.ToString() : "-";
@@ -60,18 +67,19 @@ public static class DigMode
     public static void SetActive(bool active)
     {
         Active = active;
+        if (!active) _confirmCleanup = false;
         if (active) Guide.Introduce();
-        Clicked = Undo = Cancel = Send = OverFriend = false;
+        Clicked = Undo = Cancel = Send = CloseCaves = OverFriend = false;
         Wall = null;
     }
 
-    static void Choose(int index)
+    internal static void Choose(int index)
     {
         Index = index;
         if (Tool == Tool.Ramp) Tool = Tool.Enter;
     }
 
-    static void Resize(float amount) => Scale = Math.Clamp(MathF.Round((Scale + amount) * 4) / 4, 0.5f, 2.5f);
+    internal static void Resize(float amount) => Scale = Math.Clamp(MathF.Round((Scale + amount) * 4) / 4, 0.5f, 2.5f);
 
     #region Hooks into the game's input
 
@@ -118,23 +126,53 @@ public static class DigMode
 
     #endregion
 
+    #region What both interfaces show
+
+    internal const string ButtonTooltip = "Dig bases, tunnels and pits into the land";
+
+    internal static readonly (string Name, string Tooltip)[] Ways =
+    [
+        ("Into rock", "Dig into the wall you point at, level with its foot [Tab]"),
+        ("Down", "Dig a pit below the ground you point at [Tab]"),
+        ("Ramp", "Cut and fill a straight ramp from the selected person to the cursor [Tab]"),
+    ];
+
+    /// How the first dig is going or, with nobody sent, what is planned.
+    internal static string Status => Digs is [var dig, ..]
+        ? $"{dig.Name} {dig.Progress * 100:0}%: {(dig.People == 0 ? "nobody digging" : $"{dig.People} digging, {Hours(dig.Hours)} left")}{(Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "")}"
+        : Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
+        : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.";
+
+    static bool _confirmCleanup;
+
+    /// With the "?" window open, the last line offers the way out of the mod: without it, the natural caves would stay behind as open pits.
+    internal static bool OffersCleanup => Hosting && Guide.KeysOpen || (_confirmCleanup = false);
+    internal const float CleanupLeft = 508;
+    internal static string CleanupText => _confirmCleanup ? "Fill in all natural caves for good? Your own digs stay. Save the game afterwards."
+        : "Removing the mod? Close the natural caves first, or they stay behind as open pits.";
+    internal static string CleanupLabel => _confirmCleanup ? "Yes, close them" : "Close all caves";
+
+    internal static void PressCleanup()
+    {
+        if (_confirmCleanup) CloseCaves = true;
+        _confirmCleanup = !_confirmCleanup;
+    }
+
+    internal static string ShapeTooltip(int i) => $"{Shape.All[i].Name}, {Shape.All[i].Scaled(Scale).Dimensions} [{i + 1}]";
+
+    #endregion
+
     /// Three lines: the way to dig; the shapes and the size; what the aim says and how the dig is going.
     static void Draw(MeitouHudContext ctx, IMeitouCanvas ui)
     {
         if (_dock is not { LastBounds: var b }) return;
-        var canvas = (KitCanvas)Canvas.GetValue(ui)!;
+        if (Canvas?.GetValue(ui) is not KitCanvas canvas) return;
         var colors = ui.Tokens;
         float s = ui.Scale;
         UiRect R(float x, float y, float w, float h) => new(b.X + x * s, b.Y + y * s, w * s, h * s);
 
-        (string Name, string Tooltip)[] ways =
-        [
-            ("Into rock", "Dig into the wall you point at, level with its foot"),
-            ("Down", "Dig a pit below the ground you point at"),
-            ("Ramp", "Cut and fill a straight ramp from the selected person to the cursor"),
-        ];
-        for (int i = 0; i < ways.Length; i++)
-            if (ui.Button("way" + i, R(12 + i * 104, 10, 98, 24), ways[i].Name, (int)Tool == i, tooltip: ways[i].Tooltip + " [Tab]")) Tool = (Tool)i;
+        for (int i = 0; i < Ways.Length; i++)
+            if (ui.Button("way" + i, R(12 + i * 104, 10, 98, 24), Ways[i].Name, (int)Tool == i, tooltip: Ways[i].Tooltip)) Tool = (Tool)i;
         if (ui.Button("send", R(330, 10, 114, 24), "Dig it all [F]", disabled: Planned.Pieces == 0, tooltip: "Send the selected people to dig everything planned")) Send = true;
         if (ui.Button("undo", R(450, 10, 84, 24), "Undo [Z]", tooltip: "Undo the last shape")) Undo = true;
         if (ui.Button("exit", R(540, 10, 78, 24), $"Exit [{KeyName}]", tooltip: "Back to exploring [Esc]")) SetActive(false);
@@ -145,8 +183,9 @@ public static class DigMode
         {
             var r = R(12 + i * 96, 40, 90, 66);
             bool chosen = i == Index && !ramp;
-            if (ui.Button("shape" + i, r, "", chosen, tooltip: $"{Shape.All[i].Name}, {Shape.All[i].Scaled(Scale).Dimensions} [{i + 1}]")) Choose(i);
-            Icon(canvas, Shape.All[i], new(r.X, r.Y + 4 * s, r.Width, 42 * s), chosen ? new(0.45f, 0.75f, 1, 1) : colors.PaperLight with { W = ramp ? 0.35f : 0.8f });
+            if (ui.Button("shape" + i, r, "", chosen, tooltip: ShapeTooltip(i))) Choose(i);
+            foreach (var strip in Icon(Shape.All[i], new(r.X, r.Y + 4 * s, r.Width, 42 * s)))
+                canvas.Renderer.Rect(strip, chosen ? new(0.45f, 0.75f, 1, 1) : colors.PaperLight with { W = ramp ? 0.35f : 0.8f });
             canvas.DrawCenteredText(Shape.All[i].Name, new(r.X, r.Y + 47 * s, r.Width, 16 * s), 10.5f * s, chosen ? colors.PaperLight : colors.Main);
             canvas.Renderer.DrawText((i + 1).ToString(), r.X + 6 * s, r.Y + 4 * s, 10.5f * s, colors.Main with { W = 0.8f });
         }
@@ -158,21 +197,21 @@ public static class DigMode
 
         string text = canvas.Renderer.FitText(Aim.Text, 636 * s, 12 * s);
         ui.Text(text, b.X + 12 * s, b.Y + 112 * s, 12, Aim.Error ? colors.BadBright : colors.PaperLight);
-        if (Digs is [var dig, ..])
+        if (OffersCleanup)
         {
-            string rest = (dig.People == 0 ? "nobody digging" : $"{dig.People} digging, {Hours(dig.Hours)} left") + (Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "");
-            ui.Text($"{dig.Name} {dig.Progress * 100:0}%: {rest}", b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
-            ui.ProgressBar("work", R(400, 136, 248, 10), dig.Progress);
+            ui.Text(CleanupText, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+            if (ui.Button("cleanup", R(CleanupLeft, 130, 648 - CleanupLeft, 22), CleanupLabel, _confirmCleanup)) PressCleanup();
+            return;
         }
-        else ui.Text(Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
-            : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.", b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+        ui.Text(Status, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+        if (Digs is [var dig, ..]) ui.ProgressBar("work", R(400, 136, 248, 10), dig.Progress);
     }
 
     /// Game hours, short.
     public static string Hours(float h) => h < 1 ? $"{MathF.Max(1, h * 60):0} min" : $"{h:0.#} h";
 
-    /// The shape seen from above, with the entrance at the bottom.
-    static void Icon(KitCanvas canvas, Shape shape, UiRect r, Vector4 color)
+    /// The shape seen from above, with the entrance at the bottom, in strips from side to side.
+    internal static IEnumerable<UiRect> Icon(Shape shape, UiRect r)
     {
         const int strips = 20;
         float depth = shape.End - shape.Start, wide = 0;
@@ -183,7 +222,7 @@ public static class DigMode
         {
             float half = shape.HalfWidthAt(shape.Start + depth * (i + 0.5f) / strips) * u;
             float y0 = MathF.Round(bottom - (i + 1) * rowHeight), y1 = MathF.Round(bottom - i * rowHeight); // whole pixels: strips without seams
-            canvas.Renderer.Rect(new(r.X + r.Width / 2 - half, y0, 2 * half, y1 - y0), color);
+            yield return new(r.X + r.Width / 2 - half, y0, 2 * half, y1 - y0);
         }
     }
 }

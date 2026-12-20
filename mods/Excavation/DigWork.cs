@@ -16,18 +16,17 @@ namespace Excavation;
 
 /// The digs, finished ones included (drawing the tunnel needs them), and who works on them. The "Dig" job sits in the character's job list, like the game's own;
 /// only people carrying a pickaxe work. Everything here runs in the serial step of the simulation.
-public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain terrain) : ISnapshotSource, IPausedCommandHandler, IStateHashed, IModSaveData, IChooserOwner, IJobSource, INeedRateFilter
+public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain terrain, TaskType job) : ISnapshotSource, IPausedCommandHandler, IStateHashed, IModSaveData, IChooserOwner, IJobSource, INeedRateFilter
 {
-    public const TaskType DigTask = (TaskType)7310;
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 8; // of what goes into the save
+    const int Format = 9; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
 
     Meitou.Simulation.Population.PopulationData? _data;
     readonly List<Dig> _digs = [];
-    readonly List<SetTerrainPatch> _cuts = [];
+    readonly List<SimCommand> _cuts = [];
     readonly Dictionary<CharacterId, long> _noPath = [];
     readonly Dictionary<CharacterId, long> _waiting = []; // since when the newly opened passage has not been walkable
     readonly Dictionary<CharacterId, TaskBar> _bars = []; // who has the pickaxe in hand
@@ -56,7 +55,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     string? _loadNotice;
     bool _readDigs, _checkTerrain;
 
-    public void Register(ChooserRegistry chooser) => chooser.Jobs(DigTask, this);
+    public void Register(ChooserRegistry chooser) => chooser.Jobs(job, this);
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
@@ -71,14 +70,31 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             foreach (var dig in _digs.Where(o => o.Started))
                 if (dig.Terrain() is var cut && !(world.Terrain.Patches.Find(mod + "/" + dig.Id) is { } made && made.Raw.SequenceEqual(cut.Raw)))
                     _cuts.Add(new SetTerrainPatch(cut.WithId(mod + "/" + dig.Id)) { Tick = world.Tick + 1 });
+            foreach (var cave in Caves)
+                if (world.Terrain.Patches.Find(mod + "/" + cave.Id) is null)
+                    _cuts.Add(new SetTerrainPatch(cave.Trench(terrain.ReadSamples).WithId(mod + "/" + cave.Id)) { Tick = world.Tick + 1 });
+            // And one made right as the caves closed can still hold their trenches.
+            foreach (var patch in world.Terrain.Patches.All)
+                if (patch.Id.StartsWith(mod + "/cave-", StringComparison.Ordinal) && !Array.Exists(Caves, c => mod + "/" + c.Id == patch.Id))
+                    _cuts.Add(new RemoveTerrainPatch(patch.Id) { Tick = world.Tick + 1 });
             _checkTerrain = false;
         }
         Migrate(world);
+        RestoreJobs(world);
         (_pace, _hunger, _wear) = (settings.Speed, settings.Hunger, settings.Wear);
         bool changed = FinishWalls(world);
         int plans = 0, walls = 0;
         foreach (var command in commands)
         {
+            if (command is CleanCaves)
+            {
+                if (command.Seat == 0 && Seat(world, command) is { } local)
+                {
+                    _cleaning = local.Faction.Index;
+                    Notice(world, local.Faction.Index, "Closing the natural caves. If the game is paused, let it run for a moment.");
+                }
+                continue;
+            }
             if (command is not (PlanDig or CancelDig or GiveUpDig or OrderDig or WorkWall) || Seat(world, command) is not { } seat) continue;
             int faction = seat.Faction.Index;
             switch (command)
@@ -117,7 +133,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                     {
                         int slot = id.Slot;
                         var cold = world.Characters.Cold(slot)!;
-                        if (!cold.Jobs.Exists(j => j.Type == DigTask)) cold.Jobs.Add(PermaJob.Untargeted(DigTask));
+                        if (!cold.Jobs.Exists(j => j.Type == job)) cold.Jobs.Add(PermaJob.Untargeted(job));
+                        world.LastingIds.GetOrGive(id);
                         cold.Orders |= CharacterOrders.Jobs;
                         _noPath.Remove(id);
                         _workplace.Remove(id);
@@ -209,7 +226,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (world.SystemOf<Meitou.Simulation.Population.PopulationSystem>() is { } population)
             foreach (var g in c.Groups)
                 if (world.Platoons.FindByTag(mod, g.Tag) is { } p) population.DespawnPlatoon(world, p.Id);
-        foreach (var b in world.Buildings.All.Where(b => b.TownBuilt && c.InPlan(b.Position.X, b.Position.Z)).ToList()) world.Buildings.Remove(b);
+        RemoveFurniture(world, Residents.FurnitureIn(world, c));
         Caves = [.. Caves.Where(o => o != c)];
         _reinforced.Remove(c.Id);
         world.Defer(new RemoveTerrainPatch(mod + "/" + c.Id) { Tick = world.Tick + 1 });
@@ -337,31 +354,36 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (!HasPickaxe(cold)) return DecisionCheck.No("needs a pickaxe");
         if (_noPath.TryGetValue(world.Characters.IdOf(slot), out long to) && world.Tick < to) return DecisionCheck.No("can't reach the dig");
         if (Starving(cold)) return DecisionCheck.No("too hungry to dig");
-        return cold.Running is { Row: DigTask } ? DecisionCheck.Runs : DecisionCheck.Run;
+        return cold.Running?.Row == job ? DecisionCheck.Runs : DecisionCheck.Run;
     }
 
     public void Start(World world, int slot, int k) => Halt(world, slot, k); // Step chooses where to walk
 
-    static void Halt(World world, int slot, int k) =>
-        TaskStart.Start(world, slot, new TaskRequest(CharacterTask.Idle, DigTask, TaskSource.Job) { Job = k });
+    void Halt(World world, int slot, int k) =>
+        TaskStart.Start(world, slot, new TaskRequest(CharacterTask.Idle, job, TaskSource.Job) { Job = k });
 
     public void Stop(World world, int slot, int k) => TaskStart.End(world, slot, TaskEnd.Stopped);
 
-    static void Walk(World world, int slot, int k, Vector2 to) =>
-        TaskStart.Start(world, slot, new TaskRequest(CharacterTask.GoTo, DigTask, TaskSource.Job) { Job = k, Goal = to, Mode = SpeedMode.Run });
+    void Walk(World world, int slot, int k, Vector2 to) =>
+        TaskStart.Start(world, slot, new TaskRequest(CharacterTask.GoTo, job, TaskSource.Job) { Job = k, Goal = to, Mode = SpeedMode.Run });
 
     public void SlowWorld(World world)
     {
         Migrate(world);
         _data ??= world.SystemOf<Meitou.Simulation.Population.PopulationSystem>()?.Data;
-        if (_data is { } data && _scatterer.Find(world, data, _cells, _redone, Caves) is { } cell)
+        if (_cleaning is { } faction)
+        {
+            _cleaning = null;
+            Clean(world, faction);
+        }
+        if (!_cavesDisabled && _data is { } data && _scatterer.Find(world, data, _cells, _redone, Caves) is { } cell)
         {
             _cells.Add(cell.Cell);
             if (cell.Cave is { } fresh && !Occupied(world, fresh) && world.Terrain.Patches.Count < WorldTerrain.MaxPatches)
             {
                 Caves = [.. Caves, fresh];
                 var trench = fresh.Trench(terrain.ReadSamples);
-                world.Defer(new SetTerrainPatch(trench.WithId(mod + "/" + trench.Id)) { Tick = world.Tick + 1 });
+                _cuts.Add(new SetTerrainPatch(trench.WithId(mod + "/" + trench.Id)) { Tick = world.Tick + 1 });
             }
         }
         if (world.Tick % 60 == 0) UpdateReady(world);
@@ -386,7 +408,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         {
             if (!characters.Next[s].Alive || characters.Cold(s) is not { } cold) continue;
             if (cold.IsPlayer && world.Tick % 32 == 0 && HasPickaxe(cold)) _diggers.Add(cold.Faction); // on the way, fixes the ones from old saves
-            bool works = cold.IsPlayer && HasWork(cold.Faction) && cold.Running is { Row: DigTask } && cold.Jobs.Exists(j => j.Type == DigTask) && HasPickaxe(cold) && !_repairs.ContainsKey(characters.IdOf(s));
+            bool works = cold.IsPlayer && HasWork(cold.Faction) && cold.Running?.Row == job && cold.Jobs.Exists(j => j.Type == job) && HasPickaxe(cold) && !_repairs.ContainsKey(characters.IdOf(s));
             if (works && Starving(cold))
             {
                 Warn(world, cold, characters.IdOf(s), "is too hungry to keep digging");
@@ -395,7 +417,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             if (!works)
             {
                 PutDown(cold, characters.IdOf(s));
-                if (cold.Running is { Row: DigTask }) TaskStart.End(world, s, TaskEnd.Stopped);
+                if (cold.Running?.Row == job) TaskStart.End(world, s, TaskEnd.Stopped);
                 continue;
             }
             var dig = Choose(characters.IdOf(s), cold.Faction, characters.Next[s].Position, teams);
@@ -502,7 +524,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         ref var n = ref world.Characters.Next[slot];
         var cold = world.Characters.Cold(slot)!;
         var id = world.Characters.IdOf(slot);
-        int k = cold.Jobs.FindIndex(j => j.Type == DigTask);
+        int k = cold.Jobs.FindIndex(j => j.Type == job);
         bool walking = n.Task == (byte)CharacterTask.GoTo;
 
         if (Vector2.Distance(new(n.Position.X, n.Position.Z), station) > Near)
@@ -561,6 +583,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     {
         h.Add(_digs.Count);
         h.Add(Caves.Length);
+        h.Add(_cavesDisabled ? 1 : 0);
+        h.Add(_cleaning ?? -1);
         h.Add(_lastId);
         foreach (var o in _digs)
         {
@@ -578,6 +602,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             h.Add(c.Owner);
             h.Add(c.ClearedFaction);
             h.Add(c.Waves);
+            h.Add(c.LootWave ?? -1);
             foreach (var (faction, name) in c.Known)
             {
                 h.Add(faction);
@@ -602,6 +627,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         w.Write(_scatterer.Salt);
         w.Write(_redone.Count);
         foreach (var (cell, count) in _redone.OrderBy(x => x.Key)) { w.Write(cell); w.Write(count); }
+        w.Write(_cavesDisabled);
+        WriteJobs(w);
         SaveWalls(w);
         w.Flush();
     }
@@ -627,7 +654,12 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             for (int n = r.ReadInt32(); n > 0; n--) _redone.Add(r.ReadInt32(), r.ReadInt32());
         }
         else _migrate = true;
-        if (version >= 8) ReadWalls(r);
+        if (version >= 8)
+        {
+            _cavesDisabled = r.ReadBoolean();
+            ReadJobs(r);
+        }
+        if (version >= 9) ReadWalls(r);
         _lastId = Math.Max(_lastId, _digs.Select(o => Net.Number(o.Id)).DefaultIfEmpty(0).Max());
         _readDigs = true;
     }

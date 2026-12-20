@@ -6,46 +6,57 @@ using Meitou.Simulation.Navigation;
 namespace Excavation;
 
 /// Can people get into the cave? The place is picked by the relief, but the map's large rocks are not relief and can block the mouth. Once the region
-/// is loaded, asks the game for a path from outside to the first room; that is slow and runs outside the simulation.
+/// is loaded, tries one approach per tick and decides at the end of the scheduled window.
 public sealed class Passage
 {
-    const int Interval = 10_000; // real ms: the game rebuilds paths in the background, and newly opened ground takes a while
-    Task<bool>? _query;
-    long _next = -1;
+    const int Approaches = 15;
+    long _next = -1, _start = -1;
+    bool _passed, _provisional;
+    Vector3 _room;
     int _failures;
 
     /// true: people can get in; false: blocked; null: not known yet.
     public bool? Check(World world, Cave c)
     {
-        if (_query is { IsCompleted: false }) return null;
-        if (_query is { } finished)
-        {
-            _query = null;
-            bool? passes = finished.IsCompletedSuccessfully ? finished.Result : null;
-            if (passes == true) return true;
-            if (passes == false && ++_failures >= 3) return false;
-            _next = Environment.TickCount64 + Interval;
-        }
-        if (_next < 0) _next = Environment.TickCount64 + Interval;
-        var ground = world.Walkability;
-        var room = c.Rooms[0];
-        if (world.Tick % 20 != c.Seed % 20 || Environment.TickCount64 < _next || !IsLoaded(ground, c)) return null;
-        _query = Task.Run(() => Passes(ground, c, room));
-        return null;
-    }
+        int interval = Math.Max(Approaches + 1, (int)MathF.Ceiling(10 / world.TickSeconds));
+        if (_next < 0)
+            _next = world.Tick + interval + (uint)c.Seed % (uint)interval;
+        if (world.Tick < _next) return null;
 
-    static bool Passes(IWalkability ground, Cave c, Vector3 room)
-    {
-        if (!ground.IsWalkable(room.X, room.Z, room.Y)) return false;
-        for (int i = 0; i < 15; i++)
+        var ground = world.Walkability;
+        if (!IsLoaded(ground, c))
+        {
+            _start = -1;
+            _next = world.Tick + interval;
+            return null;
+        }
+
+        if (_start < 0)
+        {
+            _start = world.Tick;
+            _room = c.Rooms[0];
+            _passed = _provisional = false;
+        }
+
+        long step = world.Tick - _start;
+        if (step < Approaches)
         {
             // In front of the mouth, farther and wider each time.
+            int i = (int)step;
             var p = c.Mouth + Cave.Outward(c.Forward, (i % 5 - 2) * 0.45f) * (500 + 350 * (i / 5));
-            if (!ground.IsWalkable(p.X, p.Y)) continue;
-            var path = ground.FindPath(new(p.X, ground.GroundHeight(p.X, p.Y), p.Y), room);
-            if (path is { Found: true, IsProvisional: false, Points: [.., var end] } && Vector2.Distance(new(end.X, end.Z), new(room.X, room.Z)) < 40) return true;
+            if (!_passed && ground.IsWalkable(_room.X, _room.Z, _room.Y) && ground.IsWalkable(p.X, p.Y))
+            {
+                var path = ground.FindPath(new(p.X, ground.GroundHeight(p.X, p.Y), p.Y), _room);
+                _provisional |= path.IsProvisional;
+                _passed = path is { Found: true, IsProvisional: false, Points: [.., var end] }
+                    && Vector2.DistanceSquared(new(end.X, end.Z), new(_room.X, _room.Z)) < 40 * 40;
+            }
+            return null;
         }
-        return false;
+        _next = _start + interval;
+        _start = -1;
+        if (_passed) return true;
+        return !_provisional && ++_failures >= 3 ? false : null;
     }
 
     /// Every zone of the cave and of the ground in front of it: at the edge of what is loaded, every path looks cut.

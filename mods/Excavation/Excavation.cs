@@ -56,10 +56,10 @@ public sealed class Excavation : IMod, IModDataPhase
         _c = c;
         c.AddSettings(_settings);
         _sound = new(c.Streams);
-        c.AddJobType(DigWork.DigTask, "Dig");
+        var job = DigWork.RegisterJob(c);
         var anchor = SystemAnchor.AfterPart(StandardParts.Combat);
         Net.Install(c);
-        c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain), anchor);
+        c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain, job), anchor);
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
         c.AddSystem("breaches", _ => new BreachSource(), anchor);
@@ -116,6 +116,11 @@ public sealed class Excavation : IMod, IModDataPhase
             DigMode.Undo = false;
             _c.Enqueue(new CancelDig() { Tick = 0 });
             _target = null;
+        }
+        if (DigMode.CloseCaves)
+        {
+            DigMode.CloseCaves = false;
+            _c.Enqueue(new CleanCaves { Tick = 0 });
         }
 
         bool cancel = DigMode.Cancel, send = DigMode.Send;
@@ -284,6 +289,7 @@ public sealed class Excavation : IMod, IModDataPhase
         }
 
         (_layout, _activity, _options, _faction) = (layout, snapshot.Extra<DigActivity>(), snapshot.Extra<DigOptions>(), snapshot.Viewer.Faction);
+        DigMode.Hosting = snapshot.Viewer is { SeatId: 0, Faction: >= 0 };
         _breach.Update(snapshot, layout, _options, owner => Share(snapshot, owner));
         CaveView.Draw(_breach.VisibleDigs, _breach.VisibleCaves, _breach.HiddenPatches);
         if (_activity is { } activity)

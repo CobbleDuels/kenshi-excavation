@@ -1,0 +1,92 @@
+using System.Numerics;
+using Meitou.Data.World;
+using Meitou.Simulation;
+using Meitou.Simulation.Construction;
+using Meitou.Simulation.Factions;
+using Meitou.Simulation.Ground;
+using Meitou.Simulation.Population;
+
+namespace Excavation;
+
+// Local host command. It has no remote codec, and a seat sent by a client cannot request it.
+public sealed record CleanCaves : SimCommand, IPausedCommand;
+
+public sealed partial class DigWork
+{
+    bool _cavesDisabled;
+    int? _cleaning; // the faction that asked: the residents can only leave in the slow world
+
+    void Clean(World world, int faction)
+    {
+        var caveIds = Caves.Select(c => mod + "/" + c.Id).ToHashSet(StringComparer.Ordinal);
+        var patches = world.Terrain.Patches.All.Where(p => caveIds.Contains(p.Id)
+            || p.Id.StartsWith(mod + "/cave-", StringComparison.Ordinal)
+            || p.Id.StartsWith(mod + "/caverna-", StringComparison.Ordinal)).ToArray();
+        string? AtRisk(Vector3 at, float footprint = 0)
+        {
+            foreach (var c in Caves)
+                if (c.InPlan(at.X, at.Z) && at.Y >= c.FloorAt(at.X, at.Z) - 12 && at.Y <= c.Ceiling(at.X, at.Z) + 12)
+                    return c.Id;
+            var (left, top) = WorldLayout.ToSample(at.X - footprint, at.Z - footprint);
+            var (right, bottom) = WorldLayout.ToSample(at.X + footprint, at.Z + footprint);
+            int x0 = (int)Math.Floor(left), z0 = (int)Math.Floor(top);
+            int x1 = (int)Math.Floor(right) + 2, z1 = (int)Math.Floor(bottom) + 2;
+            foreach (var patch in patches)
+                for (int j = Math.Max(z0, patch.Row0); j < Math.Min(z1, patch.Row1); j++)
+                    for (int i = Math.Max(x0, patch.Column0); i < Math.Min(x1, patch.Column1); i++)
+                        if (patch.Owns(i - patch.Column0, j - patch.Row0)) return patch.Id[(mod.Length + 1)..];
+            return null;
+        }
+
+        for (int i = 0; i < world.Characters.HighWater; i++)
+        {
+            ref var person = ref world.Characters.Next[i];
+            if (person.Alive && world.Characters.Cold(i) is { IsPlayer: true } cold && AtRisk(person.Position) is { } cave)
+            {
+                Notice(world, faction, $"Move {cold.Name} away from {cave} before closing the caves.");
+                return;
+            }
+        }
+        var footprint = world.SystemOf<ConstructionSystem>()?.Settings.Footprint;
+        foreach (var site in world.Buildings.All)
+            if ((!site.TownBuilt || world.Players.Of(site.Owner) is not null)
+                && AtRisk(site.Position, Math.Max(0, footprint?.Invoke(site.Record) ?? 0)) is { } cave)
+            {
+                Notice(world, faction, $"Move or dismantle {site.Name} at {cave} before closing the caves.");
+                return;
+            }
+
+        var tags = Caves.SelectMany(c => c.Groups).Select(g => g.Tag).ToHashSet(StringComparer.Ordinal);
+        var groups = world.Platoons.All.Where(p => p.HoldOwner == mod || p.ModTags.TryGetValue(mod, out string? tag) && tags.Contains(tag)).ToArray();
+        var population = world.SystemOf<PopulationSystem>();
+        if (groups.Length > 0 && (population is null || groups.Any(p => p.State == PlatoonState.Activating)))
+        {
+            Notice(world, faction, "Cave residents are loading. Try closing the caves again in a moment.");
+            return;
+        }
+
+        foreach (var group in groups)
+            if (!population!.DespawnPlatoon(world, group.Id))
+            {
+                // The engine can pin a platoon with saved or protected state. Give it back to the world.
+                PopulationSystem.HoldPlatoon(world, group.Id, mod, false);
+                group.ModTags.Remove(mod);
+            }
+
+        var furniture = Caves.SelectMany(c => Residents.FurnitureIn(world, c)).Distinct().ToArray();
+        RemoveFurniture(world, furniture);
+        _cuts.RemoveAll(cut => cut is SetTerrainPatch { Patch: var patch } && caveIds.Contains(patch.Id));
+        _cuts.AddRange(patches.Select(p => new RemoveTerrainPatch(p.Id) { Tick = world.Tick + 1 }));
+        Caves = [];
+        _cavesDisabled = true;
+        Notice(world, faction, "Natural caves closed. Your digs stay. Save this world before disabling Excavation.");
+    }
+
+    static void RemoveFurniture(World world, IEnumerable<BuildSite> sites)
+    {
+        var construction = world.SystemOf<ConstructionSystem>();
+        foreach (var site in sites)
+            if (construction is not null) construction.Remove(world, site);
+            else world.Buildings.Remove(site);
+    }
+}
