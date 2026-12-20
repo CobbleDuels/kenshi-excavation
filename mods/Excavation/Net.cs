@@ -7,13 +7,13 @@ using Meitou.Simulation.Network;
 
 namespace Excavation;
 
-public sealed record PlanDig(Tool Tool, byte Shape, byte Scale, Vector2 Point, CharacterId From, string? Neighbor = null) : SimCommand, IPausedCommand;
+public sealed record PlanDig(Tool Tool, byte Shape, byte Scale, Vector2 Point, CharacterId From, string? Neighbor = null, bool Below = false) : SimCommand, IPausedCommand;
 public sealed record OrderDig(IReadOnlyList<CharacterId> Who, string? Target = null) : SimCommand, IPausedCommand;
 public sealed record GiveUpDig(string Id) : SimCommand, IPausedCommand;
 public sealed record CancelDig : SimCommand, IPausedCommand;
 
 [Flags]
-enum LayoutFlags : byte { Downward = 1, Started = 2, Finished = 4, TunnelEnd = 8, Breach = 16 }
+enum LayoutFlags : byte { Downward = 1, Started = 2, Finished = 4, TunnelEnd = 8, Breach = 16, Below = 32 }
 
 static class Net
 {
@@ -37,6 +37,7 @@ static class Net
     internal static bool Valid(PlanDig order) => order.Tool is Tool.Enter or Tool.Down or Tool.Ramp
         && order.Shape < Shape.All.Length && order.Scale is >= 2 and <= 10 && Planner.InWorld(order.Point)
         && (order.Neighbor is null || order.Tool != Tool.Ramp && ValidId(order.Neighbor))
+        && (!order.Below || order.Neighbor is not null && order.Tool is Tool.Enter or Tool.Down)
         && (order.From == CharacterId.None || ValidCharacter(order.From));
 
     internal static bool Valid(OrderDig order) => order.Who.Count is > 0 and <= MaxPeople
@@ -50,9 +51,11 @@ static class Net
     internal static readonly ICommandCodec<PlanDig> PlanCodec = new Command<PlanDig>((w, c) =>
     {
         w.Write((byte)c.Tool); w.Write(c.Shape); w.Write(c.Scale); Vector(w, c.Point); Character(w, c.From); w.Write(c.Neighbor ?? "");
+        if (c.Below) w.Write(true);
     }, (r, tick) =>
     {
         var order = new PlanDig((Tool)r.ReadByte(), r.ReadByte(), r.ReadByte(), Vector(r), Character(r), OptionalId(r)) { Tick = tick };
+        if (r.BaseStream.Position != r.BaseStream.Length) order = order with { Below = r.ReadBoolean() };
         return Valid(order) ? order : throw new InvalidDataException("Invalid excavation plan");
     });
 
@@ -205,9 +208,11 @@ static class Net
         Vector(w, p.Origin); Vector(w, p.Forward);
         w.Write(p.Setback); w.Write(p.Link); w.Write(d.Floor); w.Write(d.Rise); w.Write(d.Top); w.Write(d.Advance);
         w.Write((byte)((d.Downward ? LayoutFlags.Downward : 0) | (d.Started ? LayoutFlags.Started : 0) | (d.Finished ? LayoutFlags.Finished : 0)
-            | (d.TunnelEnd is not null ? LayoutFlags.TunnelEnd : 0) | (d.Breach is not null ? LayoutFlags.Breach : 0)));
+            | (d.TunnelEnd is not null ? LayoutFlags.TunnelEnd : 0) | (d.Breach is not null ? LayoutFlags.Breach : 0)
+            | (d.Below is not null ? LayoutFlags.Below : 0)));
         if (d.TunnelEnd is { } end) w.Write(end);
         if (d.Breach is { } ramp) { w.Write(ramp.From); w.Write(ramp.Join); w.Write(ramp.Floor); }
+        d.Below?.Write(w);
         w.Write((ushort)d.Column); w.Write((ushort)d.Row); w.Write((ushort)d.Columns); w.Write((ushort)d.Rows);
         Mask(w, d.Open); Mask(w, d.Mouth);
     }
@@ -225,10 +230,11 @@ static class Net
         var flags = (LayoutFlags)r.ReadByte();
         float? end = flags.HasFlag(LayoutFlags.TunnelEnd) ? r.ReadSingle() : null;
         BreachRamp? ramp = flags.HasFlag(LayoutFlags.Breach) ? new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()) : null;
+        var below = flags.HasFlag(LayoutFlags.Below) ? FloorLink.Read(r) : null;
         int col = r.ReadUInt16(), row = r.ReadUInt16(), cols = Count(r, TerrainPatch.MaxSide), rows = Count(r, TerrainPatch.MaxSide);
         int bytes = (cols * rows + 7) / 8;
         return new(id, owner, planner.Length == 0 ? null : planner, plan, floor, rise, top, flags.HasFlag(LayoutFlags.Downward),
-            flags.HasFlag(LayoutFlags.Started), flags.HasFlag(LayoutFlags.Finished), advance, end, col, row, cols, rows, Mask(r, bytes), Mask(r, bytes), ramp);
+            flags.HasFlag(LayoutFlags.Started), flags.HasFlag(LayoutFlags.Finished), advance, end, col, row, cols, rows, Mask(r, bytes), Mask(r, bytes), ramp, below);
     }
 
     static void WriteCave(BinaryWriter w, Cave c)

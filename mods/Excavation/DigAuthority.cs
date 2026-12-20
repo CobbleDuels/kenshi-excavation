@@ -67,7 +67,9 @@ public sealed partial class DigWork
             BreachTerrain.Without(world.Terrain.Patches, mod, views.Where(d => Hidden(d.Owner)).Select(d => d.Id)
                 .Concat(Caves.Where(c => Hidden(c.Owner)).Select(c => c.Id))));
 
-        Target? target = neighbor is not null
+        Target? target = command.Below
+            ? planner.AimBelow(command.Point, command.Shape, command.Scale / 4f, neighbor, owner)
+            : neighbor is not null
             ? planner.Snap(neighbor, command.Point, command.Tool, command.Shape, command.Scale / 4f)
             : planner.AimAt(from.Value, command.Point, command.Tool, command.Shape, command.Scale / 4f);
         if (target is null) return Refuse("Point at a wall to join it");
@@ -75,6 +77,16 @@ public sealed partial class DigWork
             return Refuse("Too far from the selected person");
         if (_digs.Any(d => !Share(world, owner, d.Owner) && !Hidden(d.Owner) && Meets(target.Plan, d.Plan))) return Refuse(Foreign);
         if (target.Dig is not { } fresh) return Refuse(target.Reason ?? "Nothing left to dig here");
+        if (fresh.Below is { } floor)
+        {
+            if (views.Any(d => d.Id != floor.Parent && FloorLink.Intersects(fresh.Plan, floor, d)))
+                return Refuse("The lower excavation or ramp would cut into another dig");
+            if (Caves.Any(c => Meets(fresh.Plan, c) || Meets(floor.Cut(fresh.Plan.Forward), c)))
+                return Refuse("There is no room for a lower excavation here");
+            if (FloorObstruction(world, fresh, opening: true, checkPeople: false) is { } blocker) return Refuse(blocker);
+        }
+        else if (views.Any(d => d.Below is { } lower && FloorLink.Intersects(d.Plan, lower, fresh.View())))
+            return Refuse("This would cut into a lower excavation or its ramp");
         foreach (var cave in Caves)
         {
             if (!Meets(fresh.Plan, cave)) continue;
@@ -167,6 +179,16 @@ public sealed partial class DigWork
             Notice(world, owner, "This passage can only be closed by sealing the breach");
             return false;
         }
+        if (_digs.Any(d => d.Below?.Parent == dig.Id))
+        {
+            Notice(world, owner, "Undo the lower excavation before undoing its upper floor");
+            return false;
+        }
+        if (dig.Below is not null && dig.Started && FloorObstruction(world, dig, opening: false) is { } blocker)
+        {
+            Notice(world, owner, blocker);
+            return false;
+        }
 
         bool Buried(BuildSite b)
         {
@@ -176,7 +198,7 @@ public sealed partial class DigWork
                 && !_digs.Exists(o => o != dig && o.IsOpenAt(p)) && !Caves.Any(c => c.InPlan(p.X, p.Y));
         }
 
-        if (dig.Started && world.Buildings.All.Any(Buried))
+        if (dig.Below is null && dig.Started && world.Buildings.All.Any(Buried))
         {
             Notice(world, owner, $"Dismantle what is built in the last dig first ({dig.Name})");
             return false;
@@ -185,6 +207,7 @@ public sealed partial class DigWork
         _digs.Remove(dig);
         _reinforced.Remove(dig.Id);
         _wallHits.Remove(dig.Id);
+        _cuts.RemoveAll(c => c is SetTerrainPatch cut && cut.Patch.Id == PatchId(dig.Id));
         if (dig.Started || world.Terrain.Patches.Find(PatchId(dig.Id)) is not null)
             ApplyTerrain(world, [new RemoveTerrainPatch(PatchId(dig.Id)) { Tick = world.Tick }]);
         Notice(world, owner, $"{dig.Name} undone");

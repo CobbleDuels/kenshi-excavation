@@ -21,7 +21,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 9; // of what goes into the save
+    const int Format = 10; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
     const int MaxOrdersPerTick = 16; // dig plans and wall orders, each
     internal const string CavePrefix = "cave-"; // ids of the natural caves
@@ -116,6 +116,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             _activityChanged = true;
             _readDigs = false;
         }
+        PublishFloors(world);
         if (_loadNotice is { } notice && world.Players.Seat(0) is { Faction.Exists: true } host)
         {
             Notice(world, host.Faction.Index, notice);
@@ -190,11 +191,21 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         return true;
     }
 
-    static void ApplyTerrain(World world, IReadOnlyList<SimCommand> changes)
+    void ApplyTerrain(World world, IReadOnlyList<SimCommand> changes)
     {
         var before = world.Terrain.Patches;
         world.Terrain.Take(changes);
+        PublishFloors(world);
+        // A standing character on the new slab keeps the same height when the ground under it drops.
+        var kept = new List<(int Slot, Vector3 At)>();
+        if (_floors.Count > 0)
+            for (int i = 0; i < world.Characters.HighWater; i++)
+            {
+                var p = world.Characters.Next[i].Position;
+                if (world.Characters.Next[i].Alive && world.CarrierSpaces.OpenAt(p, 2)?.Carrier.Owner == _floorOwner) kept.Add((i, p));
+            }
         world.Terrain.MoveStanding(world.Characters, before);
+        foreach (var (slot, at) in kept) world.Characters.Next[slot].Position = at;
     }
 
     bool IsOpen(World world, Vector2 p, Dig except) => _digs.Exists(o => o != except && Share(world, o.Owner, except.Owner) && o.IsOpenAt(p));
@@ -394,6 +405,9 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     void Walk(World world, int slot, int k, Vector2 to) =>
         TaskStart.Start(world, slot, new TaskRequest(CharacterTask.GoTo, job, TaskSource.Job) { Job = k, Goal = to, Mode = SpeedMode.Run });
 
+    void Walk(World world, int slot, int k, Vector3 to) =>
+        TaskStart.Start(world, slot, new TaskRequest(CharacterTask.GoTo, job, TaskSource.Job) { Job = k, Point = to, Mode = SpeedMode.Run });
+
     public void SlowWorld(World world)
     {
         Migrate(world);
@@ -406,7 +420,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (!_cavesDisabled && _data is { } data && _scatterer.Find(world, data, _cells, _redone, Caves) is { } cell)
         {
             _cells.Add(cell.Cell);
-            if (cell.Cave is { } fresh && !Occupied(world, fresh) && world.Terrain.Patches.Count < WorldTerrain.MaxPatches)
+            if (cell.Cave is { } fresh && !Occupied(world, fresh) && world.Terrain.Patches.Count < WorldTerrain.MaxPatches
+                && !_digs.Any(d => d.Below is { } floor && (Meets(d.Plan, fresh) || Meets(floor.Cut(d.Plan.Forward), fresh))))
             {
                 Caves = [.. Caves, fresh];
                 var trench = fresh.Trench(terrain.ReadSamples);
@@ -462,7 +477,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 continue;
             }
             TerrainPatch? terrain = null;
-            var defenses = NearDefenses(world, dig);
+            var defenses = dig.Below is null ? NearDefenses(world, dig) : [];
             var front = float.NaN;
             Defense? wall = null;
             bool lastWall = false; // the sound of a wall that is about to give way
@@ -489,7 +504,12 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 // Place the impact near the face, on the side the pickaxe swings from.
                 var offset = toward * MathF.Min(0.4f, 12 / MathF.Max(toward.Length(), 1));
                 workers[id] = new(dig.Id, feet + new Vector3(offset.X, 12, offset.Y), lastWall);
-                if (wall is null) terrain = dig.Strike(bite, m3) ?? terrain;
+                if (dig.Below is not null && dig.WillFinish(bite, m3) && FloorObstruction(world, dig, opening: true) is { } blocker)
+                {
+                    dig.Ordered = false;
+                    Notice(world, dig.Owner, blocker);
+                }
+                else if (wall is null) terrain = dig.Strike(bite, m3) ?? terrain;
                 else StrikeWall(world, dig, bite, wall, m3);
                 if (dig.Finished || !dig.Ordered || _pendingBreaches.Contains(dig.Id)) break;
             }
@@ -505,6 +525,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     /// The station closest to the rock that can be stood on: the navigation mesh reads only one terrain point in two (36), and its edge can be well before the wall.
     Vector2 Station(World world, Dig dig, Bite m, int index)
     {
+        if (dig.Below is not null) return dig.Station(m, index);
         foreach (float behind in (ReadOnlySpan<float>)[0, 9, 18, 27, 36, 45, -9, -18])
             for (float side = 1; side >= 0; side -= 0.5f)
             {
@@ -542,7 +563,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     }
 
     /// The ground as it is now: in the passage between two pieces, it was the neighbor that lowered it.
-    float? HeightAt(Dig dig, Vector2 p) => !dig.IsOpenAt(p) && _digs.Find(o => o.IsOpenAt(p)) is { } other ? other.HeightAt(p) : dig.HeightAt(p);
+    float? HeightAt(Dig dig, Vector2 p) => dig.Below?.Upper
+        ?? (!dig.IsOpenAt(p) && _digs.Find(o => o.IsOpenAt(p)) is { } other ? other.HeightAt(p) : dig.HeightAt(p));
 
     /// One worker in one tick: walks to the station or digs. Returns the m³ taken out.
     float Step(World world, Dig dig, int slot, Vector2 station)
@@ -553,7 +575,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         int k = cold.Jobs.FindIndex(j => j.Type == job);
         bool walking = n.Task == (byte)CharacterTask.GoTo;
 
-        if (Vector2.Distance(new(n.Position.X, n.Position.Z), station) > Near)
+        if (Vector2.Distance(new(n.Position.X, n.Position.Z), station) > Near
+            || dig.Below is { } floor && MathF.Abs(n.Position.Y - floor.Upper) > 10)
         {
             if (walking)
             {
@@ -577,7 +600,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 TaskStart.End(world, slot, TaskEnd.Stopped);
                 return 0;
             }
-            Walk(world, slot, k, station);
+            if (dig.Below is { } below) Walk(world, slot, k, new Vector3(station.X, below.Upper, station.Y));
+            else Walk(world, slot, k, station);
             return 0;
         }
 
@@ -621,6 +645,15 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             h.Add(o.Plan.Origin.Y);
             h.Add(o.Done);
             h.Add((o.Finished ? 1 : 0) + (o.Ordered ? 2 : 0));
+            if (o.Below is { } below)
+            {
+                h.Add(Net.Number(below.Parent));
+                h.Add(below.Head.X); h.Add(below.Head.Y); h.Add(below.Run); h.Add(below.Upper);
+                h.Add(o.Floor);
+                h.Add(o.Plan.Forward.X); h.Add(o.Plan.Forward.Y);
+                h.Add(o.Plan.Shape.Scale);
+                h.Add(Rng.StableHash(o.Plan.Shape.Name));
+            }
         }
         foreach (var c in Caves)
         {

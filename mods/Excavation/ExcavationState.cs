@@ -7,10 +7,10 @@ namespace Excavation;
 /// The excavation visible at one tick. The open and entrance masks share the terrain sample grid.
 public sealed record DigView(string Id, int Owner, string? Planner, Plan Plan, float Floor, float Rise, float Top,
     bool Downward, bool Started, bool Finished, float Advance, float? TunnelEnd,
-    int Column, int Row, int Columns, int Rows, ReadOnlyMemory<byte> Open, ReadOnlyMemory<byte> Mouth, BreachRamp? Breach = null)
+    int Column, int Row, int Columns, int Rows, ReadOnlyMemory<byte> Open, ReadOnlyMemory<byte> Mouth, BreachRamp? Breach = null, FloorLink? Below = null)
 {
     public bool IsRamp => Plan.Shape.Name == Shape.RampName;
-    public string Name => Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
+    public string Name => Below is not null ? $"{Plan.Shape.Name} (lower level)" : Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
     public Tunnel? Tunnel => TunnelEnd is { } end ? new(Plan, Floor, end, Ramp: Breach) : null;
 
     public bool Covers(Vector2 map, float clearance) => Dig.Covers(Plan, map, clearance);
