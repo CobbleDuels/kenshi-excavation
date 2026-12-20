@@ -20,6 +20,8 @@ public static class DigMode
     public static bool Active { get; private set; }
     public static Tool Tool { get; internal set; }
     public static int Index { get; private set; } = 1;
+    static bool _below;
+    internal static bool Below => !Shapeless && _below;
     public static float Scale { get; private set; } = 1;
     public static Shape Shape => Shape.All[Index].Scaled(Scale);
 
@@ -67,7 +69,7 @@ public static class DigMode
     public static void SetActive(bool active)
     {
         Active = active;
-        if (!active) _confirmCleanup = false;
+        if (!active) (_confirmCleanup, _below) = (false, false);
         if (active) Guide.Introduce();
         Clicked = Undo = Cancel = Send = CloseCaves = OverFriend = false;
     }
@@ -113,8 +115,10 @@ public static class DigMode
 
     static bool OnWheel(PlayerInterface __instance, float steps, ref bool __result)
     {
-        if (!Active || !__instance.UiVisible || __instance.ModalOpen || !__instance.HeldModifiers.HasFlag(KeyModifiers.Shift)) return true;
-        Resize(steps > 0 ? ScaleStep : -ScaleStep);
+        if (!Active || !__instance.UiVisible || __instance.UiEditing || __instance.ModalOpen || __instance.Build.Active || steps == 0) return true;
+        if (__instance.HeldModifiers == KeyModifiers.Alt && !Shapeless) _below = steps < 0;
+        else if (__instance.HeldModifiers.HasFlag(KeyModifiers.Shift)) Resize(steps > 0 ? ScaleStep : -ScaleStep);
+        else return true;
         __result = true;
         return false;
     }
@@ -158,7 +162,9 @@ public static class DigMode
     internal static bool Shapeless => Tool is Tool.Ramp or Tool.Reinforce;
 
     /// How the first dig is going or, with nobody sent, what is planned.
-    internal static string Status => Digs is [var dig, ..]
+    internal static string Status => (Shapeless ? "" : Below ? "Lower level [Alt + wheel up]. " : "Current level [Alt + wheel down]. ") + WorkStatus;
+
+    static string WorkStatus => Digs is [var dig, ..]
         ? $"{dig.Name} {dig.Progress * 100:0}%: {(dig.People == 0 ? "nobody digging" : $"{dig.People} digging, {Hours(dig.Hours)} left")}{(Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "")}"
         : Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
         : Tool == Tool.Reinforce ? $"The one who reinforces must be within {DigWork.WallReach / 10:0} m of where you click."
