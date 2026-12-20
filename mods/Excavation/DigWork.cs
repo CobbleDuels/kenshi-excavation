@@ -30,7 +30,7 @@ public sealed record OrderDig(IReadOnlyList<CharacterId> Who, string? Target = n
 public sealed class DigWork(string mod, DigSettings settings, Func<float, float, float> ground) : ITickSystem, IStateHashed, IModSaveData, IChooserOwner, IJobSource, INeedRateFilter
 {
     public const TaskType DigTask = (TaskType)7310;
-    const string Animation = "stonemine";
+    internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
     const int Format = 6; // of what goes into the save
@@ -47,6 +47,11 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
 
     /// Who is swinging the pickaxe right now; the hunger math reads it from several threads.
     volatile HashSet<CharacterId> _digging = [];
+
+    // Presentation only. The host requests these copies when it has audio; the simulation never uses their contents.
+    internal volatile bool ObserveSound;
+    internal volatile IReadOnlyDictionary<CharacterId, DigSound.Worker> SoundWorkers = new Dictionary<CharacterId, DigSound.Worker>();
+    internal volatile IReadOnlyDictionary<int, Cave> SoundResidents = new Dictionary<int, Cave>();
 
     /// The digs that can be worked on now: ordered, and with the way to them open. Replaced as a whole.
     volatile Dig[] _ready = [];
@@ -316,6 +321,7 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
 
     public void SlowWorld(World world)
     {
+        bool withSound = ObserveSound;
         Data ??= world.SystemOf<Meitou.Simulation.Population.PopulationSystem>()?._data;
         foreach (var c in Caves)
             if (!c.Accessible)
@@ -355,6 +361,7 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
         }
 
         var digging = new HashSet<CharacterId>();
+        Dictionary<CharacterId, DigSound.Worker>? workers = withSound ? new() : null;
         foreach (var dig in _digs.ToArray())
         {
             if (!teams.TryGetValue(dig, out var team))
@@ -372,7 +379,17 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
                 if (m3 <= 0) continue;
                 people++;
                 total += m3;
-                digging.Add(characters.IdOf(team[i]));
+                var id = characters.IdOf(team[i]);
+                digging.Add(id);
+                if (workers is not null)
+                {
+                    var feet = characters.Next[team[i]].Position;
+                    var face = dig.Plan.ToMap(bite.Center);
+                    var toward = new Vector2(face.X - feet.X, face.Y - feet.Z);
+                    // Place the impact near the face, on the side the pickaxe swings from.
+                    var offset = toward * MathF.Min(0.4f, 12 / MathF.Max(toward.Length(), 1));
+                    workers[id] = new(dig.Id, feet + new Vector3(offset.X, 12, offset.Y));
+                }
                 terrain = dig.Strike(bite, m3) ?? terrain;
             }
             (dig.People, dig.Pace) = (people, total / world.Settings.TickSeconds);
@@ -381,6 +398,18 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
             if (terrain is not null) world.Defer(new SetTerrainPatch(terrain.WithId(mod + "/" + terrain.Id)) { Tick = world.Tick + 1 });
         }
         if (!digging.SetEquals(_digging)) _digging = digging;
+        if (workers is not null)
+        {
+            SoundWorkers = workers;
+            if (world.Tick % 16 == 0)
+            {
+                var residents = new Dictionary<int, Cave>();
+                foreach (var cave in Caves)
+                    foreach (var group in cave.Groups)
+                        if (group.Squad >= 0) residents[group.Squad] = cave;
+                SoundResidents = residents;
+            }
+        }
     }
 
     /// The station closest to the rock that can be stood on: the navigation mesh reads only one terrain point in two (36), and its edge can be well before the wall.

@@ -20,6 +20,9 @@ public sealed class DigSettings
     [Setting("Pickaxe wear", Hint = "At 1 a new pickaxe lasts about two tunnels in untrained hands. 0: it never breaks.", Min = 0, Max = 5, Step = 0.25)]
     public float Wear { get; set; } = 1;
 
+    [Setting("Digging sounds", Hint = "Volume of pickaxe strikes and cave residents. 0: off.", Min = 0, Max = 1, Step = 0.05)]
+    public float Sound { get; set; } = 1;
+
     [Setting("Days until a cave changes hands", Hint = "How long a cleared cave usually stays empty before people or animals of the region move in. Rivals take longer to fight over an occupied one. 0: caves never change.", Min = 0, Max = 30, Step = 0.5)]
     public float Retake { get; set; } = 3;
 }
@@ -37,6 +40,7 @@ public sealed class Excavation : IMod, IModDataPhase
 
     ModContext _c = null!;
     readonly DigSettings _settings = new();
+    DigSound _sound = null!;
     volatile DigWork? _digWork; // the one of the loaded world
     (string Id, long When)? _pending; // the game only undoes it on the next tick
     readonly List<Dig> _planned = []; // digs the simulation has not seen yet (game paused)
@@ -49,6 +53,7 @@ public sealed class Excavation : IMod, IModDataPhase
     {
         _c = c;
         c.AddSettings(_settings);
+        _sound = new(c.Streams);
         c.AddJobType(DigWork.DigTask, "Dig");
         c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, (x, z) => c.Terrain.HeightAt(x, z)), SystemAnchor.AfterPart(StandardParts.Combat));
         DigMode.Install(c);
@@ -336,11 +341,14 @@ public sealed class Excavation : IMod, IModDataPhase
         if (frame.TitleOpen || frame.BuildModeActive || frame.PhotoModeActive) DigMode.SetActive(false);
         if (frame.TitleOpen || _digWork is not { } digWork)
         {
+            if (_digWork is { } previous) previous.ObserveSound = false;
+            _sound.Stop();
             _planned.Clear();
             Hologram.Figures = [];
             return;
         }
         CaveView.Draw(Digs, digWork.Caves);
+        digWork.ObserveSound = _sound.Frame(frame, _settings.Sound, digWork.SoundWorkers, digWork.SoundResidents);
         if (digWork.HasDigger) Guide.Introduce();
         if (_scatterer?.DigWork != digWork)
         {

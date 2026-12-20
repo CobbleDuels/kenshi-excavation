@@ -180,7 +180,7 @@ public static class CaveView
     }
 
     /// Is there rock at this point?
-    static bool Rock(Vector3 p) => p.Y < Height(p.X, p.Z) && !InTunnel(p);
+    internal static bool Rock(Vector3 p, float clearance = 0) => p.Y + clearance < Height(p.X, p.Z) && !InTunnel(p);
 
     static void FeetOnFloor(float x, float z, float refY, ref float height, ref Vector3 normal, ref bool __result)
     {
