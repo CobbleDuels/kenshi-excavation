@@ -239,9 +239,16 @@ public static class CaveView
         return false;
     }
 
-    static ICavity? CameraTunnel(StrategyCamera? c) =>
-        c is not null && Under(c.PivotXz.X, c.PivotXz.Y) is { } t && c._pivotY < t.Ceiling(c.PivotXz.X, c.PivotXz.Y)
-        && Height(c.PivotXz.X, c.PivotXz.Y) > t.FloorAt(c.PivotXz.X, c.PivotXz.Y) + 20 ? t : null;
+    static ICavity? CameraTunnel(StrategyCamera? c)
+    {
+        if (c is null) return null;
+        var (x, z) = (c.PivotXz.X, c.PivotXz.Y);
+        if (Under(x, z) is not { } t) return null;
+        float floor = t.FloorAt(x, z);
+        // Where pieces join, the highest ceiling of that level counts: the end of a small one is lower than the camera, which would come out over the mountain.
+        return Height(x, z) > floor + 20
+            && Array.Exists(_tunnels, v => v.InPlan(x, z) && MathF.Abs(v.FloorAt(x, z) - floor) < 10 && c._pivotY < v.Ceiling(x, z)) ? t : null;
+    }
 
     /// Whoever is underground stays on the floor; whoever walks over the top stays on top.
     static void CameraGround(CameraRig __instance, float x, float z, float top, ref float __result)
