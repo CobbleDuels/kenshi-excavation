@@ -7,22 +7,25 @@ namespace Excavation;
 /// Only accepts what has enough rock above it and does not touch a branch already placed.
 public sealed class Generator(int seed, CaveKind kind, Func<float, float, float> height)
 {
+    const int Attempts = 400;
     const float CorridorStep = 30, Cover = 22, Wall = 44, MinFloor = 110, Ramp = 0.5f;
 
     readonly record struct Tip(Vector2 P, float Floor, float Width, float Height, float Heading);
 
     readonly Random _r = new(seed);
     readonly List<Segment> _segments = [];
-    Vector2 _face, _forward;
+    Vector2 _face, _forward, _mouth, _inside;
+    float _floor, _depth, _setback;
+    int _tried;
 
-    /// "wall" is the point aimed at, "outside" is where it is seen from. null when the mountain can't hold the cave there.
-    public Cave? Generate(string id, Vector3 outside, Vector3 wall)
+    /// "target" is the point aimed at, "outside" is where it is seen from. false when the mountain can't hold a cave there.
+    internal bool Begin(Vector2 outside, Vector2 target)
     {
-        Vector2 target = new(wall.X, wall.Z), forward = Vector2.Normalize(target - new Vector2(outside.X, outside.Z));
+        var forward = Vector2.Normalize(target - outside);
         float HeightAhead(float along) => height(target.X + forward.X * along, target.Y + forward.Y * along);
 
         // The face of the mountain, and behind it the point where the ground is already level with the viewer.
-        float floor = height(outside.X, outside.Z), face = -90, setback = 18, descends = 0;
+        float floor = height(outside.X, outside.Y), face = -90, setback = 18, descends = 0;
         while (face < 150 && HeightAhead(face) < floor + 30) face += 3;
         if (face < 150)
         {
@@ -38,28 +41,32 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
             (face, setback, descends) = (0, 60, Ramp);
             floor = HeightAhead(0);
             while (setback < 300 && HeightAhead(setback - 18) < floor - Ramp * (setback - 18) + 1.55f * 48 + 8) setback += 6;
-            if (setback >= 300) return null;
+            if (setback >= 300) return false;
             face = setback; // from here on it is underground
         }
-        var mouth = target + forward * (face - setback);
-        (_face, _forward) = (target + forward * face, forward);
+        (_face, _forward, _mouth) = (target + forward * face, forward, target + forward * (face - setback));
+        (_floor, _setback) = (floor, setback);
+        (_inside, _depth) = (_mouth + forward * (setback + 60), floor - descends * (setback + 60));
+        return true;
+    }
 
-        for (int attempt = 0; attempt < 400; attempt++)
+    /// Tries a few more layouts. true when it is over, with the cave or with none.
+    internal bool Advance(string id, int layouts, out Cave? cave)
+    {
+        cave = null;
+        for (; layouts > 0 && _tried < Attempts; layouts--, _tried++)
         {
             _segments.Clear();
-            float heading = MathF.Atan2(forward.Y, forward.X);
             float width = Between(40, 48);
             // The start is straight, so the whole mouth comes out of the wall.
-            var inside = mouth + forward * (setback + 60);
-            float depth = floor - descends * (setback + 60);
-            _segments.Add(new(mouth, inside, floor, depth, width, width, width, width));
-            var tip = new Tip(inside, depth, width, width, heading);
-            if (!Covered(inside, depth, width, width)) return null;
+            _segments.Add(new(_mouth, _inside, _floor, _depth, width, width, width, width));
+            if (!Covered(_inside, _depth, width, width)) return true;
 
-            if (!LayOut(tip)) continue;
-            return new(id, seed, [.. _segments], mouth, forward, setback) { Kind = kind };
+            if (!LayOut(new(_inside, _depth, width, width, MathF.Atan2(_forward.Y, _forward.X)))) continue;
+            cave = new(id, seed, [.. _segments], _mouth, _forward, _setback) { Kind = kind };
+            return true;
         }
-        return null;
+        return _tried == Attempts;
     }
 
     /// The rooms and corridors of each kind. The dead end is always the last segment.

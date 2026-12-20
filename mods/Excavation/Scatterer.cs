@@ -13,12 +13,48 @@ sealed class Scatterer(ModTerrain terrain)
     const float Cell = 8000, Reach = 9000, Margin = 900, FromTown = 1500, BetweenLarge = 20000;
     const int Sides = (int)(WorldLayout.WorldSize / Cell) + 1;
 
-    const int Tries = 90;
+    const int Tries = 90, LayoutsPerTick = 2;
 
-    /// A square being searched. It takes one try per tick: all of them at once could freeze the game for over a second.
+    /// A square being searched, a little per tick: all of it at once could freeze the game for over a second.
     sealed record Pending(int Cell, Vector2 At, int Seed, CaveKind Kind, Random Dice)
     {
         public int Tried;
+        public Candidate? Candidate;
+    }
+
+    /// A place being tried: first the ways up to it, one per tick, then the layouts. It sees the terrain as it was when the try began.
+    sealed class Candidate(Vector2 outside, Vector2 forward, CaveGround ground, Generator generator)
+    {
+        int _side = -2;
+        bool _reachable, _begun;
+
+        /// true when this place is settled, with its cave or with none.
+        public bool Advance(string id, out Cave? cave)
+        {
+            cave = null;
+            if (!_reachable)
+            {
+                _reachable = IsOpenAhead(_side);
+                return !_reachable && ++_side > 2;
+            }
+            if (!_begun && !generator.Begin(outside, outside + forward * 140)) return true;
+            _begun = true;
+            return generator.Advance(id, LayoutsPerTick, out cave);
+        }
+
+        /// Can people walk up to it along this heading? On a plateau or halfway up a cliff none works.
+        bool IsOpenAhead(int side)
+        {
+            var heading = Cave.Outward(forward, side * 0.4f);
+            float before = ground.HeightAt(outside.X, outside.Y);
+            for (float far = 40; far <= 1600; far += 40)
+            {
+                float now = ground.HeightAt(outside.X + heading.X * far, outside.Y + heading.Y * far);
+                if (MathF.Abs(now - before) >= 26 || now <= 105) return false;
+                before = now;
+            }
+            return true;
+        }
     }
     Pending? _search;
 
@@ -39,15 +75,14 @@ sealed class Scatterer(ModTerrain terrain)
             int seed = (next.Cell + 1) * 1000000 + tries * 100000 + dice.Next(1, 100000);
             _search = new(next.Cell, next.At, seed, Excavation.PickKind(seed), dice);
         }
-        int cell = _search.Cell;
-        if (Try(world, data, _search, caves) is { } cave)
-        {
-            _search = null;
-            return (cell, cave);
-        }
-        if (++_search.Tried < Tries) return null;
+        var s = _search;
+        Cave? cave = null;
+        s.Candidate ??= Try(world, data, s, caves);
+        if (s.Candidate is { } place && !place.Advance($"cave-{s.Seed}", out cave)) return null;
+        s.Candidate = null;
+        if (cave is null && ++s.Tried < Tries) return null;
         _search = null;
-        return (cell, null);
+        return (s.Cell, cave);
     }
 
     static (int Cell, Vector2 At)? Pick(World world, IReadOnlySet<int> made)
@@ -81,40 +116,20 @@ sealed class Scatterer(ModTerrain terrain)
     static int Index(float v) => (int)MathF.Floor((v + WorldLayout.WorldSize / 2f) / Cell);
     static Vector2 Corner(int x, int z) => new(x * Cell - WorldLayout.WorldSize / 2f, z * Cell - WorldLayout.WorldSize / 2f);
 
-    /// Can people walk up to it from the front? On a plateau or halfway up a cliff no heading works.
-    bool Reachable(Vector2 p, Vector2 forward)
-    {
-        for (int side = -2; side <= 2; side++)
-        {
-            var heading = Cave.Outward(forward, side * 0.4f);
-            float before = terrain.HeightAt(p.X, p.Y);
-            bool free = true;
-            for (float far = 40; far <= 1600 && free; far += 40)
-            {
-                float now = terrain.HeightAt(p.X + heading.X * far, p.Y + heading.Y * far);
-                free = MathF.Abs(now - before) < 26 && now > 105;
-                before = now;
-            }
-            if (free) return true;
-        }
-        return false;
-    }
-
-    Cave? Try(World world, PopulationData data, Pending s, IReadOnlyList<Cave> caves)
+    Candidate? Try(World world, PopulationData data, Pending s, IReadOnlyList<Cave> caves)
     {
         var p = Corner(s.Cell % Sides, s.Cell / Sides) + new Vector2(Margin) + new Vector2(s.Dice.NextSingle(), s.Dice.NextSingle()) * (Cell - 2 * Margin);
-        if (terrain.HeightAt(p.X, p.Y) < 125 || Vector2.Distance(p, s.At) < Margin) return null;
+        var ground = new CaveGround(terrain._host.Patched, world.Terrain.Patches);
+        if (ground.HeightAt(p.X, p.Y) < 125 || Vector2.Distance(p, s.At) < Margin) return null;
         if (data.Sites.Any(o => Vector2.Distance(new(o.Position.X, o.Position.Z), p) < o.Town.Radius + FromTown)) return null;
         // Facing the steepest climb: a wall, when there is one.
         var forward = Enumerable.Range(0, 12).Select(a => new Vector2(MathF.Cos(a * MathF.PI / 6), MathF.Sin(a * MathF.PI / 6)))
-            .MaxBy(d => terrain.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
-        if (!Reachable(p, forward)) return null;
+            .MaxBy(d => ground.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
         // The last tries accept a small cave, which fits almost any relief.
         var kind = Residents.FitToRegion(world, data, p, s.Tried < 44 ? s.Kind : s.Tried < 68 ? CaveKind.Hideout : CaveKind.Empty);
         // Faction camps and ruins are rare: never two in the same area.
         if (kind is CaveKind.Base or CaveKind.Ruin && caves.Any(o => o.Kind is CaveKind.Base or CaveKind.Ruin && Vector2.Distance(o.Mouth, p) < BetweenLarge))
             kind = Residents.FitToRegion(world, data, p, CaveKind.Den);
-        var target = p + forward * 140;
-        return new Generator(s.Seed, kind, terrain.HeightAt).Generate($"cave-{s.Seed}", new(p.X, 0, p.Y), new(target.X, 0, target.Y));
+        return new(p, forward, ground, new(s.Seed, kind, ground.HeightAt));
     }
 }
