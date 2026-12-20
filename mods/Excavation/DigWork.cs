@@ -130,8 +130,13 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                         else _targets.Remove(id);
                         if (!HasPickaxe(cold)) Warn(world, cold, id, "has no pickaxe to dig with");
                         else if (Starving(cold)) Warn(world, cold, id, "is too hungry to dig");
-                        // Whoever sat down to rest, like people whose player left and came back, gets up; beds are another order and stay.
-                        if (cold.OrderQueue.Front is { Row: TaskType.Rest }) PlayerOrders.Stop(world, slot, cold);
+                        else if (cold.OrderQueue.Front is { Row: TaskType.Rest })
+                        {
+                            // End floor rest without erasing the orders queued behind it.
+                            cold.OrderQueue.PopFront();
+                            if (cold.Running is { Row: TaskType.Rest, Source: TaskSource.Order })
+                                TaskStart.End(world, slot, TaskEnd.Stopped);
+                        }
                         DecisionSystem.Request(world, slot);
                     }
                     Notice(world, faction, order.Target is null ? "Digs ordered for your faction" : "Digger orders accepted");
@@ -616,7 +621,9 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (version >= 7)
         {
             _lastId = r.ReadInt32();
-            _scatterer.Salt = r.ReadInt32();
+            // Format 7 was written both with and without the salt. Its tail is a count and pairs of ints.
+            if (version >= 8 || (s.Length - s.Position) % (2 * sizeof(int)) == 0)
+                _scatterer.Salt = r.ReadInt32();
             _checkTerrain = true;
             for (int n = r.ReadInt32(); n > 0; n--) _redone.Add(r.ReadInt32(), r.ReadInt32());
         }

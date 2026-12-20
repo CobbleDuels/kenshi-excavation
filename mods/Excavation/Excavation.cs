@@ -73,6 +73,7 @@ public sealed class Excavation : IMod, IModDataPhase
 
     object? _aimed;
     Target? _target;
+    int[] _aimOwners = [];
 
     bool IsOpen(Vector2 p, DigView? except = null) => Digs.Any(o => o != except && o.IsOpenAt(p));
 
@@ -190,12 +191,13 @@ public sealed class Excavation : IMod, IModDataPhase
             var planner = new Planner(_c.Terrain, Digs);
             _target = neighbor is null ? planner.AimAt(near.Position, point, DigMode.Tool, DigMode.Index, DigMode.Scale)
                 : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale);
-            // The server would refuse it: say so before the click.
-            if (_target is { } found && Digs.Any(d => !Share(snapshot, d.Owner) && DigWork.Meets(found.Plan, d.Plan)))
-                _target = found with { Dig = null, Reason = DigWork.Foreign };
+            _aimOwners = _target is { } found
+                ? [.. Digs.Where(d => d.Owner != _faction && DigWork.Meets(found.Plan, d.Plan)).Select(d => d.Owner).Distinct()] : [];
             _aimed = now;
         }
         if (_target is not { } aim) return;
+        // Treaties can change without the cursor or the ground moving.
+        if (_aimOwners.Any(owner => !Share(snapshot, owner))) aim = aim with { Dig = null, Reason = DigWork.Foreign };
 
         if (aim.Dig is { } dig)
         {

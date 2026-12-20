@@ -23,7 +23,7 @@ sealed class Scatterer(ModTerrain terrain)
     Pending? _search;
 
     /// Makes each world's caves its own; kept in the save.
-    internal int Salt = Random.Shared.Next();
+    internal int Salt;
 
     /// A square just settled, with its cave or with none. An unfinished search starts over after loading, with the same dice.
     internal (int Cell, Cave? Cave)? Find(World world, PopulationData data, IReadOnlySet<int> made,
@@ -33,13 +33,14 @@ sealed class Scatterer(ModTerrain terrain)
         {
             if (world.Tick % 60 != 0 || Pick(world, made) is not { } next) return null;
             int tries = redo.GetValueOrDefault(next.Cell);
-            var dice = new Random(unchecked((next.Cell + 1) * 7919 + tries * 104729 + Salt));
+            int salt = Salt != 0 ? Salt : unchecked((int)(world.Seed ^ (world.Seed >> 32)));
+            var dice = new Random(unchecked((next.Cell + 1) * 7919 + tries * 104729 + salt));
             if (tries == 0 && dice.Next(5) < 3) return (next.Cell, null);
             int seed = (next.Cell + 1) * 1000000 + tries * 100000 + dice.Next(1, 100000);
             _search = new(next.Cell, next.At, seed, Excavation.PickKind(seed), dice);
         }
         int cell = _search.Cell;
-        if (Try(data, _search, caves) is { } cave)
+        if (Try(world, data, _search, caves) is { } cave)
         {
             _search = null;
             return (cell, cave);
@@ -99,7 +100,7 @@ sealed class Scatterer(ModTerrain terrain)
         return false;
     }
 
-    Cave? Try(PopulationData data, Pending s, IReadOnlyList<Cave> caves)
+    Cave? Try(World world, PopulationData data, Pending s, IReadOnlyList<Cave> caves)
     {
         var p = Corner(s.Cell % Sides, s.Cell / Sides) + new Vector2(Margin) + new Vector2(s.Dice.NextSingle(), s.Dice.NextSingle()) * (Cell - 2 * Margin);
         if (terrain.HeightAt(p.X, p.Y) < 125 || Vector2.Distance(p, s.At) < Margin) return null;
@@ -109,10 +110,10 @@ sealed class Scatterer(ModTerrain terrain)
             .MaxBy(d => terrain.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
         if (!Reachable(p, forward)) return null;
         // The last tries accept a small cave, which fits almost any relief.
-        var kind = Residents.FitToRegion(data, p, s.Tried < 44 ? s.Kind : s.Tried < 68 ? CaveKind.Hideout : CaveKind.Empty);
+        var kind = Residents.FitToRegion(world, data, p, s.Tried < 44 ? s.Kind : s.Tried < 68 ? CaveKind.Hideout : CaveKind.Empty);
         // Faction camps and ruins are rare: never two in the same area.
         if (kind is CaveKind.Base or CaveKind.Ruin && caves.Any(o => o.Kind is CaveKind.Base or CaveKind.Ruin && Vector2.Distance(o.Mouth, p) < BetweenLarge))
-            kind = Residents.FitToRegion(data, p, CaveKind.Den);
+            kind = Residents.FitToRegion(world, data, p, CaveKind.Den);
         var target = p + forward * 140;
         return new Generator(s.Seed, kind, terrain.HeightAt).Generate($"cave-{s.Seed}", new(p.X, 0, p.Y), new(target.X, 0, target.Y));
     }
