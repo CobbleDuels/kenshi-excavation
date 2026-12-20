@@ -1,0 +1,127 @@
+using System.Numerics;
+using Meitou.Data.Ui;
+using Meitou.Game.Ui;
+using Meitou.Modding;
+
+namespace Excavation;
+
+/// The button and the panel of the digging mode in the classic interface, in its own skins: the same functions as DigMode.Draw, which only shows in the Meitou one.
+sealed class ClassicPanel(ModContext c) : IUiExtension
+{
+    const string Font = "Kenshi_StandardFont_Medium";
+    const float TextScale = 0.1f; // the game never draws text smaller than its HUD's: this asks for exactly that size, which follows the player's settings
+    const float LineHeight = 16; // of that text, in the units of the panel
+
+    // The free room above the game's bottom bar, in fractions of the screen: from the information panel to the floor buttons, above the messages.
+    const float Left = 0.1735f, Right = 0.679f, Bottom = 0.713f;
+
+    static readonly Vector4 Dim = new(0.6f, 0.58f, 0.53f, 1), Lit = new(0.87f, 0.84f, 0.75f, 1), Bad = new(0.9f, 0.38f, 0.28f, 1);
+
+    readonly Dictionary<string, Action> _presses = [];
+    string _press = "", _button = "", _label = "", _centered = "", _frame = "", _empty = "", _filled = "", _ink = "";
+
+    public string Id => "excavation-dig";
+
+    public void Register(UiRegistration registration)
+    {
+        _press = registration.RegisterAction("press", a =>
+        {
+            c.PostInterfaceSound("General_Click");
+            _presses[a.Argument]();
+        });
+        string Style(string name, UiStyle style) => registration.RegisterStyle(name, style with { FontName = Font, TextScale = TextScale });
+        _button = Style("button", new() { Skin = "Kenshi_Button1Skin", TextAlign = "Center", Text = Dim, Hover = new(0.8f, 0.62f, 0.3f, 1) });
+        _label = Style("label", new() { Text = Lit });
+        _centered = Style("centered", new() { Text = Lit, TextAlign = "Center" });
+        _frame = Style("frame", new() { Skin = "Kenshi_FloatingPanelSkin" });
+        _empty = Style("empty", new() { Skin = "Kenshi_ProgressBarEmptySkin" });
+        _filled = Style("filled", new() { Skin = "Kenshi_ProgressBarFilledSkin" });
+        _ink = Style("ink", new() { Background = Lit });
+
+        registration.AddScreenControls(UiScreens.Hud, "SpeedButtonsPanel", UiAnchorPlacement.Above, context =>
+        {
+            float s = Unit(context.Frame);
+            return Button("dig-mode", new(96 * s, 26 * s, 6 * s, Bottom: 4 * s), $"Dig [{DigMode.KeyName}]", DigMode.Toggle, DigMode.ButtonTooltip, DigMode.Active);
+        });
+        registration.Contribute(UiSlots.Overlay, Panel, mode: UiMode.Faithful);
+    }
+
+    /// One unit of the panel in pixels: it grows with the text.
+    static float Unit(UiFrameContext frame) => frame.Measure("0", Font, TextScale).Y is > 0 and var height ? height / LineHeight : frame.Viewport.Height / 900;
+
+    UiNode Button(string id, UiPlacement at, string text, Action press, string tooltip, bool chosen = false, bool enabled = true)
+    {
+        _presses[id] = press;
+        var button = new UiNode(id, UiNodeKind.Button)
+        {
+            Placement = at, Style = _button, Text = text, Action = _press, Argument = id, Tooltip = tooltip, Enabled = enabled,
+            TextColour = chosen ? Lit : null, Opacity = enabled ? 1 : 0.5f,
+        };
+        // The skin's own lit state is out of reach of a mod: a line at the foot marks what is on.
+        if (chosen) button.Children.Add(new(id + "-on") { Placement = new(new(-12, 1), 2, 6, Bottom: 2), Style = _ink, Pickable = false });
+        return button;
+    }
+
+    UiNode Panel(UiFrameContext frame)
+    {
+        if (!DigMode.Active) return new("dig-panel") { Visible = false };
+        var screen = frame.Viewport;
+        float s = MathF.Min(Unit(frame), (Right - Left) * screen.Width / DigMode.Width);
+        // Whole pixels, so the strips of the icons show no seams.
+        UiPlacement At(float x, float y, float w, float h) => new(MathF.Round(w * s), MathF.Round(h * s), MathF.Round(x * s), MathF.Round(y * s));
+        var panel = new UiNode("dig-panel")
+        {
+            Style = _frame,
+            Placement = At(0, 0, DigMode.Width, DigMode.Height) with
+            {
+                Left = MathF.Round(Right * screen.Width - DigMode.Width * s),
+                Top = MathF.Round(Bottom * screen.Height - (DigMode.Height + 5) * s),
+            },
+        };
+        void Add(UiNode node) => panel.Children.Add(node);
+        UiNode Text(string id, UiPlacement at, string text, string style, Vector4? color = null) =>
+            new(id, UiNodeKind.Label) { Placement = at, Text = text, Style = style, TextColour = color };
+
+        for (int i = 0; i < DigMode.Ways.Length; i++)
+        {
+            var way = (Tool)i;
+            Add(Button("dig-way" + i, At(12 + i * 104, 10, 98, 24), DigMode.Ways[i].Name, () => DigMode.Tool = way, DigMode.Ways[i].Tooltip, DigMode.Tool == way));
+        }
+        Add(Button("dig-send", At(330, 10, 114, 24), "Dig it all [F]", () => DigMode.Send = true, "Send the selected people to dig everything planned", enabled: DigMode.Planned.Pieces > 0));
+        Add(Button("dig-undo", At(450, 10, 84, 24), "Undo [Z]", () => DigMode.Undo = true, "Undo the last shape"));
+        Add(Button("dig-exit", At(540, 10, 78, 24), $"Exit [{DigMode.KeyName}]", () => DigMode.SetActive(false), "Back to exploring [Esc]"));
+        Add(Button("dig-help", At(624, 10, 24, 24), "?", Guide.ToggleKeys, "Keys and how digging works"));
+
+        bool ramp = DigMode.Tool == Tool.Ramp;
+        for (int i = 0; i < Shape.All.Length; i++)
+        {
+            int index = i;
+            bool chosen = i == DigMode.Index && !ramp;
+            var shape = Button("dig-shape" + i, At(12 + i * 96, 40, 90, 66), "", () => DigMode.Choose(index), DigMode.ShapeTooltip(i), chosen);
+            foreach (var strip in DigMode.Icon(Shape.All[i], new(0, 4 * s, 90 * s, 40 * s)))
+                shape.Children.Add(new("dig-icon" + i)
+                {
+                    Placement = new(strip.Width, strip.Height, strip.X, strip.Y), Style = _ink, Opacity = chosen ? 1 : ramp ? 0.25f : 0.5f, Pickable = false,
+                });
+            shape.Children.Add(Text("dig-name" + i, At(0, 44, 90, 16), Shape.All[i].Name, _centered, chosen ? Lit : Dim));
+            shape.Children.Add(Text("dig-number" + i, At(7, 3, 20, 16), $"{i + 1}", _label, chosen ? Lit : Dim));
+            Add(shape);
+        }
+
+        Add(Text("dig-size", At(498, 40, 150, 16), "Size", _centered));
+        Add(Button("dig-smaller", At(498, 60, 34, 30), "-", () => DigMode.Resize(-0.25f), "Smaller [-] or [Shift + wheel]", enabled: !ramp && DigMode.Scale > 0.5f));
+        Add(Text("dig-scale", At(532, 60, 82, 30), $"{DigMode.Scale * 100:0}%", _centered));
+        Add(Button("dig-bigger", At(614, 60, 34, 30), "+", () => DigMode.Resize(0.25f), "Bigger [=] or [Shift + wheel]", enabled: !ramp && DigMode.Scale < 2.5f));
+
+        Add(Text("dig-aim", At(12, 111, 636, 18), DigMode.Aim.Text, _label, DigMode.Aim.Error ? Bad : null));
+        bool digging = DigMode.Digs.Length > 0;
+        Add(Text("dig-status", At(12, 131, digging ? 380 : 636, 18), DigMode.Status, _label, Dim));
+        if (digging)
+            Add(new("dig-work")
+            {
+                Placement = At(400, 135, 248, 11), Style = _empty, Pickable = false,
+                Children = { new("dig-done") { Placement = new(UiLength.Percent(Math.Clamp(DigMode.Digs[0].Progress, 0, 1) * 100), UiLength.Fill), Style = _filled, Pickable = false } },
+            });
+        return panel;
+    }
+}
