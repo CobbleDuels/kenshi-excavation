@@ -240,13 +240,14 @@ public sealed class Excavation : IMod, IModDataPhase
         (_target, _aimed) = (null, null);
     }
 
-    /// Over a breach in the own base a click seals it; with Reinforce chosen it strengthens the room. false leaves the click to the digging.
+    /// With Reinforce chosen a click strengthens the room; otherwise, over a breach in the own base, it seals it. false leaves the click to the digging.
     bool Defend(ModFrame frame, Vector3? at, bool clicked)
     {
         var point = at is { } p ? new Vector2(p.X, p.Z) : default;
-        var breach = at is null ? null : frame.Snapshot.Extra<WallMarks>()?.Marks.FirstOrDefault(m =>
+        bool reinforce = DigMode.Tool == Tool.Reinforce;
+        var breach = at is null || reinforce ? null : frame.Snapshot.Extra<WallMarks>()?.Marks.FirstOrDefault(m =>
             m.Defender == _faction && !m.Sealed && Vector2.Distance(m.Point, point) < DigWork.WallReach / 2);
-        if (breach is null && DigMode.Tool != Tool.Reinforce) return false;
+        if (breach is null && !reinforce) return false;
         _target = null;
 
         int people = frame.Selected.Count;

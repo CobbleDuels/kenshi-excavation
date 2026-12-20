@@ -146,6 +146,7 @@ public static class DigMode
     internal static string Status => Digs is [var dig, ..]
         ? $"{dig.Name} {dig.Progress * 100:0}%: {(dig.People == 0 ? "nobody digging" : $"{dig.People} digging, {Hours(dig.Hours)} left")}{(Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "")}"
         : Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
+        : Tool == Tool.Reinforce ? "The one who reinforces must be within 12 m of where you click."
         : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.";
 
     static bool _confirmCleanup;
