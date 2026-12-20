@@ -1,5 +1,4 @@
 using System.Numerics;
-using HarmonyLib;
 using Meitou.Data.Gameplay.Bodies;
 using Meitou.Data.World;
 using Meitou.Modding;

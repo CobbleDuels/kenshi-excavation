@@ -6,16 +6,18 @@ using Meitou.Simulation;
 
 namespace Excavation;
 
-/// Host-only sounds. The worker records can also come from a remote snapshot.
+/// Pickaxe strikes and resident noises, played on this machine from where the camera is. On a client the workers come from the host's snapshot.
 sealed class DigSound(ModStreams streams)
 {
     internal readonly record struct Worker(string Dig, Vector3 At, bool LastWall = false);
-    internal sealed record Clip(float[] Samples, int Rate);
+    sealed record Clip(float[] Samples, int Rate);
     sealed record Voice(ModStream Handle, Sample Sample, Vector3 At, double End);
 
     const float StrikeReach = 900, ResidentReach = 420;
     const int VoiceLimit = 4, GeneratedRate = 24000;
-    const float HitPhase = 0.30f; // the stone mine's Impact event on stonemine
+    const float HitPhase = 0.30f; // where in the stonemine animation loop the pick hits the rock
+    const float Muffled = 42; // 4 m of rock muffles a sound fully
+    const float HandHeight = 12; // sounds start this far above the feet
     readonly List<Voice> _voices = [];
     Dictionary<CharacterId, (string Dig, float Phase)> _phases = [], _nextPhases = [];
     Task<Clip[]>? _stone;
@@ -23,20 +25,20 @@ sealed class DigSound(ModStreams streams)
     int _world = -1;
     double _clock, _nextScan, _nextTrace, _nextStrike, _nextResident;
 
-    public bool Frame(ModFrame frame, float volume, IReadOnlyDictionary<CharacterId, Worker> workers,
+    public void Frame(ModFrame frame, float volume, IReadOnlyDictionary<CharacterId, Worker> workers,
         IReadOnlyDictionary<int, Cave> residents)
     {
         if (_world != frame.WorldNumber)
         {
             Stop();
             _world = frame.WorldNumber;
-            return false;
+            return;
         }
         var eye = frame.CameraEye;
         if (frame.Paused || !(volume > 0) || frame.Snapshot.Tick < 0 || !float.IsFinite(streams.HeardDistanceSquared(eye)))
         {
             Stop();
-            return false;
+            return;
         }
         if (_stone is null && frame._host.Sound.Audio is { Player: var player })
         {
@@ -58,7 +60,7 @@ sealed class DigSound(ModStreams streams)
             foreach (var voice in _voices) voice.Sample.Obstruction = Trace(eye, voice.At);
             _nextTrace = _clock + 0.125;
         }
-        if (_clock < _nextScan) return true;
+        if (_clock < _nextScan) return;
         _nextScan = _clock + 0.025;
 
         // Keep animation phase even for a hit we drop. A skipped hit is never replayed later.
@@ -82,7 +84,7 @@ sealed class DigSound(ModStreams streams)
                 if (canListen && !character.Down && character.Body is not { Dead: true }
                     && residents.TryGetValue(character.SquadId, out var cave))
                 {
-                    var at = character.Position + Vector3.UnitY * 12;
+                    var at = character.Position + Vector3.UnitY * HandHeight;
                     float distance = streams.HeardDistanceSquared(at);
                     if (distance < residentDistance && cave.Inside(at) > 0) (resident, residentDistance) = (character, distance);
                 }
@@ -101,10 +103,9 @@ sealed class DigSound(ModStreams streams)
         if (canListen)
         {
             if (resident is not null)
-                Play(MakeResident(resident.Animal), eye, resident.Position + Vector3.UnitY * 12, db - 22, ResidentReach);
+                Play(MakeResident(resident.Animal), eye, resident.Position + Vector3.UnitY * HandHeight, db - 22, ResidentReach);
             _nextResident = _clock + (resident is null ? 0.75 : 5 + Random.Shared.NextDouble() * 4);
         }
-        return true;
     }
 
     static float? SwingPhase(CharacterSnapshot character)
@@ -115,7 +116,7 @@ sealed class DigSound(ModStreams streams)
         return null;
     }
 
-    internal static bool HitBetween(float before, float now)
+    static bool HitBetween(float before, float now)
     {
         if (now >= before) return MathF.Floor(now - HitPhase) > MathF.Floor(before - HitPhase);
         // A held clip can wrap; a small reversal (e.g. an animation correction) is not another hit.
@@ -143,18 +144,18 @@ sealed class DigSound(ModStreams streams)
     static float Trace(Vector3 ear, Vector3 at) => Obstruction(ear, at, static p => CaveView.Rock(p, 2));
 
     /// A few meters of solid rock is enough to reach maximum muffling; open cavities and open sky transmit sound.
-    internal static float Obstruction(Vector3 ear, Vector3 at, Func<Vector3, bool> rock)
+    static float Obstruction(Vector3 ear, Vector3 at, Func<Vector3, bool> rock)
     {
         float distance = Vector3.Distance(ear, at);
         int points = Math.Clamp((int)MathF.Ceiling(distance / 12), 1, 80);
         float thickness = 0, step = distance / points;
-        for (int i = 0; i < points && thickness < 42; i++)
+        for (int i = 0; i < points && thickness < Muffled; i++)
             if (rock(Vector3.Lerp(ear, at, (i + 0.5f) / points))) thickness += step;
-        return Math.Clamp(thickness / 42, 0, 1);
+        return Math.Clamp(thickness / Muffled, 0, 1);
     }
 
     /// Audio-thread state. Only the obstruction target is written by the host after playback starts.
-    internal sealed class Sample(float[] pcm, int rate, float obstruction) : ISampleStream
+    sealed class Sample(float[] pcm, int rate, float obstruction) : ISampleStream
     {
         public volatile float Obstruction = obstruction;
         float _mix = obstruction, _low, _lower;
@@ -179,7 +180,7 @@ sealed class DigSound(ModStreams streams)
     }
 
     /// Read only the stone branch of the original Impact event, using the game's Wwise decoder.
-    internal static Clip[] ReadStone(string path, WwiseCodebookLibrary library)
+    static Clip[] ReadStone(string path, WwiseCodebookLibrary library)
     {
         try
         {

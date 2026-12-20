@@ -10,6 +10,7 @@ namespace Excavation;
 public sealed class Passage
 {
     const int Approaches = 15;
+    const float Window = 10; // seconds between checks, at least
     long _next = -1, _start = -1;
     bool _passed, _provisional;
     Vector3 _room;
@@ -18,7 +19,7 @@ public sealed class Passage
     /// true: people can get in; false: blocked; null: not known yet.
     public bool? Check(World world, Cave c)
     {
-        int interval = Math.Max(Approaches + 1, (int)MathF.Ceiling(10 / world.TickSeconds));
+        int interval = Math.Max(Approaches + 1, (int)MathF.Ceiling(Window / world.TickSeconds));
         if (_next < 0)
             _next = world.Tick + interval + (uint)c.Seed % (uint)interval;
         if (world.Tick < _next) return null;

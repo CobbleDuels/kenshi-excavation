@@ -13,6 +13,7 @@ namespace Excavation;
 /// contests it, with the player around or not. Whoever lives or builds in it gets that visit as an attack, coming from outside.
 static class CaveLife
 {
+    const float Discover = 450; // how close to the mouth someone has to come to find a cave
     const float Nearby = 1500, GiveUpDistance = 3000, TownRange = 25000;
 
     public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify)
@@ -24,7 +25,7 @@ static class CaveLife
         var close = factions.Where(f => f.Value.Exists(p => Distance(p, c.Mouth) < Nearby || Inside(c, p))).Select(f => f.Key).ToArray();
         var within = factions.Where(f => f.Value.Exists(p => Inside(c, p))).Select(f => f.Key).ToArray();
         bool near = close.Length > 0, inside = within.Length > 0;
-        if (inside || people.Exists(p => Distance(p, c.Mouth) < 450)) Residents.LeaveLoot(world, c, data, mod);
+        if (inside || people.Exists(p => Distance(p, c.Mouth) < Discover)) Residents.LeaveLoot(world, c, data, mod);
         void Witnesses(string line)
         {
             foreach (int faction in close) notify(faction, line);
@@ -42,7 +43,7 @@ static class CaveLife
         foreach (var (faction, members) in factions)
         {
             if (within.Contains(faction)) c.Known[faction] = c.Who;
-            else if (members.Exists(p => Distance(p, c.Mouth) < 450) && c.Known.TryAdd(faction, "?"))
+            else if (members.Exists(p => Distance(p, c.Mouth) < Discover) && c.Known.TryAdd(faction, "?"))
                 notify(faction, "Found a cave. It is marked on the map");
         }
 
@@ -118,7 +119,7 @@ static class CaveLife
     }
 
     static float Distance(Vector3 p, Vector2 at) => Vector2.Distance(new(p.X, p.Z), at);
-    static bool Inside(Cave c, Vector3 p) => c.InPlan(p.X, p.Z) && MathF.Abs(p.Y - c.FloorAt(p.X, p.Z)) < 25;
+    static bool Inside(Cave c, Vector3 p) => c.Holds(p);
 
     static Platoon? Platoon(World world, Group g, string mod) => world.Platoons.Find(g.Platoon) ?? world.Platoons.FindByTag(mod, g.Tag);
 
@@ -186,13 +187,13 @@ static class CaveLife
 
         // One cave less to rob caravans: the closest town hears about it.
         if (NearestTown(world, data, c.Mouth) is not { } town) return;
-        int holder = data.FactionOfSite(town.Index), self = faction;
+        int holder = data.FactionOfSite(town.Index);
         if (previous < 0) previous = data.FactionIndex(Residents.FactionOf(data, who));
         var relations = data.Relations;
         if (holder == previous || previous >= 0 && !animal && relations.Get(holder, previous) > 0) return;
         float amount = animal ? 2 : c.Kind == CaveKind.Base ? 8 : 4;
-        if (relations.Get(holder, self) >= 50) return;
-        PlayerRelations.Add(world, relations, holder, self, amount, new(RelationCauseType.Deed), "a cave cleared");
+        if (relations.Get(holder, faction) >= 50) return;
+        PlayerRelations.Add(world, relations, holder, faction, amount, new(RelationCauseType.Deed), "a cave cleared");
         notify(faction, $"{town.Town.Name} is safer now: {data.Db.Find(data.FactionId(holder) ?? "")?.Name} relations +{amount:0}");
     }
 

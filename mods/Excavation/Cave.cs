@@ -38,7 +38,7 @@ public sealed class Cave : ICavity
 
     /// What each faction knows: absent until found; "?" outside; empty if deserted; otherwise the last residents seen.
     internal readonly SortedDictionary<int, string> Known = [];
-    internal int Owner = -1, ClearedFaction = -1;
+    internal int Owner = -1, ClearedFaction = -1; // the player faction that holds it, and the one that last cleared it
     string? _oldKnown;
     bool _oldCleared, _oldBuilt;
 
@@ -47,9 +47,9 @@ public sealed class Cave : ICavity
     public int Waves;
     public bool Furnished; // already has the residents' furniture
     public bool Accessible; // already checked that people can get in
-    internal bool LegacyFurniture;
-    internal readonly List<string> Furniture = [];
-    internal int? LootWave;
+    internal bool LegacyFurniture; // furnished by an older save, before the pieces were recorded one by one
+    internal readonly List<string> Furniture = []; // ids of the residents' furniture placed in it
+    internal int? LootWave; // loot of this wave still waits for the first visit
     public readonly Passage Passage = new();
     public int EmptyChecks; // checks in a row with nobody standing
 
@@ -398,6 +398,7 @@ public sealed class Cave : ICavity
         w.Write(Id); w.Write(Seed); w.Write(Populated); w.Write((byte)Kind);
         w.Write(Groups.Count);
         foreach (var g in Groups) { w.Write(g.Tag); w.Write(g.Behavior); w.Write(g.Patrols); }
+        // The blanks are the fields of format 6 (Seen, Known, ByPlayer, PlayerBuilt): the faction data now follows the segments.
         w.Write(Who); w.Write(Animal); w.Write(false); w.Write(""); w.Write(ClearedAt); w.Write(Waves); w.Write(false); w.Write(Furnished); w.Write(false); w.Write(Accessible);
         w.Write(Mouth.X); w.Write(Mouth.Y); w.Write(Forward.X); w.Write(Forward.Y); w.Write(Setback);
         w.Write(Segments.Length);
@@ -451,6 +452,7 @@ public sealed class Cave : ICavity
         Vector2 V() => new(r.ReadSingle(), r.ReadSingle());
     }
 
+    /// Hands what a single player save knew about the cave to the faction that now plays it.
     internal void Migrate(int faction)
     {
         if (_oldKnown is { } seen) Known[faction] = seen;
@@ -459,6 +461,9 @@ public sealed class Cave : ICavity
         (_oldKnown, _oldCleared, _oldBuilt) = (null, false, false);
     }
 
+    /// Standing on the cave floor, give or take a step.
+    internal bool Holds(Vector3 p) => InPlan(p.X, p.Z) && MathF.Abs(p.Y - FloorAt(p.X, p.Z)) < 25;
+
     /// The cave belongs to the first faction of players that builds in it, for as long as something of theirs stands there.
     internal void Claim(World world)
     {
@@ -466,7 +471,7 @@ public sealed class Cave : ICavity
         foreach (var site in world.Buildings.All)
         {
             var p = site.Position;
-            if (site.TownBuilt || site.Stowed || site.Carried is not null || !InPlan(p.X, p.Z) || MathF.Abs(p.Y - FloorAt(p.X, p.Z)) >= 25
+            if (site.TownBuilt || site.Stowed || site.Carried is not null || !Holds(p)
                 || world.Players.Of(site.Owner) is null) continue;
             if (site.Owner == Owner) return;
             if (heir < 0) heir = site.Owner;

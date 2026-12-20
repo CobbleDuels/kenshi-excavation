@@ -475,8 +475,8 @@ public static class CaveView
 
     const string Fog = "48446-Newwworld.mod", Flies = "55393-Newwworld.mod";
     static int _airFrame;
+    /// Where the world was last drawn from.
     static Vector3 _eye;
-    /// Where the world was last drawn from; whoever uses it clears it.
     const float SeeUpTo = 5000;
 
     /// Low fog in the rooms and flies over the bones, only in nearby caves.

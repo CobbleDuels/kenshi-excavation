@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Reflection;
-using HarmonyLib;
 using Meitou.Content;
 using Meitou.Localisation;
 using Meitou.Data.Ui;
@@ -91,9 +90,9 @@ public static class Guide
             $"SEND PEOPLE\n\nSelect people and click a planned shape. They open the way to it first, then dig it.\n\nOr press {T("F")} to dig everything planned. A team splits up between the shapes it can reach.",
             "IT IS HARD WORK\n\nOne untrained person may need most of a day for a tunnel. Labouring and Strength make it faster.\n\nPickaxes wear down and break. Right-click a worn one in the backpack to repair it with Iron Plates.\n\nDigging makes people hungry very quickly, and the starving stop working. Bring food, and lanterns: it is dark in there.",
             "SOUND AND OWNERSHIP\n\nPickaxe strikes come from the direction of the work and sound muffled through rock. The Digging sounds setting controls their volume.\n\nOn a server, the faction owns the dig. Allies can join onto it. Only your faction can order or cancel its work, and Undo acts on your own last shape.",
-            "BREACHING\n\nIf server Breaching is on, a tunnel can break into an online enemy clan's base during war. The last wall takes three times the work and is louder. The last stretch slopes to the defender's floor if there is room. A breach makes a map mark for the defender.\n\nReinforce makes a room of yours three times harder to break into: choose it, select someone nearby carrying Iron Plates and click the floor.\n\nTo seal a breach, select idle people within 12 m, on your side, and click it. Keep the entrance clear until they finish.",
+            $"BREACHING\n\nIf server Breaching is on, a tunnel can break into an online enemy clan's base during war. The last wall takes three times the work and is louder. The last stretch slopes to the defender's floor if there is room. A breach makes a map mark for the defender.\n\nReinforce makes a room of yours three times harder to break into: choose it, select someone nearby carrying Iron Plates and click the floor.\n\nTo seal a breach, select idle people within {DigWork.WallReach / 10:0} m, on your side, and click it. Keep the entrance clear until they finish.",
             "CAVES\n\nThe map marks the caves you find and who was last seen there.\n\nClear one and the nearest town thanks you, but in a few days bandits or animals of the region move in. Build inside and you must defend it.\n\nBy day its people hunt and rob nearby. Deep rock shelters from acid rain and dust.",
-            $"{g}  Digging mode on / off\n{T("1 - 5")}  Shape\n{T("Tab")}  Into rock, down or ramp\n{T("Shift + wheel")}  Size\n{T("Click")}  Place a shape, or send people to a planned one\n{T("Ctrl + click")}  Place without snapping\n{T("F")}  Dig everything planned\n{T("X")}  Remove the shape under the cursor\n{T("Z")}  Undo the last shape",
+            $"{g}  Digging mode on / off\n{T("1 - 5")}  Shape\n{T("Tab")}  Into rock, down, ramp or Reinforce\n{T("- / =")} or {T("Shift + wheel")}  Size\n{T("Click")}  Place a shape, send people to a planned one, or seal a breach\n{T("Ctrl + click")}  Place without snapping\n{T("F")}  Dig everything planned\n{T("X")}  Remove the shape under the cursor\n{T("Z")}  Undo the last shape",
         ];
     }
 

@@ -4,15 +4,16 @@ using Meitou.Modding;
 
 namespace Excavation;
 
+/// What a click would dig now. Reason: why it can't.
 sealed record Target(Plan Plan, float Floor, Dig? Dig, string? Reason, float Rise = 0, DigView? Neighbor = null);
 
 /// Builds a dig from the current terrain, both for the preview and on the server.
 sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPatches? visible = null)
 {
-    const float Layer = 30;
-    internal const float MaxReach = 1500;
-    internal const float MaxSlope = 35;
-    const float LowestFloor = 110;
+    const float Layer = 30; // 3 m; a pick hit goes down half of it
+    internal const float MaxReach = 1500; // 150 m from the character
+    internal const float MaxSlope = 35; // the game only walks slopes up to 40 degrees
+    const float LowestFloor = 110; // water sits at 100
     const float Step = 18;
 
     internal static bool InWorld(Vector2 p) => MathF.Abs(p.X) < WorldLayout.WorldSize / 2 - Step
@@ -129,7 +130,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
     {
         bool down = tool == Tool.Down;
         if (tool == Tool.Ramp || neighbor.IsRamp || down && !neighbor.Downward
-            || Vector2.Distance(point, neighbor.Plan.Origin) > neighbor.Plan.Shape.Reach + 130
+            || Vector2.Distance(point, neighbor.Plan.Origin) > neighbor.Plan.Shape.Reach + Snapping.Range
             || Snapping.Find(neighbor, point, Shape.All[index].Scaled(scale), ToGrid) is not { } found) return null;
         var plan = down ? found.Plan with { Link = 0 } : found.Plan;
         float floor = neighbor.Floor;

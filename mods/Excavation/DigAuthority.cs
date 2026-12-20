@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Numerics;
-using Meitou.Modding;
+using Meitou.Simulation.Construction;
 using Meitou.Simulation;
 using Meitou.Simulation.Ground;
 using Meitou.Simulation.Player;
@@ -10,6 +10,8 @@ namespace Excavation;
 
 public sealed partial class DigWork
 {
+    internal const string Foreign = "That ground belongs to another faction";
+
     int _lastId;
     bool _migrate;
 
@@ -37,8 +39,6 @@ public sealed partial class DigWork
         foreach (var cave in Caves) cave.Migrate(host.Faction.Index);
         _migrate = false;
     }
-
-    internal const string Foreign = "That ground belongs to another faction";
 
     static bool Share(World world, int a, int b) => a == b || a >= 0 && b >= 0
         && world.SystemOf<PopulationSystem>()?.Data.Relations.IsTacticalAlly(a, b) == true;
@@ -83,7 +83,7 @@ public sealed partial class DigWork
                 return Refuse(Foreign);
         }
 
-        var prefix = mod + "/";
+        var prefix = PatchId("");
         int highest = world.Terrain.Patches.All.Where(p => p.Id.StartsWith(prefix, StringComparison.Ordinal))
             .Select(p => Net.Number(p.Id[prefix.Length..])).DefaultIfEmpty(0).Max();
         _lastId = Math.Max(_lastId, highest);
@@ -168,7 +168,7 @@ public sealed partial class DigWork
             return false;
         }
 
-        bool Buried(Meitou.Simulation.Construction.BuildSite b)
+        bool Buried(BuildSite b)
         {
             Vector2 p = new(b.Position.X, b.Position.Z);
             return !b.TownBuilt && !b.Stowed && b.Carried is null && dig.IsOpenAt(p)
@@ -185,8 +185,8 @@ public sealed partial class DigWork
         _digs.Remove(dig);
         _reinforced.Remove(dig.Id);
         _wallHits.Remove(dig.Id);
-        if (dig.Started || world.Terrain.Patches.Find(mod + "/" + dig.Id) is not null)
-            ApplyTerrain(world, [new RemoveTerrainPatch(mod + "/" + dig.Id) { Tick = world.Tick }]);
+        if (dig.Started || world.Terrain.Patches.Find(PatchId(dig.Id)) is not null)
+            ApplyTerrain(world, [new RemoveTerrainPatch(PatchId(dig.Id)) { Tick = world.Tick }]);
         Notice(world, owner, $"{dig.Name} undone");
         return true;
     }

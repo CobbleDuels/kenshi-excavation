@@ -14,6 +14,7 @@ sealed class Scatterer(ModTerrain terrain)
     const int Sides = (int)(WorldLayout.WorldSize / Cell) + 1;
 
     const int Tries = 90, LayoutsPerTick = 2;
+    const int OwnKindTries = 44, HideoutTries = 68; // after these, a hideout, then an empty cave
 
     /// A square being searched, a little per tick: all of it at once could freeze the game for over a second.
     sealed record Pending(int Cell, Vector2 At, int Seed, CaveKind Kind, Random Dice)
@@ -56,6 +57,7 @@ sealed class Scatterer(ModTerrain terrain)
             return true;
         }
     }
+
     Pending? _search;
 
     /// Makes each world's caves its own; kept in the save.
@@ -78,7 +80,7 @@ sealed class Scatterer(ModTerrain terrain)
         var s = _search;
         Cave? cave = null;
         s.Candidate ??= Try(world, data, s, caves);
-        if (s.Candidate is { } place && !place.Advance($"cave-{s.Seed}", out cave)) return null;
+        if (s.Candidate is { } place && !place.Advance($"{DigWork.CavePrefix}{s.Seed}", out cave)) return null;
         s.Candidate = null;
         if (cave is null && ++s.Tried < Tries) return null;
         _search = null;
@@ -126,7 +128,7 @@ sealed class Scatterer(ModTerrain terrain)
         var forward = Enumerable.Range(0, 12).Select(a => new Vector2(MathF.Cos(a * MathF.PI / 6), MathF.Sin(a * MathF.PI / 6)))
             .MaxBy(d => ground.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
         // The last tries accept a small cave, which fits almost any relief.
-        var kind = Residents.FitToRegion(world, data, p, s.Tried < 44 ? s.Kind : s.Tried < 68 ? CaveKind.Hideout : CaveKind.Empty);
+        var kind = Residents.FitToRegion(world, data, p, s.Tried < OwnKindTries ? s.Kind : s.Tried < HideoutTries ? CaveKind.Hideout : CaveKind.Empty);
         // Faction camps and ruins are rare: never two in the same area.
         if (kind is CaveKind.Base or CaveKind.Ruin && caves.Any(o => o.Kind is CaveKind.Base or CaveKind.Ruin && Vector2.Distance(o.Mouth, p) < BetweenLarge))
             kind = Residents.FitToRegion(world, data, p, CaveKind.Den);

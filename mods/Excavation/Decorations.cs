@@ -1,5 +1,4 @@
 using System.Numerics;
-using Meitou.Data.Ogre;
 using Meitou.Game.Rendering.Objects;
 
 namespace Excavation;

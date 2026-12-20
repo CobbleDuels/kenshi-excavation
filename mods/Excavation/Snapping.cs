@@ -5,6 +5,7 @@ namespace Excavation;
 /// How a new shape sticks to the wall of another: same floor, facing out of the wall pointed at.
 public static class Snapping
 {
+    internal const float Range = 130; // how far past its reach a shape is still a candidate to snap to
     const float Far = 110, Inside = 45; // how far from the wall the cursor still picks it, from outside and from inside
 
     /// The wall closest to a map point, and the plan of the new shape coming out of it. null: far from all of them.

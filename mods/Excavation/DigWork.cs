@@ -23,6 +23,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     const float Near = 22;
     const int Format = 9; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
+    const int MaxOrdersPerTick = 16; // dig plans and wall orders, each
+    internal const string CavePrefix = "cave-"; // ids of the natural caves
 
     Meitou.Simulation.Population.PopulationData? _data;
     readonly List<Dig> _digs = [];
@@ -55,6 +57,12 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     string? _loadNotice;
     bool _readDigs, _checkTerrain;
 
+    /// The id of the terrain patch this mod keeps for a dig or a cave.
+    string PatchId(string id) => mod + "/" + id;
+
+    void QueueCut(World world, TerrainPatch patch, string id) =>
+        _cuts.Add(new SetTerrainPatch(patch.WithId(PatchId(id))) { Tick = world.Tick + 1 });
+
     public void Register(ChooserRegistry chooser) => chooser.Jobs(job, this);
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
@@ -64,21 +72,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             ApplyTerrain(world, _cuts);
             _cuts.Clear();
         }
-        if (_checkTerrain)
-        {
-            // A save made right after a bite can miss its cut: the terrain only takes it on the next tick.
-            foreach (var dig in _digs.Where(o => o.Started))
-                if (dig.Terrain() is var cut && !(world.Terrain.Patches.Find(mod + "/" + dig.Id) is { } made && made.Raw.SequenceEqual(cut.Raw)))
-                    _cuts.Add(new SetTerrainPatch(cut.WithId(mod + "/" + dig.Id)) { Tick = world.Tick + 1 });
-            foreach (var cave in Caves)
-                if (world.Terrain.Patches.Find(mod + "/" + cave.Id) is null)
-                    _cuts.Add(new SetTerrainPatch(cave.Trench(terrain.ReadSamples).WithId(mod + "/" + cave.Id)) { Tick = world.Tick + 1 });
-            // And one made right as the caves closed can still hold their trenches.
-            foreach (var patch in world.Terrain.Patches.All)
-                if (patch.Id.StartsWith(mod + "/cave-", StringComparison.Ordinal) && !Array.Exists(Caves, c => mod + "/" + c.Id == patch.Id))
-                    _cuts.Add(new RemoveTerrainPatch(patch.Id) { Tick = world.Tick + 1 });
-            _checkTerrain = false;
-        }
+        if (_checkTerrain) CheckTerrain(world);
         Migrate(world);
         RestoreJobs(world);
         (_pace, _hunger, _wear) = (settings.Speed, settings.Hunger, settings.Wear);
@@ -99,59 +93,20 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             int faction = seat.Faction.Index;
             switch (command)
             {
-                case PlanDig plan when ++plans <= 16:
+                case PlanDig plan when ++plans <= MaxOrdersPerTick:
                     changed |= ApplyPlan(world, seat, plan);
                     break;
                 case CancelDig:
                     changed |= Undo(world, seat);
                     break;
-                case WorkWall wall when world.Settings.Server is not null && ++walls <= 16:
+                case WorkWall wall when world.Settings.Server is not null && ++walls <= MaxOrdersPerTick:
                     ApplyWallWork(world, seat, wall);
                     break;
                 case GiveUpDig giveUp when Net.ValidId(giveUp.Id):
-                    if (_digs.Find(o => o.Id == giveUp.Id && o.Owner == faction && !o.Finished) is not { } dig)
-                    {
-                        Notice(world, faction, "You can only cancel an unfinished dig of your faction");
-                        break;
-                    }
-                    (dig.People, dig.Pace) = (0, 0);
-                    if (dig.Started) dig.GiveUp();
-                    else _digs.Remove(dig);
-                    _wallHits.Remove(dig.Id);
-                    Notice(world, faction, dig.Started ? $"{dig.Name} canceled, what was dug stays" : $"{dig.Name} canceled");
-                    changed = true;
+                    changed |= GiveUp(world, faction, giveUp.Id);
                     break;
                 case OrderDig order when Net.Valid(order) && CanOrder(world, order):
-                    if (!Order(faction, order.Target))
-                    {
-                        Notice(world, faction, "There are no matching digs of your faction to order");
-                        break;
-                    }
-                    changed = true;
-                    _warned.ExceptWith(order.Who);
-                    foreach (var id in order.Who.Distinct())
-                    {
-                        int slot = id.Slot;
-                        var cold = world.Characters.Cold(slot)!;
-                        if (!cold.Jobs.Exists(j => j.Type == job)) cold.Jobs.Add(PermaJob.Untargeted(job));
-                        world.LastingIds.GetOrGive(id);
-                        cold.Orders |= CharacterOrders.Jobs;
-                        _noPath.Remove(id);
-                        _workplace.Remove(id);
-                        if (order.Target is { } target) _targets[id] = target;
-                        else _targets.Remove(id);
-                        if (!HasPickaxe(cold)) Warn(world, cold, id, "has no pickaxe to dig with");
-                        else if (Starving(cold)) Warn(world, cold, id, "is too hungry to dig");
-                        else if (cold.OrderQueue.Front is { Row: TaskType.Rest })
-                        {
-                            // End floor rest without erasing the orders queued behind it.
-                            cold.OrderQueue.PopFront();
-                            if (cold.Running is { Row: TaskType.Rest, Source: TaskSource.Order })
-                                TaskStart.End(world, slot, TaskEnd.Stopped);
-                        }
-                        DecisionSystem.Request(world, slot);
-                    }
-                    Notice(world, faction, order.Target is null ? "Digs ordered for your faction" : "Digger orders accepted");
+                    changed |= ApplyOrder(world, faction, order);
                     break;
             }
         }
@@ -166,6 +121,73 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             Notice(world, host.Faction.Index, notice);
             _loadNotice = null;
         }
+    }
+
+    /// A save made right after a bite can miss its cut: the terrain only takes it on the next tick.
+    void CheckTerrain(World world)
+    {
+        foreach (var dig in _digs.Where(o => o.Started))
+            if (dig.Terrain() is var cut && !(world.Terrain.Patches.Find(PatchId(dig.Id)) is { } made && made.Raw.SequenceEqual(cut.Raw)))
+                QueueCut(world, cut, dig.Id);
+        foreach (var cave in Caves)
+            if (world.Terrain.Patches.Find(PatchId(cave.Id)) is null)
+                QueueCut(world, cave.Trench(terrain.ReadSamples), cave.Id);
+        // And one made right as the caves closed can still hold their trenches.
+        foreach (var patch in world.Terrain.Patches.All)
+            if (patch.Id.StartsWith(PatchId(CavePrefix), StringComparison.Ordinal) && !Array.Exists(Caves, c => PatchId(c.Id) == patch.Id))
+                _cuts.Add(new RemoveTerrainPatch(patch.Id) { Tick = world.Tick + 1 });
+        _checkTerrain = false;
+    }
+
+    /// Cancels an unfinished dig: what was dug stays, a dig not started yet goes away.
+    bool GiveUp(World world, int faction, string id)
+    {
+        if (_digs.Find(o => o.Id == id && o.Owner == faction && !o.Finished) is not { } dig)
+        {
+            Notice(world, faction, "You can only cancel an unfinished dig of your faction");
+            return false;
+        }
+        (dig.People, dig.Pace) = (0, 0);
+        if (dig.Started) dig.GiveUp();
+        else _digs.Remove(dig);
+        _wallHits.Remove(dig.Id);
+        Notice(world, faction, dig.Started ? $"{dig.Name} canceled, what was dug stays" : $"{dig.Name} canceled");
+        return true;
+    }
+
+    /// Sends the people to dig: all the faction's digs, or the one named.
+    bool ApplyOrder(World world, int faction, OrderDig order)
+    {
+        if (!Order(faction, order.Target))
+        {
+            Notice(world, faction, "There are no matching digs of your faction to order");
+            return false;
+        }
+        _warned.ExceptWith(order.Who);
+        foreach (var id in order.Who.Distinct())
+        {
+            int slot = id.Slot;
+            var cold = world.Characters.Cold(slot)!;
+            if (!cold.Jobs.Exists(j => j.Type == job)) cold.Jobs.Add(PermaJob.Untargeted(job));
+            world.LastingIds.GetOrGive(id);
+            cold.Orders |= CharacterOrders.Jobs;
+            _noPath.Remove(id);
+            _workplace.Remove(id);
+            if (order.Target is { } target) _targets[id] = target;
+            else _targets.Remove(id);
+            if (!HasPickaxe(cold)) Warn(world, cold, id, "has no pickaxe to dig with");
+            else if (Starving(cold)) Warn(world, cold, id, "is too hungry to dig");
+            else if (cold.OrderQueue.Front is { Row: TaskType.Rest })
+            {
+                // End floor rest without erasing the orders queued behind it.
+                cold.OrderQueue.PopFront();
+                if (cold.Running is { Row: TaskType.Rest, Source: TaskSource.Order })
+                    TaskStart.End(world, slot, TaskEnd.Stopped);
+            }
+            DecisionSystem.Request(world, slot);
+        }
+        Notice(world, faction, order.Target is null ? "Digs ordered for your faction" : "Digger orders accepted");
+        return true;
     }
 
     static void ApplyTerrain(World world, IReadOnlyList<SimCommand> changes)
@@ -225,7 +247,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     }
 
     /// A cave nobody can enter goes away, and its square is drawn again. false when the player is around.
-    bool Seal(World world, Cave c)
+    bool CloseCave(World world, Cave c)
     {
         if (Occupied(world, c, 200)) return false;
         if (world.SystemOf<Meitou.Simulation.Population.PopulationSystem>() is { } population)
@@ -234,7 +256,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         RemoveFurniture(world, Residents.FurnitureIn(world, c));
         Caves = [.. Caves.Where(o => o != c)];
         _reinforced.Remove(c.Id);
-        world.Defer(new RemoveTerrainPatch(mod + "/" + c.Id) { Tick = world.Tick + 1 });
+        world.Defer(new RemoveTerrainPatch(PatchId(c.Id)) { Tick = world.Tick + 1 });
         int square = Scatterer.SquareOf(c.Mouth);
         if (_cells.Contains(square) && (_redone[square] = _redone.GetValueOrDefault(square) + 1) <= 4)
             _cells.Remove(square);
@@ -388,7 +410,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             {
                 Caves = [.. Caves, fresh];
                 var trench = fresh.Trench(terrain.ReadSamples);
-                _cuts.Add(new SetTerrainPatch(trench.WithId(mod + "/" + trench.Id)) { Tick = world.Tick + 1 });
+                QueueCut(world, trench, trench.Id);
             }
         }
         if (world.Tick % 60 == 0) UpdateReady(world);
@@ -396,7 +418,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             if (!c.Accessible)
             {
                 if (c.Populated) Residents.Update(world, c, mod);
-                if (c.Passage.Check(world, c) is { } passes) c.Accessible = passes || !Seal(world, c);
+                if (c.Passage.Check(world, c) is { } passes) c.Accessible = passes || !CloseCave(world, c);
             }
             else if (!c.Populated) c.Populated = Residents.Settle(world, c, mod);
             else
@@ -443,6 +465,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             var defenses = NearDefenses(world, dig);
             var front = float.NaN;
             Defense? wall = null;
+            bool lastWall = false; // the sound of a wall that is about to give way
             int people = 0;
             float total = 0;
             for (int i = 0; i < team.Count; i++)
@@ -452,6 +475,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 {
                     front = bite.Center.X;
                     wall = AtWall(dig, bite, defenses);
+                    lastWall = wall is not null && MayBreak(world, dig.Owner, wall.Owner);
                 }
                 float m3 = Step(world, dig, team[i], Station(world, dig, bite, i));
                 if (m3 <= 0) continue;
@@ -459,23 +483,20 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 total += m3;
                 var id = characters.IdOf(team[i]);
                 digging.Add(id);
-                {
-                    var feet = characters.Next[team[i]].Position;
-                    var face = dig.Plan.ToMap(bite.Center);
-                    var toward = new Vector2(face.X - feet.X, face.Y - feet.Z);
-                    // Place the impact near the face, on the side the pickaxe swings from.
-                    var offset = toward * MathF.Min(0.4f, 12 / MathF.Max(toward.Length(), 1));
-                    bool lastWall = wall is not null && CanBreach(MayPlanBreach(world, dig.Owner, wall.Owner),
-                        Present(world, dig.Owner), Present(world, wall.Owner));
-                    workers[id] = new(dig.Id, feet + new Vector3(offset.X, 12, offset.Y), lastWall);
-                }
-                terrain = (wall is null ? dig.Strike(bite, m3) : StrikeWall(world, dig, bite, wall, m3)) ?? terrain;
+                var feet = characters.Next[team[i]].Position;
+                var face = dig.Plan.ToMap(bite.Center);
+                var toward = new Vector2(face.X - feet.X, face.Y - feet.Z);
+                // Place the impact near the face, on the side the pickaxe swings from.
+                var offset = toward * MathF.Min(0.4f, 12 / MathF.Max(toward.Length(), 1));
+                workers[id] = new(dig.Id, feet + new Vector3(offset.X, 12, offset.Y), lastWall);
+                if (wall is null) terrain = dig.Strike(bite, m3) ?? terrain;
+                else StrikeWall(world, dig, bite, wall, m3);
                 if (dig.Finished || !dig.Ordered || _pendingBreaches.Contains(dig.Id)) break;
             }
             (dig.People, dig.Pace) = dig.Ordered ? (people, total / world.Settings.TickSeconds) : (0, 0);
             if (terrain is not null || dig.Finished || !dig.Ordered) UpdateReady(world);
             if (dig.Finished && wall is null) Notice(world, dig.Owner, $"{dig.Name} finished");
-            if (terrain is not null) _cuts.Add(new SetTerrainPatch(terrain.WithId(mod + "/" + terrain.Id)) { Tick = world.Tick + 1 });
+            if (terrain is not null) QueueCut(world, terrain, terrain.Id);
         }
         if (!digging.SetEquals(_digging)) _digging = digging;
         _workers = workers;

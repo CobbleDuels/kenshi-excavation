@@ -1,6 +1,4 @@
-using System.Numerics;
 using System.Reflection;
-using HarmonyLib;
 using Meitou.Data.Ui;
 using Meitou.Game;
 using Meitou.Game.Host.Input;
@@ -12,7 +10,8 @@ namespace Excavation;
 
 public enum Tool { Enter, Down, Ramp, Reinforce }
 
-/// Digging mode: one key turns it on and off. While on, a click places the shape on the plan, and 1-5, Tab, F, Z, X and Shift+wheel belong to the mod; while off, everything belongs to the game.
+/// Digging mode: one key turns it on and off. While on, a click places the shape on the plan, and 1-5, Tab, F, Z, X, -, =, Esc and Shift+wheel belong to the mod;
+/// while off, everything belongs to the game.
 public static class DigMode
 {
     const string Panel = "dig-bar";
@@ -79,7 +78,12 @@ public static class DigMode
         if (Shapeless) Tool = Tool.Enter;
     }
 
-    internal static void Resize(float amount) => Scale = Math.Clamp(MathF.Round((Scale + amount) * 4) / 4, 0.5f, 2.5f);
+    const float MinScale = 0.5f, MaxScale = 2.5f;
+    internal const float ScaleStep = 0.25f;
+    internal static bool CanShrink => !Shapeless && Scale > MinScale;
+    internal static bool CanGrow => !Shapeless && Scale < MaxScale;
+
+    internal static void Resize(float amount) => Scale = Math.Clamp(MathF.Round((Scale + amount) / ScaleStep) * ScaleStep, MinScale, MaxScale);
 
     #region Hooks into the game's input
 
@@ -99,8 +103,8 @@ public static class DigMode
         else if (key == Key.Z) Undo = true;
         else if (key == Key.X) Cancel = true;
         else if (key == Key.F) Send = true;
-        else if (key is Key.Equal or Key.KeypadAdd) Resize(0.25f);
-        else if (key is Key.Minus or Key.KeypadSubtract) Resize(-0.25f);
+        else if (key is Key.Equal or Key.KeypadAdd) Resize(ScaleStep);
+        else if (key is Key.Minus or Key.KeypadSubtract) Resize(-ScaleStep);
         else if (key == Key.Escape) { if (!Guide.Close()) SetActive(false); }
         else return true;
         __result = true;
@@ -110,7 +114,7 @@ public static class DigMode
     static bool OnWheel(PlayerInterface __instance, float steps, ref bool __result)
     {
         if (!Active || !__instance.UiVisible || __instance.ModalOpen || !__instance.HeldModifiers.HasFlag(KeyModifiers.Shift)) return true;
-        Resize(steps > 0 ? 0.25f : -0.25f);
+        Resize(steps > 0 ? ScaleStep : -ScaleStep);
         __result = true;
         return false;
     }
@@ -125,6 +129,17 @@ public static class DigMode
     #endregion
 
     #region What both interfaces show
+
+    internal readonly record struct Command(string Id, float X, float Width, string Label, string Tooltip, Action Press, bool Enabled = true);
+
+    /// The buttons at the right end of the first line, in panel units.
+    internal static Command[] Commands =>
+    [
+        new("send", 330, 114, "Dig it all [F]", "Send the selected people to dig everything planned", () => Send = true, Planned.Pieces > 0),
+        new("undo", 450, 84, "Undo [Z]", "Undo the last shape", () => Undo = true),
+        new("exit", 540, 78, $"Exit [{KeyName}]", "Back to exploring [Esc]", () => SetActive(false)),
+        new("help", 624, 24, "?", "Keys and how digging works", Guide.ToggleKeys),
+    ];
 
     internal const string ButtonTooltip = "Dig bases, tunnels and pits into the land";
 
@@ -146,7 +161,7 @@ public static class DigMode
     internal static string Status => Digs is [var dig, ..]
         ? $"{dig.Name} {dig.Progress * 100:0}%: {(dig.People == 0 ? "nobody digging" : $"{dig.People} digging, {Hours(dig.Hours)} left")}{(Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "")}"
         : Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
-        : Tool == Tool.Reinforce ? "The one who reinforces must be within 12 m of where you click."
+        : Tool == Tool.Reinforce ? $"The one who reinforces must be within {DigWork.WallReach / 10:0} m of where you click."
         : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.";
 
     static bool _confirmCleanup;
@@ -179,10 +194,8 @@ public static class DigMode
 
         for (int i = 0; i < WayCount; i++)
             if (ui.Button("way" + i, R(12 + i * WayStep, 10, WayStep - 6, 24), Ways[i].Name, (int)Tool == i, tooltip: Ways[i].Tooltip)) Tool = (Tool)i;
-        if (ui.Button("send", R(330, 10, 114, 24), "Dig it all [F]", disabled: Planned.Pieces == 0, tooltip: "Send the selected people to dig everything planned")) Send = true;
-        if (ui.Button("undo", R(450, 10, 84, 24), "Undo [Z]", tooltip: "Undo the last shape")) Undo = true;
-        if (ui.Button("exit", R(540, 10, 78, 24), $"Exit [{KeyName}]", tooltip: "Back to exploring [Esc]")) SetActive(false);
-        if (ui.Button("help", R(624, 10, 24, 24), "?", tooltip: "Keys and how digging works")) Guide.ToggleKeys();
+        foreach (var c in Commands)
+            if (ui.Button(c.Id, R(c.X, 10, c.Width, 24), c.Label, disabled: !c.Enabled, tooltip: c.Tooltip)) c.Press();
 
         bool shapeless = Shapeless;
         for (int i = 0; i < Shape.All.Length; i++)
@@ -197,9 +210,9 @@ public static class DigMode
         }
 
         canvas.DrawCenteredText("Size", R(498, 40, 150, 16), 10.5f * s, colors.Main);
-        if (ui.Button("smaller", R(498, 60, 34, 30), "-", disabled: shapeless || Scale <= 0.5f, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-0.25f);
+        if (ui.Button("smaller", R(498, 60, 34, 30), "-", disabled: !CanShrink, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-ScaleStep);
         canvas.DrawCenteredText($"{Scale * 100:0}%", R(532, 60, 82, 30), 15 * s, colors.PaperLight);
-        if (ui.Button("bigger", R(614, 60, 34, 30), "+", disabled: shapeless || Scale >= 2.5f, tooltip: "Bigger [=] or [Shift + wheel]")) Resize(0.25f);
+        if (ui.Button("bigger", R(614, 60, 34, 30), "+", disabled: !CanGrow, tooltip: "Bigger [=] or [Shift + wheel]")) Resize(ScaleStep);
 
         string text = canvas.Renderer.FitText(Aim.Text, 636 * s, 12 * s);
         ui.Text(text, b.X + 12 * s, b.Y + 112 * s, 12, Aim.Error ? colors.BadBright : colors.PaperLight);

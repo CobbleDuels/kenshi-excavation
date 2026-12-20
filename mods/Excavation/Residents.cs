@@ -6,7 +6,6 @@ using Meitou.Simulation.Ai;
 using Meitou.Data.Gameplay.Ai;
 using Meitou.Data.Characters;
 using Meitou.Simulation.Construction;
-using Meitou.Simulation.Items;
 using Meitou.Simulation.Movement;
 using Meitou.Simulation.Population;
 
@@ -83,7 +82,7 @@ static class Residents
 
     readonly record struct Crew(string Model, string Faction, int Weight = 1);
 
-    /// Who comes to take an empty cave. FromOutside: appears there and walks in; without it they are already inside. Occupied: the player lives in it.
+    /// Who comes to take an empty cave. FromOutside: appears there and walks in; without it they are already inside. Owner: the player faction that holds it, or -1.
     public readonly record struct Wave(Vector2? FromOutside, int Owner);
 
     /// What to call a group: the faction, or the name of the animal.
@@ -175,13 +174,13 @@ static class Residents
             if (incoming.Owner >= 0)
                 people.RemoveAll(crew => data.Relations.IsTacticalAlly(data.FactionIndex(crew.Faction), incoming.Owner));
             // A rival, not reinforcements: whoever contests it is always someone else.
-            if (cave.Groups.Count > 0)
+            bool contested = cave.Groups.Count > 0;
+            if (contested)
             {
                 var residents = cave.Groups.Select(g => world.Platoons.FindByTag(mod, g.Tag)).OfType<Meitou.Simulation.Factions.Platoon>().ToArray();
                 beasts.RemoveAll(t => residents.Any(p => p.TemplateId == t.Model));
                 people.RemoveAll(t => residents.Any(p => p.Faction == data.FactionIndex(t.Faction)));
             }
-            bool contested = cave.Groups.Count > 0;
             var (animal, majors) = cave.Kind switch { CaveKind.Den => (60, 8), CaveKind.Empty => (50, 10), CaveKind.Hideout => (30, 15), CaveKind.Ruin => (35, 25), _ => (20, 50) };
             int random = r.Next(100);
             Crew none = default;
@@ -354,12 +353,13 @@ static class Residents
         })];
     }
 
-    /// The animals, the armed groups and the camp furniture of the region, taken from the game's data.
+    /// What kind of faction this is in the game's data.
     static FundamentalType RoleOf(PopulationData data, string faction) =>
         (FundamentalType)(data.Db.Find(faction)?.GetInt("fundamental type") ?? 0);
 
     static bool IsBandit(PopulationData data, string faction) => RoleOf(data, faction) == FundamentalType.Bandit || Bandits.Contains(faction);
 
+    /// The animals, the armed groups and the camp furniture of the region, taken from the game's data.
     static (List<Crew> Beasts, List<Crew> People, Dictionary<string, string[]> Camp) OfRegion(PopulationData data, Vector2 spot, World? world = null)
     {
         List<Crew> beasts = [], people = [];

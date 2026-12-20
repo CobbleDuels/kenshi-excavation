@@ -8,7 +8,7 @@ using Meitou.Simulation.Population;
 
 namespace Excavation;
 
-// Local host command. It has no remote codec, and a seat sent by a client cannot request it.
+/// Local host command. It has no remote codec, and a seat sent by a client cannot request it.
 public sealed record CleanCaves : SimCommand, IPausedCommand;
 
 public sealed partial class DigWork
@@ -18,10 +18,11 @@ public sealed partial class DigWork
 
     void Clean(World world, int faction)
     {
-        var caveIds = Caves.Select(c => mod + "/" + c.Id).ToHashSet(StringComparer.Ordinal);
+        var caveIds = Caves.Select(c => PatchId(c.Id)).ToHashSet(StringComparer.Ordinal);
+        // Caves were once named "caverna-": old saves can still hold such patches.
         var patches = world.Terrain.Patches.All.Where(p => caveIds.Contains(p.Id)
-            || p.Id.StartsWith(mod + "/cave-", StringComparison.Ordinal)
-            || p.Id.StartsWith(mod + "/caverna-", StringComparison.Ordinal)).ToArray();
+            || p.Id.StartsWith(PatchId(CavePrefix), StringComparison.Ordinal)
+            || p.Id.StartsWith(PatchId("caverna-"), StringComparison.Ordinal)).ToArray();
         string? AtRisk(Vector3 at, float footprint = 0)
         {
             foreach (var c in Caves)

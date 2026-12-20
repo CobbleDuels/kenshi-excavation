@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Meitou.Data.World;
 using Meitou.Modding;
@@ -11,10 +12,14 @@ public sealed record OrderDig(IReadOnlyList<CharacterId> Who, string? Target = n
 public sealed record GiveUpDig(string Id) : SimCommand, IPausedCommand;
 public sealed record CancelDig : SimCommand, IPausedCommand;
 
+[Flags]
+enum LayoutFlags : byte { Downward = 1, Started = 2, Finished = 4, TunnelEnd = 8, Breach = 16 }
+
 static class Net
 {
     internal const int MaxDigs = 1000, MaxPeople = 256;
-    const int MaxCaves = 1024, MaxFactions = 4096;
+    const int MaxCaves = 1024, MaxSegments = 1024, MaxFactions = 4096;
+    const int MaxIdLength = 10; // digits of a dig id
 
     internal static void Install(ModContext c)
     {
@@ -37,10 +42,9 @@ static class Net
     internal static bool Valid(OrderDig order) => order.Who.Count is > 0 and <= MaxPeople
         && order.Who.All(ValidCharacter) && (order.Target is null || ValidId(order.Target));
 
-    internal static int Number(string id) => int.TryParse(id, System.Globalization.NumberStyles.None,
-        System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : 0;
+    internal static int Number(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int n) ? n : 0;
 
-    internal static bool ValidId(string id) => id.Length is >= 1 and <= 10 && Number(id) > 0;
+    internal static bool ValidId(string id) => id.Length is >= 1 and <= MaxIdLength && Number(id) > 0;
     static bool ValidCharacter(CharacterId id) => id.Slot >= 0 && id.Generation >= 0;
 
     internal static readonly ICommandCodec<PlanDig> PlanCodec = new Command<PlanDig>((w, c) =>
@@ -182,14 +186,13 @@ static class Net
         w.Write((ushort)value.Marks.Length);
         foreach (var m in value.Marks)
         {
-            w.Write(m.Dig); w.Write(m.Defense); w.Write(m.Attacker); w.Write(m.Defender);
-            Vector(w, m.Point); w.Write(m.Sealed); w.Write(m.Sealing);
+            w.Write(m.Defender); Vector(w, m.Point); w.Write(m.Sealed); w.Write(m.Sealing);
         }
     }, r =>
     {
         var marks = new BreachMark[Count(r, MaxDigs)];
         for (int i = 0; i < marks.Length; i++)
-            marks[i] = new(r.ReadString(), r.ReadString(), r.ReadInt32(), r.ReadInt32(), Vector(r), r.ReadBoolean(), r.ReadBoolean());
+            marks[i] = new(r.ReadInt32(), Vector(r), r.ReadBoolean(), r.ReadBoolean());
         return new(marks);
     });
 
@@ -201,7 +204,8 @@ static class Net
         w.Write(d.IsRamp ? p.Shape.End : p.Shape.Scale);
         Vector(w, p.Origin); Vector(w, p.Forward);
         w.Write(p.Setback); w.Write(p.Link); w.Write(d.Floor); w.Write(d.Rise); w.Write(d.Top); w.Write(d.Advance);
-        w.Write((byte)((d.Downward ? 1 : 0) | (d.Started ? 2 : 0) | (d.Finished ? 4 : 0) | (d.TunnelEnd is not null ? 8 : 0) | (d.Breach is not null ? 16 : 0)));
+        w.Write((byte)((d.Downward ? LayoutFlags.Downward : 0) | (d.Started ? LayoutFlags.Started : 0) | (d.Finished ? LayoutFlags.Finished : 0)
+            | (d.TunnelEnd is not null ? LayoutFlags.TunnelEnd : 0) | (d.Breach is not null ? LayoutFlags.Breach : 0)));
         if (d.TunnelEnd is { } end) w.Write(end);
         if (d.Breach is { } ramp) { w.Write(ramp.From); w.Write(ramp.Join); w.Write(ramp.Floor); }
         w.Write((ushort)d.Column); w.Write((ushort)d.Row); w.Write((ushort)d.Columns); w.Write((ushort)d.Rows);
@@ -218,13 +222,13 @@ static class Net
         var shape = index == -1 ? Shape.Ramp(size) : Shape.All[index].Scaled(size);
         var plan = new Plan(shape, Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle());
         float floor = r.ReadSingle(), rise = r.ReadSingle(), top = r.ReadSingle(), advance = r.ReadSingle();
-        byte flags = r.ReadByte();
-        float? end = (flags & 8) != 0 ? r.ReadSingle() : null;
-        BreachRamp? ramp = (flags & 16) != 0 ? new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()) : null;
+        var flags = (LayoutFlags)r.ReadByte();
+        float? end = flags.HasFlag(LayoutFlags.TunnelEnd) ? r.ReadSingle() : null;
+        BreachRamp? ramp = flags.HasFlag(LayoutFlags.Breach) ? new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()) : null;
         int col = r.ReadUInt16(), row = r.ReadUInt16(), cols = Count(r, TerrainPatch.MaxSide), rows = Count(r, TerrainPatch.MaxSide);
         int bytes = (cols * rows + 7) / 8;
-        return new(id, owner, planner.Length == 0 ? null : planner, plan, floor, rise, top, (flags & 1) != 0,
-            (flags & 2) != 0, (flags & 4) != 0, advance, end, col, row, cols, rows, Mask(r, bytes), Mask(r, bytes), ramp);
+        return new(id, owner, planner.Length == 0 ? null : planner, plan, floor, rise, top, flags.HasFlag(LayoutFlags.Downward),
+            flags.HasFlag(LayoutFlags.Started), flags.HasFlag(LayoutFlags.Finished), advance, end, col, row, cols, rows, Mask(r, bytes), Mask(r, bytes), ramp);
     }
 
     static void WriteCave(BinaryWriter w, Cave c)
@@ -246,7 +250,7 @@ static class Net
         var mouth = Vector(r);
         var forward = Vector(r);
         float setback = r.ReadSingle();
-        var segments = new Segment[Count(r, 1024)];
+        var segments = new Segment[Count(r, MaxSegments)];
         if (segments.Length == 0) throw new InvalidDataException("Empty excavation cave");
         for (int i = 0; i < segments.Length; i++)
             segments[i] = new(Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
@@ -277,7 +281,7 @@ static class Net
         // The command writes only ASCII digits (max ten), so its string prefix is a single byte.
         int size = r.ReadByte();
         if (size == 0) return null;
-        if (size > 10) throw new InvalidDataException("Invalid excavation id length");
+        if (size > MaxIdLength) throw new InvalidDataException("Invalid excavation id length");
         Span<char> digits = stackalloc char[size];
         for (int i = 0; i < size; i++)
         {

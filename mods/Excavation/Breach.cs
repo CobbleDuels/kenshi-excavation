@@ -2,7 +2,6 @@ using System.Numerics;
 using Meitou.Data.Gameplay;
 using Meitou.Data.World;
 using Meitou.Game.Ui;
-using Meitou.Modding;
 using Meitou.Simulation;
 using Meitou.Simulation.Carriers;
 using Meitou.Simulation.Ground;
@@ -23,11 +22,13 @@ public readonly record struct BreachRamp(float From, float Join, float Floor)
 
 sealed record Breakthrough(string Defense, int Defender, Vector2 Point, BreachRamp Ramp, float OpenEnd, HashSet<int> Protected, bool Sealed = false)
 {
-    public float End => Sealed ? Ramp.Join - 54 : OpenEnd;
-    public float Cut => Ramp.Join + (Sealed ? -63 : 0);
+    const float SealedEnd = 54, SealedCut = 63; // a sealed tunnel stops this far before the joint, and its rock comes back a little further
+
+    public float End => Sealed ? Ramp.Join - SealedEnd : OpenEnd;
+    public float Cut => Ramp.Join - (Sealed ? SealedCut : 0);
 }
 
-sealed record BreachMark(string Dig, string Defense, int Attacker, int Defender, Vector2 Point, bool Sealed, bool Sealing);
+sealed record BreachMark(int Defender, Vector2 Point, bool Sealed, bool Sealing);
 sealed record WallMarks(BreachMark[] Marks);
 
 static class BreachTerrain
@@ -45,6 +46,9 @@ public sealed partial class DigWork
 {
     internal const float WallReach = 120;
     const float SealSeconds = 30, JointHalfWidth = 18;
+    const float LastWall = 3, ReinforcedWall = 9; // times the work of plain rock
+    const float Clearance = 18; // room a person needs above a floor
+    const float FloorTolerance = 25; // how far above or below the floor a worker still counts as standing on it
     const string HardRock = "The rock is too hard here";
     readonly HashSet<string> _reinforced = [];
     readonly Dictionary<string, (string Defense, float Row, float Done)> _wallHits = [];
@@ -57,25 +61,15 @@ public sealed partial class DigWork
 
     sealed record Defense(string Id, int Owner, DigView? Dig, Cave? Cave, TerrainPatch? Patch)
     {
-        public bool At(Vector2 p)
-        {
-            if (Dig?.IsOpenAt(p) == true || Cave?.InPlan(p.X, p.Y) == true) return true;
-            if (Patch is null) return false;
-            var (x, z) = WorldLayout.ToSample(p.X, p.Y);
-            return Patch.TryGet((int)Math.Round(x), (int)Math.Round(z), out _);
-        }
+        public bool At(Vector2 p) => Dig?.IsOpenAt(p) == true || Cave?.InPlan(p.X, p.Y) == true || Patch is not null && Owns(Patch, p);
 
+        /// The floor a breach could join at this point, if there is room to stand on it.
         public float? Floor(Vector2 p)
         {
-            if (Dig is { } d)
-            {
-                if (!d.IsOpenAt(p) || d.IsRamp || d.Downward || d.Tunnel is not { } tunnel || !tunnel.InPlan(p.X, p.Y)) return null;
-                float y = tunnel.FloorAt(p.X, p.Y);
-                return tunnel.Inside(new(p.X, y + 18, p.Y)) > 0 ? y : null;
-            }
-            if (Cave is not { } cave || !cave.InPlan(p.X, p.Y)) return null;
-            float floor = cave.FloorAt(p.X, p.Y);
-            return cave.Inside(new(p.X, floor + 18, p.Y)) > 0 ? floor : null;
+            ICavity? space = Dig is { } d ? (d.IsOpenAt(p) && !d.IsRamp && !d.Downward ? d.Tunnel : null) : Cave;
+            if (space is null || !space.InPlan(p.X, p.Y)) return null;
+            float floor = space.FloorAt(p.X, p.Y);
+            return space.Inside(new(p.X, floor + Clearance, p.Y)) > 0 ? floor : null;
         }
     }
 
@@ -88,7 +82,13 @@ public sealed partial class DigWork
 
     internal static bool CanBreach(bool war, int attackers, int defenders) => war && attackers > 0 && defenders > 0;
 
-    int Present(World world, int faction) => world.Players.Of(faction) is { Exists: true } clan
+    /// Breaking in needs Breaching on, a war between the two, and players of both sides online.
+    bool MayBreak(World world, int attacker, int defender) =>
+        CanBreach(MayPlanBreach(world, attacker, defender), Present(world, attacker), Present(world, defender));
+
+    float WallEffort(Dig dig, Bite bite, string defense) => dig.WallVolume(bite) * (_reinforced.Contains(defense) ? ReinforcedWall : LastWall);
+
+    static int Present(World world, int faction) => world.Players.Of(faction) is { Exists: true } clan
         ? world.Players.PresentSeatsOf(clan) : 0;
 
     Defense[] NearDefenses(World world, Dig dig)
@@ -99,14 +99,14 @@ public sealed partial class DigWork
         var foreign = new List<Defense>();
         foreach (var other in _digs)
             if (other.Started && other.Owner >= 0 && !Share(world, dig.Owner, other.Owner) && Near(other.Plan.Origin, other.Plan.Shape.Reach))
-                foreign.Add(new(other.Id, other.Owner, other.View(), null, world.Terrain.Patches.Find(mod + "/" + other.Id)));
+                foreign.Add(new(other.Id, other.Owner, other.View(), null, world.Terrain.Patches.Find(PatchId(other.Id))));
         foreach (var cave in Caves)
             if (cave.Owner >= 0 && !Share(world, dig.Owner, cave.Owner) && Near(new(cave.Origin.X, cave.Origin.Z), cave.Reach))
-                foreign.Add(new(cave.Id, cave.Owner, null, cave, world.Terrain.Patches.Find(mod + "/" + cave.Id)));
+                foreign.Add(new(cave.Id, cave.Owner, null, cave, world.Terrain.Patches.Find(PatchId(cave.Id))));
         return [.. foreign];
     }
 
-    Defense? AtWall(Dig dig, Bite bite, Defense[] defenses)
+    static Defense? AtWall(Dig dig, Bite bite, Defense[] defenses)
     {
         if (defenses.Length == 0) return null;
         var face = dig.WallSamples(bite);
@@ -122,8 +122,7 @@ public sealed partial class DigWork
     {
         foreach (var defense in defenses)
         {
-            if (defense.Owner == opening.Defender
-                || CanBreach(MayPlanBreach(world, dig.Owner, defense.Owner), Present(world, dig.Owner), Present(world, defense.Owner))) continue;
+            if (defense.Owner == opening.Defender || MayBreak(world, dig.Owner, defense.Owner)) continue;
             for (float x = opening.Ramp.Join - 18; x <= opening.OpenEnd + 18; x += 9)
             {
                 float half = dig.Plan.Shape.HalfWidthAt(x) + 9;
@@ -134,17 +133,18 @@ public sealed partial class DigWork
         return false;
     }
 
-    TerrainPatch? StrikeWall(World world, Dig dig, Bite bite, Defense defense, float work)
+    /// Work on the last wall of an enemy base only counts up: the wall opens all at once, after the terrain update.
+    void StrikeWall(World world, Dig dig, Bite bite, Defense defense, float work)
     {
-        if (!CanBreach(MayPlanBreach(world, dig.Owner, defense.Owner), Present(world, dig.Owner), Present(world, defense.Owner)))
-            return PauseAtWall(world, dig);
-
+        if (!MayBreak(world, dig.Owner, defense.Owner))
+        {
+            PauseAtWall(world, dig);
+            return;
+        }
         var hit = _wallHits.GetValueOrDefault(dig.Id);
         float done = hit.Defense == defense.Id && hit.Row == bite.Center.X ? hit.Done + work : work;
-        float effort = dig.WallVolume(bite) * (_reinforced.Contains(defense.Id) ? 9 : 3);
         _wallHits[dig.Id] = (defense.Id, bite.Center.X, done);
-        if (done >= effort) _pendingBreaches.Add(dig.Id);
-        return null;
+        if (done >= WallEffort(dig, bite, defense.Id)) _pendingBreaches.Add(dig.Id);
     }
 
     internal static Breakthrough? TryBreach(Dig dig, Bite bite, string defense, int owner,
@@ -183,8 +183,8 @@ public sealed partial class DigWork
     bool FloorIsProtected(World world, Dig dig, Vector2 p) =>
         _digs.Any(other => other != dig && other.View().IsOpenAt(p))
         || Caves.Any(c => Vector2.DistanceSquared(p, new(c.Origin.X, c.Origin.Z)) < c.Reach * c.Reach && c.InPlan(p.X, p.Y))
-        || world.Terrain.Patches.All.Any(patch => patch.Id.StartsWith(mod + "/", StringComparison.Ordinal)
-            && patch.Id != mod + "/" + dig.Id && Owns(patch, p));
+        || world.Terrain.Patches.All.Any(patch => patch.Id.StartsWith(PatchId(""), StringComparison.Ordinal)
+            && patch.Id != PatchId(dig.Id) && Owns(patch, p));
 
     static bool Owns(TerrainPatch patch, Vector2 p)
     {
@@ -192,53 +192,60 @@ public sealed partial class DigWork
         return patch.TryGet((int)Math.Round(x), (int)Math.Round(z), out _);
     }
 
-    /// For now nobody may break in: the diggers leave, and the plan waits for a new order.
-    TerrainPatch? PauseAtWall(World world, Dig dig)
+    /// Breaking in is not allowed now (no war, or a side is offline): the diggers leave, and the plan waits for a new order.
+    static void PauseAtWall(World world, Dig dig)
     {
         if (dig.Ordered) Notice(world, dig.Owner, HardRock);
         dig.Ordered = false;
-        return null;
     }
 
-    TerrainPatch? StopAtWall(World world, Dig dig)
+    /// The breach can never open here: the dig ends where it is.
+    void StopAtWall(World world, Dig dig)
     {
         _wallHits.Remove(dig.Id);
         dig.GiveUp();
         Notice(world, dig.Owner, HardRock);
-        return null;
     }
 
     internal static bool Valid(WorkWall command) => command.Work is WallWork.Reinforce or WallWork.Seal
         && Planner.InWorld(command.Point) && command.Who.Count is > 0 and <= Net.MaxPeople
         && command.Who.All(id => id.Slot >= 0 && id.Generation >= 0);
 
-    bool ApplyWallWork(World world, PlayerSeat seat, WorkWall command)
+    void ApplyWallWork(World world, PlayerSeat seat, WorkWall command)
     {
-        if (!Valid(command) || command.Who.Any(id => !MayOrder(world, seat, id))) return false;
+        if (!Valid(command) || command.Who.Any(id => !MayOrder(world, seat, id))) return;
         int faction = seat.Faction.Index;
+        Notice(world, faction, command.Work == WallWork.Seal ? OrderSeal(world, faction, command) : Reinforce(world, faction, command));
+    }
+
+    /// Returns what the defender is told.
+    string OrderSeal(World world, int faction, WorkWall command)
+    {
         var point = command.Point;
         var attack = _digs.Where(d => d.Breakthrough is { Sealed: false } b && b.Defender == faction
                 && Vector2.DistanceSquared(b.Point, point) <= WallReach * WallReach)
             .MinBy(d => Vector2.DistanceSquared(d.Breakthrough!.Point, point));
-        if (command.Work == WallWork.Seal)
-        {
-            if (attack?.Breakthrough is not { } b) return WallNotice("Point at a breach in your base");
-            if (Obstructed(world, attack, b)) return WallNotice("Clear the entrance before sealing the breach");
-            if (_seals.ContainsKey(attack.Id)) return WallNotice("Seal work has already been ordered");
-            var assigned = _seals.Values.SelectMany(job => job.Workers).ToHashSet();
-            var workers = command.Who.Distinct().Where(id => !assigned.Contains(id) && AtWork(world, id, b.Point, b.Ramp.Floor)).ToArray();
-            if (workers.Length == 0) return WallNotice("Bring selected workers within 12 m of the breach, on your side");
-            _seals.Add(attack.Id, new(workers, 0));
-            _wallMarksDirty = true;
-            return WallNotice("Seal work ordered");
-        }
+        if (attack?.Breakthrough is not { } b) return "Point at a breach in your base";
+        if (Obstructed(world, attack, b)) return "Clear the entrance before sealing the breach";
+        if (_seals.ContainsKey(attack.Id)) return "Seal work has already been ordered";
+        var assigned = _seals.Values.SelectMany(job => job.Workers).ToHashSet();
+        var workers = command.Who.Distinct().Where(id => !assigned.Contains(id) && AtWork(world, id, b.Point, b.Ramp.Floor)).ToArray();
+        if (workers.Length == 0) return $"Bring selected workers within {WallReach / 10:0} m of the breach, on your side";
+        _seals.Add(attack.Id, new(workers, 0));
+        _wallMarksDirty = true;
+        return "Seal work ordered";
+    }
 
+    /// Returns what the owner is told.
+    string Reinforce(World world, int faction, WorkWall command)
+    {
+        var point = command.Point;
         var room = _digs.FirstOrDefault(d => d.Owner == faction && d.Tunnel is not null && d.View().IsOpenAt(point));
         string? defense = room?.Id;
         var cave = defense is null ? Caves.FirstOrDefault(c => c.Owner == faction && c.InPlan(point.X, point.Y)) : null;
         defense ??= cave?.Id;
-        if (defense is null) return WallNotice("Point at the floor by a wall of your base");
-        if (_reinforced.Contains(defense)) return WallNotice("This room is already reinforced");
+        if (defense is null) return "Point at the floor by a wall of your base";
+        if (_reinforced.Contains(defense)) return "This room is already reinforced";
         float floor = cave?.FloorAt(point.X, point.Y) ?? room!.Tunnel!.FloorAt(point.X, point.Y);
         foreach (var id in command.Who)
         {
@@ -246,15 +253,9 @@ public sealed partial class DigWork
                 || inventory.All().FirstOrDefault(i => i.Record == Pickaxe.IronPlate) is not { } plate) continue;
             if (!inventory.RemoveOne(plate)) continue;
             _reinforced.Add(defense);
-            return WallNotice("Reinforced with Iron Plates");
+            return "Reinforced with Iron Plates";
         }
-        return WallNotice("Bring a selected worker carrying Iron Plates within 12 m of the wall");
-
-        bool WallNotice(string line)
-        {
-            Notice(world, faction, line);
-            return true;
-        }
+        return $"Bring a selected worker carrying Iron Plates within {WallReach / 10:0} m of the wall";
     }
 
     static bool AtWork(World world, CharacterId id, Vector2 point, float floor)
@@ -262,7 +263,7 @@ public sealed partial class DigWork
         if (!world.Characters.TryResolveNext(id, out int slot)) return false;
         ref var worker = ref world.Characters.Next[slot];
         return worker.Alive && world.Characters.Cold(slot) is { Medical: not { Incapacitated: true } }
-            && MathF.Abs(worker.Position.Y - floor) < 25
+            && MathF.Abs(worker.Position.Y - floor) < FloorTolerance
             && Vector2.DistanceSquared(new(worker.Position.X, worker.Position.Z), point) < WallReach * WallReach;
     }
 
@@ -273,18 +274,29 @@ public sealed partial class DigWork
         return world.Buildings.All.Any(site => !site.Stowed && site.Carried is null && BlocksSeal(tunnel, b, site.Position));
     }
 
+    /// Is this point in the stretch the seal fills back in, with some margin around it?
     internal static bool BlocksSeal(Dig tunnel, Breakthrough b, Vector3 p)
     {
+        const float before = 81, after = 18, side = 24, height = 65;
         var q = tunnel.Plan.ToShape(p.X, p.Z);
-        return q.X >= b.Ramp.Join - 81 && q.X <= tunnel.Plan.ToShape(b.Point.X, b.Point.Y).X + 18
-            && MathF.Abs(q.Y) < tunnel.Plan.Shape.HalfWidthAt(q.X) + 24
-            && MathF.Abs(p.Y - b.Ramp.At(q.X, tunnel.Floor)) < 65;
+        return q.X >= b.Ramp.Join - before && q.X <= tunnel.Plan.ToShape(b.Point.X, b.Point.Y).X + after
+            && MathF.Abs(q.Y) < tunnel.Plan.Shape.HalfWidthAt(q.X) + side
+            && MathF.Abs(p.Y - b.Ramp.At(q.X, tunnel.Floor)) < height;
     }
 
     bool FinishWalls(World world)
     {
         if (_pendingBreaches.Count == 0 && _seals.Count == 0) return false;
         var changes = new List<SimCommand>();
+        bool changed = OpenBreaches(world, changes);
+        FinishSeals(world, changes);
+        if (changes.Count > 0) ApplyTerrain(world, changes);
+        return changed || changes.Count > 0;
+    }
+
+    /// The walls whose work was completed open now, if the rules still allow it.
+    bool OpenBreaches(World world, List<SimCommand> changes)
+    {
         bool changed = false;
         foreach (var dig in _digs)
         {
@@ -298,10 +310,9 @@ public sealed partial class DigWork
                 continue;
             }
             var hit = _wallHits.GetValueOrDefault(dig.Id);
-            if (hit.Defense != defense.Id || hit.Row != bite.Center.X
-                || hit.Done < dig.WallVolume(bite) * (_reinforced.Contains(defense.Id) ? 9 : 3)) continue;
+            if (hit.Defense != defense.Id || hit.Row != bite.Center.X || hit.Done < WallEffort(dig, bite, defense.Id)) continue;
             changed = true;
-            if (!CanBreach(MayPlanBreach(world, dig.Owner, defense.Owner), Present(world, dig.Owner), Present(world, defense.Owner)))
+            if (!MayBreak(world, dig.Owner, defense.Owner))
             {
                 PauseAtWall(world, dig);
                 continue;
@@ -316,33 +327,42 @@ public sealed partial class DigWork
             dig.OpenWall(opening);
             _wallMarksDirty = true;
             _wallHits.Remove(dig.Id);
-            Cut(dig);
+            changes.Add(Recut(world, dig));
             Notice(world, dig.Owner, "Your dig has broken through to an enemy base");
             Notice(world, defense.Owner, "An enemy tunnel has broken into your base. To seal it, click on it in digging mode");
         }
         _pendingBreaches.Clear();
+        return changed;
+    }
+
+    /// Seals whose time is up close the gap, unless someone is standing in it.
+    void FinishSeals(World world, List<SimCommand> changes)
+    {
         foreach (var (id, job) in _seals.ToArray())
         {
-            if (job.Done < SealSeconds || _digs.Find(d => d.Id == id) is not { Breakthrough: { Sealed: false } b } dig) continue;
+            if (job.Done < SealSeconds || _digs.Find(d => d.Id == id) is not { Breakthrough: { Sealed: false } b } dig
+                || StoppedByObstruction(world, id, dig, b)) continue;
             StopSeal(id);
-            if (Obstructed(world, dig, b))
-            {
-                Notice(world, b.Defender, "Seal work stopped: clear the entrance");
-                continue;
-            }
             dig.OpenWall(b with { Sealed = true });
-            Cut(dig);
+            changes.Add(Recut(world, dig));
             Notice(world, b.Defender, "The breach has been sealed");
         }
-        if (changes.Count > 0) ApplyTerrain(world, changes);
-        return changed || changes.Count > 0;
+    }
 
-        void Cut(Dig dig)
-        {
-            string id = mod + "/" + dig.Id;
-            _cuts.RemoveAll(c => c is SetTerrainPatch { Patch: var patch } && patch.Id == id);
-            changes.Add(new SetTerrainPatch(dig.Terrain().WithId(id)) { Tick = world.Tick });
-        }
+    /// The dig's terrain as it is now, replacing a cut still waiting for its tick.
+    SetTerrainPatch Recut(World world, Dig dig)
+    {
+        string id = PatchId(dig.Id);
+        _cuts.RemoveAll(c => c is SetTerrainPatch { Patch: var patch } && patch.Id == id);
+        return new SetTerrainPatch(dig.Terrain().WithId(id)) { Tick = world.Tick };
+    }
+
+    bool StoppedByObstruction(World world, string id, Dig dig, Breakthrough b)
+    {
+        if (!Obstructed(world, dig, b)) return false;
+        StopSeal(id);
+        Notice(world, b.Defender, "Seal work stopped: clear the entrance");
+        return true;
     }
 
     void SealBreaches(World world)
@@ -354,12 +374,7 @@ public sealed partial class DigWork
                 StopSeal(id);
                 continue;
             }
-            if (Obstructed(world, dig, b))
-            {
-                StopSeal(id);
-                Notice(world, b.Defender, "Seal work stopped: clear the entrance");
-                continue;
-            }
+            if (StoppedByObstruction(world, id, dig, b)) continue;
             int people = 0;
             foreach (var worker in job.Workers)
                 if (AtWork(world, worker, b.Point, b.Ramp.Floor) && world.Characters.Cold(worker.Slot) is { } cold
@@ -391,7 +406,7 @@ public sealed partial class DigWork
         BreachMark[] marks = [.. _digs.Where(d => d.Breakthrough is not null).Select(d =>
         {
             var breach = d.Breakthrough!;
-            return new BreachMark(d.Id, breach.Defense, d.Owner, breach.Defender, breach.Point, breach.Sealed, _seals.ContainsKey(d.Id));
+            return new BreachMark(breach.Defender, breach.Point, breach.Sealed, _seals.ContainsKey(d.Id));
         })];
         if (_wallMarks is null || !marks.SequenceEqual(_wallMarks.Marks)) _wallMarks = new(marks);
         return _wallMarks;
@@ -487,12 +502,6 @@ public sealed partial class Dig
     {
         Breakthrough = b;
         GiveUp();
-    }
-
-    Vector2 SamplePoint(int index)
-    {
-        var (x, z) = WorldLayout.FromSample(_column + index % _columns, _row + index / _columns);
-        return new((float)x, (float)z);
     }
 
     internal Vector2[] WallSamples(Bite bite) => [.. _bites.Where(m => m.Center.X == bite.Center.X && m.Level == bite.Level)

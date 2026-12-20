@@ -87,10 +87,8 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
             var way = (Tool)i;
             Add(Button("dig-way" + i, At(12 + i * DigMode.WayStep, 10, DigMode.WayStep - 6, 24), DigMode.Ways[i].Name, () => DigMode.Tool = way, DigMode.Ways[i].Tooltip, DigMode.Tool == way));
         }
-        Add(Button("dig-send", At(330, 10, 114, 24), "Dig it all [F]", () => DigMode.Send = true, "Send the selected people to dig everything planned", enabled: DigMode.Planned.Pieces > 0));
-        Add(Button("dig-undo", At(450, 10, 84, 24), "Undo [Z]", () => DigMode.Undo = true, "Undo the last shape"));
-        Add(Button("dig-exit", At(540, 10, 78, 24), $"Exit [{DigMode.KeyName}]", () => DigMode.SetActive(false), "Back to exploring [Esc]"));
-        Add(Button("dig-help", At(624, 10, 24, 24), "?", Guide.ToggleKeys, "Keys and how digging works"));
+        foreach (var c in DigMode.Commands)
+            Add(Button("dig-" + c.Id, At(c.X, 10, c.Width, 24), c.Label, c.Press, c.Tooltip, enabled: c.Enabled));
 
         bool shapeless = DigMode.Shapeless;
         for (int i = 0; i < Shape.All.Length; i++)
@@ -109,9 +107,9 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
         }
 
         Add(Text("dig-size", At(498, 40, 150, 16), "Size", _centered));
-        Add(Button("dig-smaller", At(498, 60, 34, 30), "-", () => DigMode.Resize(-0.25f), "Smaller [-] or [Shift + wheel]", enabled: !shapeless && DigMode.Scale > 0.5f));
+        Add(Button("dig-smaller", At(498, 60, 34, 30), "-", () => DigMode.Resize(-DigMode.ScaleStep), "Smaller [-] or [Shift + wheel]", enabled: DigMode.CanShrink));
         Add(Text("dig-scale", At(532, 60, 82, 30), $"{DigMode.Scale * 100:0}%", _centered));
-        Add(Button("dig-bigger", At(614, 60, 34, 30), "+", () => DigMode.Resize(0.25f), "Bigger [=] or [Shift + wheel]", enabled: !shapeless && DigMode.Scale < 2.5f));
+        Add(Button("dig-bigger", At(614, 60, 34, 30), "+", () => DigMode.Resize(DigMode.ScaleStep), "Bigger [=] or [Shift + wheel]", enabled: DigMode.CanGrow));
 
         Add(Text("dig-aim", At(12, 111, 636, 18), DigMode.Aim.Text, _label, DigMode.Aim.Error ? Bad : null));
         if (DigMode.OffersCleanup)

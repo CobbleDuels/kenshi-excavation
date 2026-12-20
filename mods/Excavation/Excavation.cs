@@ -1,7 +1,6 @@
 using System.Numerics;
 using Meitou.Data.Gameplay;
 using Meitou.Data.World;
-using Meitou.Game.Host.Input;
 using Meitou.Modding;
 using Meitou.Simulation;
 
@@ -97,7 +96,7 @@ public sealed class Excavation : IMod, IModDataPhase
         foreach (var o in Digs)
         {
             if (o.IsRamp || DigMode.Tool == Tool.Down && !o.Downward || !Share(snapshot, o.Owner)) continue;
-            if (Snapping.OnFloor(o, ray.Origin, ray.Heading) is not { } spot || Vector2.Distance(spot, o.Plan.Origin) > o.Plan.Shape.Reach + 130) continue;
+            if (Snapping.OnFloor(o, ray.Origin, ray.Heading) is not { } spot || Vector2.Distance(spot, o.Plan.Origin) > o.Plan.Shape.Reach + Snapping.Range) continue;
             if (Snapping.Find(o, spot, DigMode.Shape, Planner.ToGrid) is { } e && (best is not { } m || e.Distance < m.Distance))
                 best = (o, spot, e.Distance);
         }
@@ -116,17 +115,7 @@ public sealed class Excavation : IMod, IModDataPhase
         DigMode.Clicked = false;
         DigMode.OverFriend = frame.Hovered is { } who && frame.Snapshot.Characters.Any(p => p.Id == who && p.Faction == _faction && p.IsPlayer);
         DigMode.Aim = ("", false);
-        if (DigMode.Undo)
-        {
-            DigMode.Undo = false;
-            _c.Enqueue(new CancelDig() { Tick = 0 });
-            _target = null;
-        }
-        if (DigMode.CloseCaves)
-        {
-            DigMode.CloseCaves = false;
-            _c.Enqueue(new CleanCaves { Tick = 0 });
-        }
+        SendButtons();
 
         bool cancel = DigMode.Cancel, send = DigMode.Send;
         DigMode.Cancel = DigMode.Send = false;
@@ -158,14 +147,7 @@ public sealed class Excavation : IMod, IModDataPhase
         int people = frame.Selected.Count;
         if (under is not null)
         {
-            _pointed = under.Id;
-            bool loose = IsLoose(under);
-            DigMode.Aim = (loose ? $"{under.Name}: nothing connects to it, X removes it"
-                : people == 0 ? $"{under.Name}: select people and click to dig it, X removes it"
-                : $"{under.Name}: click to send {PeopleCount(people)} here, X removes it", loose);
-            if (!clicked) return;
-            if (loose) frame.Notify($"{under.Name}: nothing connects to it", error: true);
-            else Send(frame, under);
+            PointAtPiece(frame, under, people, clicked);
             return;
         }
 
@@ -189,7 +171,7 @@ public sealed class Excavation : IMod, IModDataPhase
         var near = character ?? characters.MinBy(p => Vector2.DistanceSquared(new(p.Position.X, p.Position.Z), point));
         if (near is null || Vector2.Distance(new(near.Position.X, near.Position.Z), point) > Planner.MaxReach)
         {
-            DigMode.Aim = ("Bring someone you can command within 150 m of the dig", true);
+            DigMode.Aim = ($"Bring someone you can command within {Planner.MaxReach / 10:0} m of the dig", true);
             return;
         }
         if (!Planner.InWorld(point))
@@ -197,23 +179,7 @@ public sealed class Excavation : IMod, IModDataPhase
             DigMode.Aim = ("Too close to the edge of the map", true);
             return;
         }
-        static Vector2 Near(Vector2 p) => new(MathF.Round(p.X / 6), MathF.Round(p.Y / 6));
-        object now = (Near(new(near.Position.X, near.Position.Z)), Near(point), DigMode.Tool, DigMode.Index, DigMode.Scale,
-            neighbor?.Id, snapshot.TerrainPatchesRevision, _layout, snapshot.Treaties, snapshot.Coalitions, _options);
-        if (_target is null || !now.Equals(_aimed))
-        {
-            // What an enemy dug is drawn like any other hole, but the preview must not tell where it runs inside the rock.
-            var hidden = Digs.Where(d => Hidden(d.Owner)).Select(d => d.Id).Concat(CaveOwners.Where(c => Hidden(c.Owner)).Select(c => c.Id));
-            var planner = new Planner(_c.Terrain, [.. Digs.Where(d => !Hidden(d.Owner))],
-                BreachTerrain.Without(TerrainEditLayer.Shared.Current, _c.Id, hidden));
-            _target = neighbor is null ? planner.AimAt(near.Position, point, DigMode.Tool, DigMode.Index, DigMode.Scale)
-                : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale);
-            _aimOwners = _target is { } found
-                ? [.. Digs.Where(d => DigWork.Meets(found.Plan, d.Plan)).Select(d => d.Owner)
-                    .Concat(CaveOwners.Where(c => _layout!.Caves.Any(o => o.Id == c.Id && DigWork.Meets(found.Plan, o))).Select(c => c.Owner)).Distinct()] : [];
-            _aimed = now;
-        }
-        if (_target is not { } aim) return;
+        if (UpdateTarget(snapshot, near.Position, point, neighbor) is not { } aim) return;
         // Treaties can change without the cursor or the ground moving.
         if (_aimOwners.Any(owner => !Share(snapshot, owner) && !Hidden(owner))) aim = aim with { Dig = null, Reason = DigWork.Foreign };
 
@@ -238,6 +204,55 @@ public sealed class Excavation : IMod, IModDataPhase
         _c.Enqueue(new PlanDig(DigMode.Tool, (byte)DigMode.Index, (byte)(DigMode.Scale * 4), point,
             character?.Id ?? CharacterId.None, neighbor?.Id) { Tick = 0 });
         (_target, _aimed) = (null, null);
+    }
+
+    /// Undo and closing the caves, pressed since the last frame.
+    void SendButtons()
+    {
+        if (DigMode.Undo)
+        {
+            DigMode.Undo = false;
+            _c.Enqueue(new CancelDig { Tick = 0 });
+            _target = null;
+        }
+        if (DigMode.CloseCaves)
+        {
+            DigMode.CloseCaves = false;
+            _c.Enqueue(new CleanCaves { Tick = 0 });
+        }
+    }
+
+    /// Pointing at a planned or dug piece: the click sends the selected people there.
+    void PointAtPiece(ModFrame frame, DigView under, int people, bool clicked)
+    {
+        _pointed = under.Id;
+        bool loose = IsLoose(under);
+        DigMode.Aim = (loose ? $"{under.Name}: nothing connects to it, X removes it"
+            : people == 0 ? $"{under.Name}: select people and click to dig it, X removes it"
+            : $"{under.Name}: click to send {PeopleCount(people)} here, X removes it", loose);
+        if (!clicked) return;
+        if (loose) frame.Notify($"{under.Name}: nothing connects to it", error: true);
+        else Send(frame, under);
+    }
+
+    /// What a click would dig now. It is planned again only when the aim, the ground, the base or the treaties changed.
+    Target? UpdateTarget(WorldSnapshot snapshot, Vector3 from, Vector2 point, DigView? neighbor)
+    {
+        static Vector2 Near(Vector2 p) => new(MathF.Round(p.X / 6), MathF.Round(p.Y / 6));
+        object now = (Near(new(from.X, from.Z)), Near(point), DigMode.Tool, DigMode.Index, DigMode.Scale,
+            neighbor?.Id, snapshot.TerrainPatchesRevision, _layout, snapshot.Treaties, snapshot.Coalitions, _options);
+        if (_target is not null && now.Equals(_aimed)) return _target;
+        // What an enemy dug is drawn like any other hole, but the preview must not tell where it runs inside the rock.
+        var hidden = Digs.Where(d => Hidden(d.Owner)).Select(d => d.Id).Concat(CaveOwners.Where(c => Hidden(c.Owner)).Select(c => c.Id));
+        var planner = new Planner(_c.Terrain, [.. Digs.Where(d => !Hidden(d.Owner))],
+            BreachTerrain.Without(TerrainEditLayer.Shared.Current, _c.Id, hidden));
+        _target = neighbor is null ? planner.AimAt(from, point, DigMode.Tool, DigMode.Index, DigMode.Scale)
+            : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale);
+        _aimOwners = _target is { } found
+            ? [.. Digs.Where(d => DigWork.Meets(found.Plan, d.Plan)).Select(d => d.Owner)
+                .Concat(CaveOwners.Where(c => _layout!.Caves.Any(o => o.Id == c.Id && DigWork.Meets(found.Plan, o))).Select(c => c.Owner)).Distinct()] : [];
+        _aimed = now;
+        return _target;
     }
 
     /// With Reinforce chosen a click strengthens the room; otherwise, over a breach in the own base, it seals it. false leaves the click to the digging.
@@ -319,8 +334,9 @@ public sealed class Excavation : IMod, IModDataPhase
         CaveView.Draw(layout.Digs, layout.Caves);
         if (_activity is { } activity)
         {
-            if (_residentActivity is null || !ReferenceEquals(_residentActivity, activity) && !_residentActivity.Residents.SequenceEqual(activity.Residents)
-                || !ReferenceEquals(_residentLayout, layout))
+            bool residentsChanged = _residentActivity is null || !ReferenceEquals(_residentLayout, layout)
+                || !ReferenceEquals(_residentActivity, activity) && !_residentActivity.Residents.SequenceEqual(activity.Residents);
+            if (residentsChanged)
             {
                 var caves = layout.Caves.ToDictionary(c => c.Id);
                 _residents = activity.Residents.Where(x => caves.ContainsKey(x.Value)).ToDictionary(x => x.Key, x => caves[x.Value]);

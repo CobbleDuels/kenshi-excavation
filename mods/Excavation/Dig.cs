@@ -21,7 +21,7 @@ public sealed partial class Dig
 {
     const float Step = 36; // each bite takes 2 x 2 terrain points
     const float LayerHeight = 10; // steps of 10 by 18 units (29 degrees): diggers can still walk between layers
-    const float MaxNewPitDepth = 180;
+    const float MaxNewPitDepth = 180; // a new pit is not planned where the ground above it is higher than this
 
     public string Id { get; internal set; } = "";
     internal int Owner { get; set; } = -1;
@@ -111,8 +111,8 @@ public sealed partial class Dig
         float half = Plan.Shape.HalfWidthAt(0);
         for (int n = 0; n < _ground.Length; n++)
         {
-            var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
-            var p = Plan.ToShape((float)x, (float)z);
+            var at = SamplePoint(n);
+            var p = Plan.ToShape(at.X, at.Y);
             int rank = (int)MathF.Round(-p.X / 18);
             if (rank is > 0 and < 5 && MathF.Abs(p.Y) <= half) high[rank] = MathF.Max(high[rank], WorldLayout.RawToHeight(_ground[n]));
         }
@@ -133,10 +133,10 @@ public sealed partial class Dig
         float top = _floor;
         for (int n = 0; n < _ground.Length; n++)
         {
-            var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
+            var at = SamplePoint(n);
             float height = WorldLayout.RawToHeight(_ground[n]);
             // In a tunnel the trench goes half a step past the wall, so the walkable ground ends where the wall is seen (Tunnel.Walkable).
-            var p = Plan.ToShape((float)x, (float)z);
+            var p = Plan.ToShape(at.X, at.Y);
             bool entrance = p.X < 0 && p.X > -Plan.Setback - 1 && MathF.Abs(p.Y) < Plan.Shape.HalfWidthAt(0) + 9.5f;
             // A ramp cuts what is above it and fills what is missing.
             bool excess = IsRamp ? MathF.Abs(height - FloorAt(p.X)) > 0.5f : height > _floor;
@@ -200,8 +200,8 @@ public sealed partial class Dig
     float Level(Bite m, int n)
     {
         if (!IsRamp) return m.Level;
-        var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
-        return FloorAt(Plan.ToShape((float)x, (float)z).X);
+        var at = SamplePoint(n);
+        return FloorAt(Plan.ToShape(at.X, at.Y).X);
     }
 
     internal TerrainPatch Terrain()
@@ -225,12 +225,21 @@ public sealed partial class Dig
         byte[] marks = [];
         ushort raw = WorldLayout.HeightToRaw(_floor);
         foreach (int n in _bites.Where(m => m.Open && m.Center.X < 0).SelectMany(m => m.Samples))
-            if (raw < _ground[n])
-            {
-                if (marks.Length == 0) marks = new byte[(_ground.Length + 7) / 8];
-                marks[n / 8] |= (byte)(1 << (n % 8));
-            }
+            if (raw < _ground[n]) SetBit(ref marks, n);
         return marks;
+    }
+
+    /// One bit per terrain point; the array is only made once a bit is set.
+    void SetBit(ref byte[] bits, int n)
+    {
+        if (bits.Length == 0) bits = new byte[(_ground.Length + 7) / 8];
+        bits[n / 8] |= (byte)(1 << (n % 8));
+    }
+
+    Vector2 SamplePoint(int index)
+    {
+        var (x, z) = WorldLayout.FromSample(_column + index % _columns, _row + index / _columns);
+        return new((float)x, (float)z);
     }
 
     DigView? _view;
@@ -242,17 +251,12 @@ public sealed partial class Dig
         if (Breakthrough is { } breach)
         {
             var patch = BreachedTerrain(breach);
-            open = new byte[(_ground.Length + 7) / 8];
             for (int n = 0; n < _ground.Length; n++)
-                if (patch.Owns(n % _columns, n / _columns)) open[n / 8] |= (byte)(1 << (n % 8));
+                if (patch.Owns(n % _columns, n / _columns)) SetBit(ref open, n);
         }
         else foreach (var bite in _bites)
             if (bite.Open)
-                foreach (int n in bite.Samples)
-                {
-                    if (open.Length == 0) open = new byte[(_ground.Length + 7) / 8];
-                    open[n / 8] |= (byte)(1 << (n % 8));
-                }
+                foreach (int n in bite.Samples) SetBit(ref open, n);
         return _view = new(Id, Owner, Planner, Plan, Floor, Rise, Top, Downward, Started, Finished, Advance, Tunnel?.End,
             _column, _row, _columns, _rows, open, EntranceMask(), Breakthrough?.Ramp);
     }
@@ -294,11 +298,7 @@ public sealed partial class Dig
         if (Downward || IsRamp || neighbors.Length == 0) return;
         foreach (var m in _bites)
         {
-            if (m.Open || !m.Samples.TrueForAll(n =>
-            {
-                var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
-                return Array.Exists(neighbors, v => v.IsOpenAt(new((float)x, (float)z)));
-            })) continue;
+            if (m.Open || !m.Samples.TrueForAll(n => Array.Exists(neighbors, v => v.IsOpenAt(SamplePoint(n))))) continue;
             (m.Done, m.Inherited) = (m.Volume, true);
             _view = null;
         }
