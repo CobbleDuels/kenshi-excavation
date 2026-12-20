@@ -9,7 +9,7 @@ namespace Excavation;
 /// Host-only sounds. The worker records can also come from a remote snapshot.
 sealed class DigSound(ModStreams streams)
 {
-    internal readonly record struct Worker(string Dig, Vector3 At);
+    internal readonly record struct Worker(string Dig, Vector3 At, bool LastWall = false);
     internal sealed record Clip(float[] Samples, int Rate);
     sealed record Voice(ModStream Handle, Sample Sample, Vector3 At, double End);
 
@@ -63,7 +63,7 @@ sealed class DigSound(ModStreams streams)
 
         // Keep animation phase even for a hit we drop. A skipped hit is never replayed later.
         float strikeDistance = StrikeReach * StrikeReach, residentDistance = ResidentReach * ResidentReach;
-        Vector3? strike = null;
+        Worker? strike = null;
         CharacterSnapshot? resident = null;
         bool canStrike = _voices.Count < VoiceLimit && _clock >= _nextStrike;
         bool canListen = _voices.Count < VoiceLimit - 1 && _clock >= _nextResident && residents.Count > 0;
@@ -75,7 +75,7 @@ sealed class DigSound(ModStreams streams)
                     if (canStrike && _phases.TryGetValue(character.Id, out var before) && before.Dig == worker.Dig && HitBetween(before.Phase, phase))
                     {
                         float distance = streams.HeardDistanceSquared(worker.At);
-                        if (distance < strikeDistance) (strike, strikeDistance) = (worker.At, distance);
+                        if (distance < strikeDistance) (strike, strikeDistance) = (worker, distance);
                     }
                     _nextPhases[character.Id] = (worker.Dig, phase);
                 }
@@ -95,7 +95,7 @@ sealed class DigSound(ModStreams streams)
         {
             var clip = _stone is { IsCompletedSuccessfully: true, Result: { Length: > 0 } stone }
                 ? stone[Random.Shared.Next(stone.Length)] : _fallback ??= MakeImpact();
-            Play(clip, eye, hit, db - 12, StrikeReach);
+            Play(clip, eye, hit.At, db + (hit.LastWall ? -4 : -12), StrikeReach);
             _nextStrike = _clock + 0.12;
         }
         if (canListen)

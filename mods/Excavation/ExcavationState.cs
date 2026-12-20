@@ -7,11 +7,11 @@ namespace Excavation;
 /// The excavation visible at one tick. The open and entrance masks share the terrain sample grid.
 public sealed record DigView(string Id, int Owner, string? Planner, Plan Plan, float Floor, float Rise, float Top,
     bool Downward, bool Started, bool Finished, float Advance, float? TunnelEnd,
-    int Column, int Row, int Columns, int Rows, ReadOnlyMemory<byte> Open, ReadOnlyMemory<byte> Mouth)
+    int Column, int Row, int Columns, int Rows, ReadOnlyMemory<byte> Open, ReadOnlyMemory<byte> Mouth, BreachRamp? Breach = null)
 {
     public bool IsRamp => Plan.Shape.Name == Shape.RampName;
     public string Name => Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
-    public Tunnel? Tunnel => TunnelEnd is { } end ? new(Plan, Floor, end) : null;
+    public Tunnel? Tunnel => TunnelEnd is { } end ? new(Plan, Floor, end, Ramp: Breach) : null;
 
     public bool Covers(Vector2 map, float clearance) => Dig.Covers(Plan, map, clearance);
 
@@ -56,7 +56,7 @@ sealed record DigActivity(IReadOnlyDictionary<string, DigProgress> Progress, IRe
     IReadOnlyDictionary<int, string> Residents, int[] Diggers);
 
 sealed record CaveKnowledge(string Id, int Owner, IReadOnlyDictionary<int, string> Known);
-sealed record DigOptions(float Speed, float Hunger, float Wear, float Retake, float Sound, CaveKnowledge[] Survey);
+sealed record DigOptions(float Speed, float Hunger, float Wear, float Retake, float Sound, bool Breaching, CaveKnowledge[] Survey);
 
 public sealed partial class DigWork
 {
@@ -102,9 +102,9 @@ public sealed partial class DigWork
     internal DigOptions Options()
     {
         if (_options is not { } old || old.Speed != settings.Speed || old.Hunger != settings.Hunger || old.Wear != settings.Wear
-            || old.Retake != settings.Retake || old.Sound != settings.Sound || old.Survey.Length != Caves.Length
+            || old.Retake != settings.Retake || old.Sound != settings.Sound || old.Breaching != settings.Breaching || old.Survey.Length != Caves.Length
             || Caves.Where((c, i) => c.Id != old.Survey[i].Id || c.Owner != old.Survey[i].Owner || !c.Known.SequenceEqual(old.Survey[i].Known)).Any())
-            _options = new(settings.Speed, settings.Hunger, settings.Wear, settings.Retake, settings.Sound,
+            _options = new(settings.Speed, settings.Hunger, settings.Wear, settings.Retake, settings.Sound, settings.Breaching,
                 [.. Caves.Select(c => new CaveKnowledge(c.Id, c.Owner, new SortedDictionary<int, string>(c.Known)))]);
         return _options;
     }

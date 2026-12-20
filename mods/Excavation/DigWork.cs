@@ -22,7 +22,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 7; // of what goes into the save
+    const int Format = 8; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
 
     Meitou.Simulation.Population.PopulationData? _data;
@@ -75,11 +75,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         }
         Migrate(world);
         (_pace, _hunger, _wear) = (settings.Speed, settings.Hunger, settings.Wear);
-        bool changed = false;
-        int plans = 0;
+        bool changed = FinishWalls(world);
+        int plans = 0, walls = 0;
         foreach (var command in commands)
         {
-            if (command is not (PlanDig or CancelDig or GiveUpDig or OrderDig) || Seat(world, command) is not { } seat) continue;
+            if (command is not (PlanDig or CancelDig or GiveUpDig or OrderDig or WorkWall) || Seat(world, command) is not { } seat) continue;
             int faction = seat.Faction.Index;
             switch (command)
             {
@@ -88,6 +88,9 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                     break;
                 case CancelDig:
                     changed |= Undo(world, seat);
+                    break;
+                case WorkWall wall when world.Settings.Server is not null && ++walls <= 16:
+                    ApplyWallWork(world, seat, wall);
                     break;
                 case GiveUpDig giveUp when Net.ValidId(giveUp.Id):
                     if (_digs.Find(o => o.Id == giveUp.Id && o.Owner == faction && !o.Finished) is not { } dig)
@@ -98,6 +101,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                     (dig.People, dig.Pace) = (0, 0);
                     if (dig.Started) dig.GiveUp();
                     else _digs.Remove(dig);
+                    _wallHits.Remove(dig.Id);
                     Notice(world, faction, dig.Started ? $"{dig.Name} canceled, what was dug stays" : $"{dig.Name} canceled");
                     changed = true;
                     break;
@@ -207,6 +211,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 if (world.Platoons.FindByTag(mod, g.Tag) is { } p) population.DespawnPlatoon(world, p.Id);
         foreach (var b in world.Buildings.All.Where(b => b.TownBuilt && c.InPlan(b.Position.X, b.Position.Z)).ToList()) world.Buildings.Remove(b);
         Caves = [.. Caves.Where(o => o != c)];
+        _reinforced.Remove(c.Id);
         world.Defer(new RemoveTerrainPatch(mod + "/" + c.Id) { Tick = world.Tick + 1 });
         int square = Scatterer.SquareOf(c.Mouth);
         if (_cells.Contains(square) && (_redone[square] = _redone.GetValueOrDefault(square) + 1) <= 4)
@@ -373,6 +378,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 if (_data is not null) CaveLife.Update(world, c, _data, mod, settings.Retake, (faction, line) => Notice(world, faction, line));
             }
         DoRepairs(world);
+        SealBreaches(world);
 
         var characters = world.Characters;
         var teams = new Dictionary<Dig, List<int>>();
@@ -407,11 +413,19 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 continue;
             }
             TerrainPatch? terrain = null;
+            var defenses = NearDefenses(world, dig);
+            var front = float.NaN;
+            Defense? wall = null;
             int people = 0;
             float total = 0;
             for (int i = 0; i < team.Count; i++)
             {
                 if (dig.BiteFor(i) is not { } bite) break;
+                if (bite.Center.X != front)
+                {
+                    front = bite.Center.X;
+                    wall = AtWall(dig, bite, defenses);
+                }
                 float m3 = Step(world, dig, team[i], Station(world, dig, bite, i));
                 if (m3 <= 0) continue;
                 people++;
@@ -424,13 +438,16 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                     var toward = new Vector2(face.X - feet.X, face.Y - feet.Z);
                     // Place the impact near the face, on the side the pickaxe swings from.
                     var offset = toward * MathF.Min(0.4f, 12 / MathF.Max(toward.Length(), 1));
-                    workers[id] = new(dig.Id, feet + new Vector3(offset.X, 12, offset.Y));
+                    bool lastWall = wall is not null && CanBreach(MayPlanBreach(world, dig.Owner, wall.Owner),
+                        Present(world, dig.Owner), Present(world, wall.Owner));
+                    workers[id] = new(dig.Id, feet + new Vector3(offset.X, 12, offset.Y), lastWall);
                 }
-                terrain = dig.Strike(bite, m3) ?? terrain;
+                terrain = (wall is null ? dig.Strike(bite, m3) : StrikeWall(world, dig, bite, wall, m3)) ?? terrain;
+                if (dig.Finished || _pendingBreaches.Contains(dig.Id)) break;
             }
             (dig.People, dig.Pace) = (people, total / world.Settings.TickSeconds);
-            if (terrain is not null) UpdateReady(world);
-            if (dig.Finished) Notice(world, dig.Owner, $"{dig.Name} finished");
+            if (terrain is not null || dig.Finished) UpdateReady(world);
+            if (dig.Finished && wall is null) Notice(world, dig.Owner, $"{dig.Name} finished");
             if (terrain is not null) _cuts.Add(new SetTerrainPatch(terrain.WithId(mod + "/" + terrain.Id)) { Tick = world.Tick + 1 });
         }
         if (!digging.SetEquals(_digging)) _digging = digging;
@@ -568,6 +585,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             }
         }
         foreach (int cell in _cells.Order()) h.Add(cell);
+        HashWalls(ref h);
     }
 
     public void Write(Stream s)
@@ -584,6 +602,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         w.Write(_scatterer.Salt);
         w.Write(_redone.Count);
         foreach (var (cell, count) in _redone.OrderBy(x => x.Key)) { w.Write(cell); w.Write(count); }
+        SaveWalls(w);
         w.Flush();
     }
 
@@ -608,6 +627,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             for (int n = r.ReadInt32(); n > 0; n--) _redone.Add(r.ReadInt32(), r.ReadInt32());
         }
         else _migrate = true;
+        if (version >= 8) ReadWalls(r);
         _lastId = Math.Max(_lastId, _digs.Select(o => Net.Number(o.Id)).DefaultIfEmpty(0).Max());
         _readDigs = true;
     }

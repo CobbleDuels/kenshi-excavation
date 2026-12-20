@@ -17,7 +17,7 @@ public sealed class Bite(Vector2 center, float level)
 
 /// A dig in progress: the shape is painted on the terrain and the hole opens bite by bite.
 /// A single TerrainPatch per dig, replaced at every bite.
-public sealed class Dig
+public sealed partial class Dig
 {
     const float Step = 36; // each bite takes 2 x 2 terrain points
     const float LayerHeight = 10; // steps of 10 by 18 units (29 degrees): diggers can still walk between layers
@@ -43,6 +43,11 @@ public sealed class Dig
         get
         {
             if (Downward || IsRamp || !Started) return null;
+            if (Breakthrough is { } breach)
+            {
+                var opened = new Tunnel(Plan, _floor, MathF.Min(Plan.Shape.End + 4, breach.End), Ramp: breach.Ramp);
+                return opened.End > opened.Start + 6 ? opened : null;
+            }
             float end = Plan.Shape.End + 4;
             if (Array.Find(_bites, m => !m.Open) is { } forward)
             {
@@ -201,6 +206,7 @@ public sealed class Dig
 
     internal TerrainPatch Terrain()
     {
+        if (Breakthrough is { } breach) return BreachedTerrain(breach);
         var samples = (ushort[])_ground.Clone();
         var changed = new bool[samples.Length];
         foreach (var m in _bites.Where(m => m.Open))
@@ -233,7 +239,14 @@ public sealed class Dig
     {
         if (_view is { } cached && cached.Id == Id && cached.Owner == Owner && cached.Planner == Planner) return cached;
         byte[] open = [];
-        foreach (var bite in _bites)
+        if (Breakthrough is { } breach)
+        {
+            var patch = BreachedTerrain(breach);
+            open = new byte[(_ground.Length + 7) / 8];
+            for (int n = 0; n < _ground.Length; n++)
+                if (patch.Owns(n % _columns, n / _columns)) open[n / 8] |= (byte)(1 << (n % 8));
+        }
+        else foreach (var bite in _bites)
             if (bite.Open)
                 foreach (int n in bite.Samples)
                 {
@@ -241,7 +254,7 @@ public sealed class Dig
                     open[n / 8] |= (byte)(1 << (n % 8));
                 }
         return _view = new(Id, Owner, Planner, Plan, Floor, Rise, Top, Downward, Started, Finished, Advance, Tunnel?.End,
-            _column, _row, _columns, _rows, open, EntranceMask());
+            _column, _row, _columns, _rows, open, EntranceMask(), Breakthrough?.Ramp);
     }
 
     /// Ground height at a map point, with the bites already taken out (closest terrain point); null outside the dig's area.
@@ -252,6 +265,7 @@ public sealed class Dig
         if (column < 0 || row < 0 || column >= _columns || row >= _rows) return null;
         int n = row * _columns + column;
         float height = WorldLayout.RawToHeight(_ground[n]);
+        if (Breakthrough is { } breach) return BreachSample(breach, n, out float ramp) ? MathF.Min(height, ramp) : height;
         foreach (var m in _bites)
             if (m.Open && (m.Level < height || IsRamp) && m.Samples.Contains(n)) height = Level(m, n);
         return height;
@@ -260,6 +274,7 @@ public sealed class Dig
     /// Has this dig already opened the closest terrain point?
     public bool IsOpenAt(Vector2 map)
     {
+        if (Breakthrough is not null) return View().IsOpenAt(map);
         var (c, l) = WorldLayout.ToSample(map.X, map.Y);
         int column = (int)Math.Round(c) - _column, row = (int)Math.Round(l) - _row;
         return column >= 0 && row >= 0 && column < _columns && row < _rows
@@ -267,7 +282,7 @@ public sealed class Dig
     }
 
     /// Has any terrain point inside this map box been dug yet?
-    public bool IsOpenInBox(Vector2 min, Vector2 max) => Array.Exists(_bites, m => m.Open && m.Samples.Exists(n =>
+    public bool IsOpenInBox(Vector2 min, Vector2 max) => Breakthrough is not null ? View().IsOpenInBox(min, max) : Array.Exists(_bites, m => m.Open && m.Samples.Exists(n =>
     {
         var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
         return x >= min.X && x <= max.X && z >= min.Y && z <= max.Y;

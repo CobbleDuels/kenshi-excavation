@@ -57,9 +57,10 @@ public static class CaveView
     static TerrainHeightmap? _map;
     static FoliageBiomeMap? _biomes;
     static Dictionary<uint, BiomeTerrain>? _textures;
-    static (TerrainPatches? Game, GroundMaps? Maps, DigView[]? Digs, Cave[]? Caves) _seen;
+    static (TerrainPatches? Game, GroundMaps? Maps, DigView[]? Digs, Cave[]? Caves, string[]? Hidden) _seen;
     static DigView[] _digs = [];
     static Cave[] _caves = [];
+    static string[] _hidden = [];
     static volatile (InteriorVolume Hole, InteriorVolume InsideMask, ICavity Cavity)[] _holes = [];
     static volatile ICavity[] _tunnels = [];
     static readonly InteriorVolume Interior = new("excavation", [], 0, 0);
@@ -215,7 +216,12 @@ public static class CaveView
     static bool ClickGround(WorldPicking __instance, Vector3 origin, Vector3 direction, float maxDistance, ref Vector3? __result)
     {
         if (_tunnels.Length == 0 || __instance.GroundHidden) return true;
-        __result = null;
+        __result = AimPoint(origin, direction, maxDistance);
+        return false;
+    }
+
+    internal static Vector3? AimPoint(Vector3 origin, Vector3 direction, float maxDistance = 40000)
+    {
         float before = 0;
         for (float t = 2; t <= maxDistance; t += MathF.Max(2, t * 0.01f))
         {
@@ -233,10 +239,9 @@ public static class CaveView
             var p = origin + direction * before;
             var inside = TunnelAt(p);
             _onTop = inside is null && Under(p.X, p.Z) is not null;
-            __result = p with { Y = inside?.FloorAt(p.X, p.Z) ?? Height(p.X, p.Z) };
-            break;
+            return p with { Y = inside?.FloorAt(p.X, p.Z) ?? Height(p.X, p.Z) };
         }
-        return false;
+        return null;
     }
 
     static ICavity? CameraTunnel(StrategyCamera? c) =>
@@ -383,10 +388,10 @@ public static class CaveView
     static void Publish()
     {
         var game = TerrainEditLayer.Shared;
-        var now = (game.Current, game.Maps, _digs, _caves);
+        var now = (game.Current, game.Maps, _digs, _caves, _hidden);
         if (now == _seen) return;
         _seen = now;
-        var patches = game.Current;
+        var patches = BreachTerrain.Without(game.Current, _c.Id, _hidden) ?? game.Current;
         foreach (var o in _digs)
             if (!o.Downward && !o.IsRamp)
             {
@@ -481,9 +486,9 @@ public static class CaveView
     static float Original(float x, float z) => (_untouched ??= TerrainHeightmap.Open(_c.Terrain._host.PathOf(), new())).HeightAt(x, z);
 
     /// Draws this frame's tunnels and caves.
-    public static void Draw(DigView[] digs, Cave[] caves)
+    public static void Draw(DigView[] digs, Cave[] caves, string[] hidden)
     {
-        (_digs, _caves) = (digs, caves);
+        (_digs, _caves, _hidden) = (digs, caves, hidden);
         Publish();
         (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(o => o.Tunnel is not null).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
             .. caves.Where(c => Vector2.Distance(c.Mouth, new(_eye.X, _eye.Z)) < (Drawings.ContainsKey(c.Id) ? SeeUpTo + 600 : SeeUpTo)).OrderBy(c => Vector2.DistanceSquared(c.Mouth, new(_eye.X, _eye.Z))).Select(c => (c.Id, (ICavity)c))];
@@ -603,8 +608,12 @@ public static class CaveView
     /// A tunnel only redoes the rock of whatever it will touch once finished. With "near" at 0, only when one really opens into the other.
     static bool Touches(ICavity a, ICavity b, float near = 25)
     {
-        if (a is Tunnel ta) a = ta with { End = ta.Plan.Shape.End + 4 };
-        if (b is Tunnel tb) b = tb with { End = tb.Plan.Shape.End + 4 };
+        bool breach = a is Tunnel { Ramp: not null } || b is Tunnel { Ramp: not null };
+        if (!breach)
+        {
+            if (a is Tunnel ta) a = ta with { End = ta.Plan.Shape.End + 4 };
+            if (b is Tunnel tb) b = tb with { End = tb.Plan.Shape.End + 4 };
+        }
         if (a is not Tunnel && b is not Tunnel) return near > 0;
         if (Touching.TryGetValue((a, b, near), out bool sim)) return sim;
         var (tunnel, other) = a is Tunnel t ? (t, b) : ((Tunnel)b, a);
@@ -614,7 +623,11 @@ public static class CaveView
             {
                 if (!tunnel.Plan.Shape.Contains(new(x, y), near)) continue;
                 var m = tunnel.Plan.ToMap(new(x, y));
-                for (float h = -near; h <= 85 + near && !sim; h += 12) sim = other.Inside(new(m.X, tunnel.Floor + h, m.Y)) > 0;
+                for (float h = -near; h <= 85 + near && !sim; h += 12)
+                {
+                    var point = new Vector3(m.X, tunnel.FloorAt(m.X, m.Y) + h, m.Y);
+                    sim = (!breach || near > 0 || tunnel.Inside(point) > 0) && other.Inside(point) > 0;
+                }
             }
         return Touching[(a, b, near)] = sim;
     }

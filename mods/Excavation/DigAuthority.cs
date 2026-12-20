@@ -59,10 +59,13 @@ public sealed partial class DigWork
         if (from is null) return Refuse("Bring someone you can command within 150 m of the dig");
 
         var views = _digs.Select(o => o.View()).ToArray();
-        var planner = new Planner(terrain, views);
         var neighbor = command.Neighbor is { } id ? views.FirstOrDefault(d => d.Id == id) : null;
-        if (command.Neighbor is not null && neighbor is null) return Refuse("The dig to join is gone");
-        if (neighbor is not null && !Share(world, owner, neighbor.Owner)) return Refuse(Foreign);
+        if (command.Neighbor is not null && (neighbor is null || !Share(world, owner, neighbor.Owner)))
+            return Refuse("The dig to join is gone");
+        bool Hidden(int other) => MayPlanBreach(world, owner, other);
+        var planner = new Planner(terrain, [.. views.Where(d => !Hidden(d.Owner))],
+            BreachTerrain.Without(world.Terrain.Patches, mod, views.Where(d => Hidden(d.Owner)).Select(d => d.Id)
+                .Concat(Caves.Where(c => Hidden(c.Owner)).Select(c => c.Id))));
 
         Target? target = neighbor is not null
             ? planner.Snap(neighbor, command.Point, command.Tool, command.Shape, command.Scale / 4f)
@@ -70,13 +73,13 @@ public sealed partial class DigWork
         if (target is null) return Refuse("Point at a wall to join it");
         if (Vector2.Distance(new(from.Value.X, from.Value.Z), target.Plan.Origin) > Planner.MaxReach)
             return Refuse("Too far from the selected person");
-        if (_digs.Any(d => !Share(world, owner, d.Owner) && Meets(target.Plan, d.Plan))) return Refuse(Foreign);
+        if (_digs.Any(d => !Share(world, owner, d.Owner) && !Hidden(d.Owner) && Meets(target.Plan, d.Plan))) return Refuse(Foreign);
         if (target.Dig is not { } fresh) return Refuse(target.Reason ?? "Nothing left to dig here");
         foreach (var cave in Caves)
         {
             if (!Meets(fresh.Plan, cave)) continue;
             cave.Claim(world);
-            if (cave.Owner >= 0 && !Share(world, owner, cave.Owner))
+            if (cave.Owner >= 0 && !Share(world, owner, cave.Owner) && !Hidden(cave.Owner))
                 return Refuse(Foreign);
         }
 
@@ -122,7 +125,7 @@ public sealed partial class DigWork
         return Samples(a, p => Within(b, p, 27)) || Samples(b, p => Within(a, p, 27));
     }
 
-    static bool Meets(Plan a, Cave b)
+    internal static bool Meets(Plan a, Cave b)
     {
         if (Vector2.Distance(a.Origin, new(b.Origin.X, b.Origin.Z)) > a.Shape.Reach + b.Reach + 110) return false;
         return Samples(a, p => b.InPlan(p.X, p.Y) || b.InPlan(p.X + 18, p.Y) || b.InPlan(p.X - 18, p.Y)
@@ -159,6 +162,11 @@ public sealed partial class DigWork
             Notice(world, owner, "You have no dig to undo");
             return false;
         }
+        if (dig.Breakthrough is not null)
+        {
+            Notice(world, owner, "This passage can only be closed by sealing the breach");
+            return false;
+        }
 
         bool Buried(Meitou.Simulation.Construction.BuildSite b)
         {
@@ -175,6 +183,8 @@ public sealed partial class DigWork
         }
 
         _digs.Remove(dig);
+        _reinforced.Remove(dig.Id);
+        _wallHits.Remove(dig.Id);
         if (dig.Started || world.Terrain.Patches.Find(mod + "/" + dig.Id) is not null)
             ApplyTerrain(world, [new RemoveTerrainPatch(mod + "/" + dig.Id) { Tick = world.Tick }]);
         Notice(world, owner, $"{dig.Name} undone");

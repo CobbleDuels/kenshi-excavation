@@ -6,13 +6,21 @@ namespace Excavation;
 /// the walkable ground is the trench of the TerrainPatch, hidden by CaveView.
 /// In the plane of the dig, X goes into the mountain and Y is sideways.
 /// Throat is how far a piece dug from a cave moves back into it; null when it is entered from outside or from another piece.
-public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = null) : ICavity
+public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = null, BreachRamp? Ramp = null) : ICavity
 {
-    public string Signature => $"{Plan} {Floor} {End} {Throat}";
+    public string Signature => $"{Plan} {Floor} {End} {Throat} {Ramp}";
     public Vector3 Origin => new(Plan.Origin.X, Floor, Plan.Origin.Y);
     public float Reach => Plan.Shape.Reach + 20;
-    public (float Min, float Max) Heights => (Floor, Floor + 100);
-    public float FloorAt(float x, float z) => Floor;
+    public (float Min, float Max) Heights => (MathF.Min(Floor, Ramp?.Floor ?? Floor), MathF.Max(Floor, Ramp?.Floor ?? Floor) + 100);
+    public float FloorAt(float x, float z) => FloorAlong(Plan.ToShape(x, z).X);
+    float FloorAlong(float x) => Ramp?.At(x, Floor) ?? Floor;
+
+    public Vector3 FloorNormal(float x, float z)
+    {
+        var center = Plan.ToShape(x, z).X;
+        float rise = (FloorAlong(center + 1) - FloorAlong(center - 1)) * 0.5f;
+        return Vector3.Normalize(new(-Plan.Forward.X * rise, 1, -Plan.Forward.Y * rise));
+    }
     public bool NearMouth(Vector3 p) => true;
 
     const float MaxHeight = 54, Tip = 24;
@@ -79,17 +87,18 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
     public float Ceiling(float x, float z)
     {
         float a = Section(Plan.ToShape(x, z).X).Height;
-        return Floor + CenterHeight(a) + a;
+        return FloorAt(x, z) + CenterHeight(a) + a;
     }
 
     /// Positive inside the cavity, roughly in units.
     public float Inside(Vector3 p)
     {
         var f = Plan.ToShape(p.X, p.Z);
-        if (f.X <= Start || f.X >= End || p.Y < Floor - 1) return -1;
+        float floor = FloorAlong(f.X);
+        if (f.X <= Start || f.X >= End || p.Y < floor - 1) return -1;
         var (l, a) = Section(f.X);
         if (l < 1) return -1;
-        float y = f.Y / l, h = (p.Y - Floor - CenterHeight(a)) / a;
+        float y = f.Y / l, h = (p.Y - floor - CenterHeight(a)) / a;
         return (1 - MathF.Sqrt(y * y + h * h)) * MathF.Min(l, a);
     }
 
@@ -100,10 +109,11 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
     float Field(Vector2 f, (float Width, float Height) section, float begin, Vector3 m, bool floor = true)
     {
         var (l, a) = section;
+        float ground = FloorAlong(f.X);
         float fieldAt = End - f.X;
         if (l >= 0.5f)
         {
-            float y = f.Y / l, h = (m.Y - Floor - CenterHeight(a)) / a;
+            float y = f.Y / l, h = (m.Y - ground - CenterHeight(a)) / a;
             float wall = (1 - MathF.Sqrt(y * y + h * h)) * MathF.Min(l, a);
             // Wrinkles only carve outward, so they take no room from people walking along the wall.
             if (wall is > -20 and < 20) wall += Wrinkles(m) * MathF.Min(1, l / 20);
@@ -111,7 +121,7 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
         }
         else fieldAt = MathF.Min(fieldAt, -MathF.Abs(f.Y));
         fieldAt = MathF.Min(fieldAt, f.X - begin);
-        return floor ? MathF.Min(fieldAt, m.Y - Floor) : fieldAt;
+        return floor ? MathF.Min(fieldAt, m.Y - ground) : fieldAt;
     }
 
     public float Field(Vector3 m)
@@ -140,7 +150,9 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
         float side = 0, high = 0;
         for (float x = Start; x <= End; x += Cell) (side, high) = (MathF.Max(side, Section(x).Width), MathF.Max(high, Section(x).Height));
         Vector2 a = Plan.ToMap(new(begins[self], -side)), b = Plan.ToMap(new(End, side));
-        Vector3 min = new(MathF.Min(a.X, b.X), Floor, MathF.Min(a.Y, b.Y)), max = new(MathF.Max(a.X, b.X), Floor + CenterHeight(high) + high, MathF.Max(a.Y, b.Y));
+        float endFloor = FloorAlong(End);
+        Vector3 min = new(MathF.Min(a.X, b.X), MathF.Min(Floor, endFloor), MathF.Min(a.Y, b.Y)),
+            max = new(MathF.Max(a.X, b.X), MathF.Max(Floor, endFloor) + CenterHeight(high) + high, MathF.Max(a.Y, b.Y));
         var start = new Vector3(SnapToGrid(min.X), SnapToGrid(min.Y), SnapToGrid(min.Z));
         var sculpture = new Sculpture(start, CellCount(max.X - start.X), CellCount(max.Y - start.Y), CellCount(max.Z - start.Z), Cell);
 
@@ -179,7 +191,7 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
             return pick;
         }
 
-        Vector3 Normal(Vector3 m, Vector3 flat) => flat.Y > 0.7f * flat.Length() ? Vector3.UnitY : Sculpture.Normal((x, y, z) =>
+        Vector3 Normal(Vector3 m, Vector3 flat) => flat.Y > 0.7f * flat.Length() ? FloorNormal(m.X, m.Z) : Sculpture.Normal((x, y, z) =>
         {
             float largest = float.MinValue;
             for (int i = 0; i < pieces.Length; i++) largest = MathF.Max(largest, From(i, new(x, y, z), false));

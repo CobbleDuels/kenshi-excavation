@@ -7,18 +7,28 @@ namespace Excavation;
 sealed record Target(Plan Plan, float Floor, Dig? Dig, string? Reason, float Rise = 0, DigView? Neighbor = null);
 
 /// Builds a dig from the current terrain, both for the preview and on the server.
-sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs)
+sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPatches? visible = null)
 {
     const float Layer = 30;
     internal const float MaxReach = 1500;
-    const float MaxSlope = 35;
+    internal const float MaxSlope = 35;
     const float LowestFloor = 110;
     const float Step = 18;
 
     internal static bool InWorld(Vector2 p) => MathF.Abs(p.X) < WorldLayout.WorldSize / 2 - Step
         && MathF.Abs(p.Y) < WorldLayout.WorldSize / 2 - Step;
 
-    float Ground(Vector2 p) => terrain.HeightAt(p.X, p.Y);
+    float Ground(Vector2 p) => visible is null ? terrain.HeightAt(p.X, p.Y) : terrain._host.Patched.HeightAt(p.X, p.Y, visible);
+
+    ushort[] Read(int column, int row, int columns, int rows)
+    {
+        if (visible is null) return terrain.ReadSamples(column, row, columns, rows);
+        var ground = terrain.ReadBaseSamples(column, row, columns, rows);
+        for (int z = 0; z < rows; z++)
+            for (int x = 0; x < columns; x++)
+                if (visible.TryGet(column + x, row + z, out ushort sample)) ground[z * columns + x] = sample;
+        return ground;
+    }
 
     internal static Vector2 ToGrid(Vector2 p)
     {
@@ -37,7 +47,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs)
         string? blocker = far < 36 ? "Point farther away" : far > MaxReach ? "Too far from the selected person"
             : MathF.Min(floor, to) < LowestFloor ? "Too deep: water would flood it"
             : degrees > MaxSlope ? $"{degrees:0}° is too steep: stand at least {MathF.Ceiling(high / MathF.Tan(MaxSlope * MathF.PI / 180) / 10):0} m away" : null;
-        var dig = blocker is null ? Dig.Create("", plan, floor, false, terrain.ReadSamples, rise) : null;
+        var dig = blocker is null ? Dig.Create("", plan, floor, false, Read, rise) : null;
         return new(plan, floor, dig, dig is null ? blocker ?? "Nothing left to dig here" : null, rise);
     }
 
@@ -85,7 +95,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs)
         Target Refuse(string reason) => new(plan, floor, null, reason);
         if (floor < LowestFloor) return Refuse("Too deep: water would flood it");
         if (Check(plan, floor, down) is { } reason) return Refuse(reason);
-        return Dig.Create("", plan, floor, down, terrain.ReadSamples) is { } dig ? new(plan, floor, dig, null) : Refuse("Nothing left to dig here");
+        return Dig.Create("", plan, floor, down, Read) is { } dig ? new(plan, floor, dig, null) : Refuse("Nothing left to dig here");
     }
 
     /// Why the plan does not work there; null when it does.
@@ -124,7 +134,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs)
         var plan = down ? found.Plan with { Link = 0 } : found.Plan;
         float floor = neighbor.Floor;
         string? blocker = neighbor.Finished && !neighbor.IsOpenAt(plan.Access) ? "That part was never dug" : Check(plan, floor, down);
-        var dig = blocker is null ? Dig.Create("", plan, floor, down, terrain.ReadSamples) : null;
+        var dig = blocker is null ? Dig.Create("", plan, floor, down, Read) : null;
         return new(plan, floor, dig, dig is null ? blocker ?? "Nothing left to dig here" : null, 0, neighbor);
     }
 }

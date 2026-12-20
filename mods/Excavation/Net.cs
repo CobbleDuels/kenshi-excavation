@@ -22,9 +22,11 @@ static class Net
         c.RegisterCommand("order", OrderCodec, (world, order) => Valid(order) && DigWork.CanOrder(world, order));
         c.RegisterCommand("give-up", GiveUpCodec, (world, order) => ValidId(order.Id) && DigWork.Seat(world, order) is not null);
         c.RegisterCommand("undo", UndoCodec, (world, order) => DigWork.Seat(world, order) is not null);
+        c.RegisterCommand("wall", WallCodec, (world, order) => DigWork.Valid(order) && DigWork.Seat(world, order) is not null);
         c.RegisterSnapshotExtra("layouts", LayoutCodec);
         c.RegisterSnapshotExtra("activity", ActivityCodec);
         c.RegisterSnapshotExtra("settings", OptionsCodec);
+        c.RegisterSnapshotExtra("breaches", WallMarksCodec);
     }
 
     internal static bool Valid(PlanDig order) => order.Tool is Tool.Enter or Tool.Down or Tool.Ramp
@@ -66,6 +68,20 @@ static class Net
     internal static readonly ICommandCodec<GiveUpDig> GiveUpCodec = new Command<GiveUpDig>((w, c) => w.Write(c.Id),
         (r, tick) => new GiveUpDig(OptionalId(r) ?? throw new InvalidDataException("Missing excavation id")) { Tick = tick });
     internal static readonly ICommandCodec<CancelDig> UndoCodec = new Command<CancelDig>((_, _) => { }, (_, tick) => new() { Tick = tick });
+
+    internal static readonly ICommandCodec<WorkWall> WallCodec = new Command<WorkWall>((w, c) =>
+    {
+        w.Write((byte)c.Work); Vector(w, c.Point); w.Write((ushort)c.Who.Count);
+        foreach (var id in c.Who) Character(w, id);
+    }, (r, tick) =>
+    {
+        var work = (WallWork)r.ReadByte();
+        var point = Vector(r);
+        var workers = new CharacterId[Count(r, MaxPeople)];
+        for (int i = 0; i < workers.Length; i++) workers[i] = Character(r);
+        var command = new WorkWall(work, point, workers) { Tick = tick };
+        return DigWork.Valid(command) ? command : throw new InvalidDataException("Invalid wall work");
+    });
 
     sealed class Command<T>(Action<BinaryWriter, T> write, Func<BinaryReader, long, T> read) : ICommandCodec<T> where T : SimCommand
     {
@@ -116,7 +132,7 @@ static class Net
         w.Write((ushort)value.Workers.Count);
         foreach (var (id, worker) in value.Workers)
         {
-            Character(w, id); w.Write(worker.Dig); Point(w, worker.At);
+            Character(w, id); w.Write(worker.Dig); Point(w, worker.At); w.Write(worker.LastWall);
         }
         w.Write((ushort)value.Residents.Count);
         foreach (var (squad, cave) in value.Residents) { w.Write(squad); w.Write(cave); }
@@ -127,7 +143,7 @@ static class Net
         var progress = new Dictionary<string, DigProgress>();
         for (int n = Count(r, MaxDigs); n > 0; n--) progress.Add(r.ReadString(), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadUInt16(), r.ReadBoolean()));
         var workers = new Dictionary<CharacterId, DigSound.Worker>();
-        for (int n = Count(r, ushort.MaxValue); n > 0; n--) workers.Add(Character(r), new(r.ReadString(), Point(r)));
+        for (int n = Count(r, ushort.MaxValue); n > 0; n--) workers.Add(Character(r), new(r.ReadString(), Point(r), r.ReadBoolean()));
         var residents = new Dictionary<int, string>();
         for (int n = Count(r, ushort.MaxValue); n > 0; n--) residents.Add(r.ReadInt32(), r.ReadString());
         var diggers = new int[Count(r, MaxFactions)];
@@ -137,7 +153,7 @@ static class Net
 
     internal static readonly ISnapshotExtraCodec<DigOptions> OptionsCodec = new Extra<DigOptions>((w, value) =>
     {
-        w.Write(value.Speed); w.Write(value.Hunger); w.Write(value.Wear); w.Write(value.Retake); w.Write(value.Sound);
+        w.Write(value.Speed); w.Write(value.Hunger); w.Write(value.Wear); w.Write(value.Retake); w.Write(value.Sound); w.Write(value.Breaching);
         w.Write((ushort)value.Survey.Length);
         foreach (var cave in value.Survey)
         {
@@ -148,6 +164,7 @@ static class Net
     }, r =>
     {
         float speed = r.ReadSingle(), hunger = r.ReadSingle(), wear = r.ReadSingle(), retake = r.ReadSingle(), sound = r.ReadSingle();
+        bool breaching = r.ReadBoolean();
         var survey = new CaveKnowledge[Count(r, MaxCaves)];
         for (int i = 0; i < survey.Length; i++)
         {
@@ -157,7 +174,23 @@ static class Net
             for (int n = Count(r, MaxFactions); n > 0; n--) known.Add(r.ReadInt32(), r.ReadString());
             survey[i] = new(id, owner, known);
         }
-        return new(speed, hunger, wear, retake, sound, survey);
+        return new(speed, hunger, wear, retake, sound, breaching, survey);
+    });
+
+    internal static readonly ISnapshotExtraCodec<WallMarks> WallMarksCodec = new Extra<WallMarks>((w, value) =>
+    {
+        w.Write((ushort)value.Marks.Length);
+        foreach (var m in value.Marks)
+        {
+            w.Write(m.Dig); w.Write(m.Defense); w.Write(m.Attacker); w.Write(m.Defender);
+            Vector(w, m.Point); w.Write(m.Sealed); w.Write(m.Sealing);
+        }
+    }, r =>
+    {
+        var marks = new BreachMark[Count(r, MaxDigs)];
+        for (int i = 0; i < marks.Length; i++)
+            marks[i] = new(r.ReadString(), r.ReadString(), r.ReadInt32(), r.ReadInt32(), Vector(r), r.ReadBoolean(), r.ReadBoolean());
+        return new(marks);
     });
 
     static void WriteLayout(BinaryWriter w, DigView d)
@@ -168,8 +201,9 @@ static class Net
         w.Write(d.IsRamp ? p.Shape.End : p.Shape.Scale);
         Vector(w, p.Origin); Vector(w, p.Forward);
         w.Write(p.Setback); w.Write(p.Link); w.Write(d.Floor); w.Write(d.Rise); w.Write(d.Top); w.Write(d.Advance);
-        w.Write((byte)((d.Downward ? 1 : 0) | (d.Started ? 2 : 0) | (d.Finished ? 4 : 0) | (d.TunnelEnd is not null ? 8 : 0)));
+        w.Write((byte)((d.Downward ? 1 : 0) | (d.Started ? 2 : 0) | (d.Finished ? 4 : 0) | (d.TunnelEnd is not null ? 8 : 0) | (d.Breach is not null ? 16 : 0)));
         if (d.TunnelEnd is { } end) w.Write(end);
+        if (d.Breach is { } ramp) { w.Write(ramp.From); w.Write(ramp.Join); w.Write(ramp.Floor); }
         w.Write((ushort)d.Column); w.Write((ushort)d.Row); w.Write((ushort)d.Columns); w.Write((ushort)d.Rows);
         Mask(w, d.Open); Mask(w, d.Mouth);
     }
@@ -186,10 +220,11 @@ static class Net
         float floor = r.ReadSingle(), rise = r.ReadSingle(), top = r.ReadSingle(), advance = r.ReadSingle();
         byte flags = r.ReadByte();
         float? end = (flags & 8) != 0 ? r.ReadSingle() : null;
+        BreachRamp? ramp = (flags & 16) != 0 ? new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()) : null;
         int col = r.ReadUInt16(), row = r.ReadUInt16(), cols = Count(r, TerrainPatch.MaxSide), rows = Count(r, TerrainPatch.MaxSide);
         int bytes = (cols * rows + 7) / 8;
         return new(id, owner, planner.Length == 0 ? null : planner, plan, floor, rise, top, (flags & 1) != 0,
-            (flags & 2) != 0, (flags & 4) != 0, advance, end, col, row, cols, rows, Mask(r, bytes), Mask(r, bytes));
+            (flags & 2) != 0, (flags & 4) != 0, advance, end, col, row, cols, rows, Mask(r, bytes), Mask(r, bytes), ramp);
     }
 
     static void WriteCave(BinaryWriter w, Cave c)

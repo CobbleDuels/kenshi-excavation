@@ -26,6 +26,7 @@ public static class DigMode
 
     /// What the player asked for since the last frame; whoever handles it reads and clears it.
     public static bool Clicked, Undo, Cancel, Send;
+    internal static WallWork? Wall;
     /// The cursor is over one of the player's people: the click selects, as always.
     public static bool OverFriend;
     /// The line that explains the aim, and the digs in progress.
@@ -61,6 +62,7 @@ public static class DigMode
         Active = active;
         if (active) Guide.Introduce();
         Clicked = Undo = Cancel = Send = OverFriend = false;
+        Wall = null;
     }
 
     static void Choose(int index)
@@ -89,6 +91,8 @@ public static class DigMode
         else if (key == Key.Z) Undo = true;
         else if (key == Key.X) Cancel = true;
         else if (key == Key.F) Send = true;
+        else if (key == Key.R) Wall = WallWork.Reinforce;
+        else if (key == Key.V) Wall = WallWork.Seal;
         else if (key is Key.Equal or Key.KeypadAdd) Resize(0.25f);
         else if (key is Key.Minus or Key.KeypadSubtract) Resize(-0.25f);
         else if (key == Key.Escape) { if (!Guide.Close()) SetActive(false); }

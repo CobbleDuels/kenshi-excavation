@@ -1,5 +1,6 @@
 using System.Numerics;
 using Meitou.Data.Gameplay;
+using Meitou.Data.World;
 using Meitou.Game.Host.Input;
 using Meitou.Modding;
 using Meitou.Simulation;
@@ -22,6 +23,9 @@ public sealed class DigSettings
 
     [Setting("Days until a cave changes hands", Hint = "How long a cleared cave usually stays empty before people or animals of the region move in. Rivals take longer to fight over an occupied one. 0: caves never change.", Min = 0, Max = 30, Step = 0.5)]
     public float Retake { get; set; } = 3;
+
+    [Setting("Breaching", Hint = "Allow tunnels into an enemy clan at war while its players are online.")]
+    public bool Breaching { get; set; } = true;
 }
 
 /// Digs the terrain the cursor points at. 10 units = 1 meter; the terrain has a point every 18 units.
@@ -43,6 +47,7 @@ public sealed class Excavation : IMod, IModDataPhase
     DigActivity? _residentActivity;
     DigLayouts? _residentLayout;
     string? _pointed;
+    readonly BreachView _breach = new();
 
     public void EditData(ModDataContext data) => Pickaxe.StockShops(data);
 
@@ -57,15 +62,17 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain), anchor);
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
+        c.AddSystem("breaches", _ => new BreachSource(), anchor);
         DigMode.Install(c);
         Guide.Install(c);
         Pickaxe.Install(c);
         c.AddItemUse(Pickaxe.Item, use => _digWork?.Repair(use) ?? false);
         Shelter.Install(c, () => _digWork);
         c.AddUi(new CaveMap());
+        c.AddUi(new BreachMap());
         CaveView.Install(c);
         Hologram.Install(c);
-        Stones.Install(c, () => _digWork?.PublishedDigs ?? _layout?.Digs ?? []);
+        Stones.Install(c, () => _digWork?.PublishedDigs ?? _breach.VisibleDigs);
         c.AddFrame(Frame);
     }
 
@@ -74,7 +81,7 @@ public sealed class Excavation : IMod, IModDataPhase
     object? _aimed;
     Target? _target;
 
-    bool IsOpen(Vector2 p, DigView? except = null) => Digs.Any(o => o != except && o.IsOpenAt(p));
+    bool IsOpen(Vector2 p, DigView? except = null) => _breach.VisibleDigs.Any(o => o != except && o.IsOpenAt(p));
 
     bool IsLoose(DigView o) => o.Plan.Link > 0 && !IsOpen(o.Plan.Access, o) && !OpenDigs.Any(n => n != o && n.Covers(o.Plan.Access, 0));
 
@@ -116,8 +123,12 @@ public sealed class Excavation : IMod, IModDataPhase
         _pointed = null;
         if (frame.ModalOpen) return;
         if (send) Send(frame, null);
-        var at = frame.MovePoint(frame.Pointer);
         var ray = frame.Ray(frame.Pointer);
+        var at = ray is { } aimRay && frame.Snapshot.Treaties.Any(t => t.Treaty == FactionTreaty.War
+            && (t.First == _faction || t.Second == _faction))
+            ? CaveView.AimPoint(aimRay.Origin, aimRay.Direction)
+            : frame.MovePoint(frame.Pointer);
+        if (_breach.Defend(_c, frame, at)) return;
         bool free = frame.Ctrl, ramp = DigMode.Tool == Tool.Ramp, down = DigMode.Tool == Tool.Down;
         DigView? under = null;
         if (!free || cancel)
@@ -179,16 +190,25 @@ public sealed class Excavation : IMod, IModDataPhase
         }
         static Vector2 Near(Vector2 p) => new(MathF.Round(p.X / 6), MathF.Round(p.Y / 6));
         object now = (Near(new(near.Position.X, near.Position.Z)), Near(point), DigMode.Tool, DigMode.Index, DigMode.Scale,
-            neighbor?.Id, snapshot.TerrainPatchesRevision, _layout);
+            neighbor?.Id, snapshot.TerrainPatchesRevision, _layout, snapshot.Treaties, snapshot.Coalitions, _options);
         if (_target is null || !now.Equals(_aimed))
         {
-            var planner = new Planner(_c.Terrain, Digs);
+            bool Hidden(int owner) => _options?.Breaching == true && BreachView.AtWar(snapshot, _faction, owner);
+            var hidden = Digs.Where(d => Hidden(d.Owner)).Select(d => d.Id);
+            if (_options is { } options) hidden = hidden.Concat(options.Survey.Where(c => Hidden(c.Owner)).Select(c => c.Id));
+            var planner = new Planner(_c.Terrain, [.. Digs.Where(d => !Hidden(d.Owner))],
+                BreachTerrain.Without(TerrainEditLayer.Shared.Current, _c.Id, hidden));
             _target = neighbor is null ? planner.AimAt(near.Position, point, DigMode.Tool, DigMode.Index, DigMode.Scale)
                 : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale);
             // The server would refuse it: say so before the click.
-            if (_target is { } found && Digs.Any(d => !Share(snapshot, d.Owner) && DigWork.Meets(found.Plan, d.Plan)))
+            if (_target is { } found && (Digs.Any(d => !Share(snapshot, d.Owner) && !Hidden(d.Owner) && DigWork.Meets(found.Plan, d.Plan))
+                || _options is { } survey && layoutCaves(found.Plan, survey)))
                 _target = found with { Dig = null, Reason = DigWork.Foreign };
             _aimed = now;
+
+            bool layoutCaves(Plan plan, DigOptions options) => _layout!.Caves.Any(c =>
+                options.Survey.FirstOrDefault(s => s.Id == c.Id) is { Owner: >= 0 } knowledge
+                && !Share(snapshot, knowledge.Owner) && !Hidden(knowledge.Owner) && DigWork.Meets(plan, c));
         }
         if (_target is not { } aim) return;
 
@@ -250,6 +270,7 @@ public sealed class Excavation : IMod, IModDataPhase
         if (frame.TitleOpen || snapshot.Extra<DigLayouts>() is not { } layout)
         {
             _sound.Stop();
+            _breach.Clear();
             _layout = null;
             _target = null;
             Hologram.Figures = [];
@@ -263,7 +284,8 @@ public sealed class Excavation : IMod, IModDataPhase
         }
 
         (_layout, _activity, _options, _faction) = (layout, snapshot.Extra<DigActivity>(), snapshot.Extra<DigOptions>(), snapshot.Viewer.Faction);
-        CaveView.Draw(layout.Digs, layout.Caves);
+        _breach.Update(snapshot, layout, _options, owner => Share(snapshot, owner));
+        CaveView.Draw(_breach.VisibleDigs, _breach.VisibleCaves, _breach.HiddenPatches);
         if (_activity is { } activity)
         {
             if (_residentActivity is null || !ReferenceEquals(_residentActivity, activity) && !_residentActivity.Residents.SequenceEqual(activity.Residents)
