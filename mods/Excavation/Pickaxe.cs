@@ -43,7 +43,7 @@ public static class Pickaxe
     }
 
     public static void Install(ModContext c) =>
-        c.Harmony.Patch(AccessTools.Method(typeof(TooltipRuntime), "AddChargeRows"), postfix: new(typeof(Pickaxe), nameof(Tooltip)));
+        Hooks.Patch(c, typeof(TooltipRuntime), "AddChargeRows", postfix: new(typeof(Pickaxe), nameof(Tooltip)));
 
     /// In the item tooltip, the charge becomes durability.
     static void Tooltip(List<TooltipLine> lines, TooltipRuntime.ItemTip t)
