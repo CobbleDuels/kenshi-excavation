@@ -1,0 +1,97 @@
+using System.Numerics;
+
+namespace Excavation;
+
+/// Surface of a field (positive inside) over a grid of cubes: one point per cube it crosses, one quad per edge crossed.
+public sealed class Sculpture(Vector3 start, int nx, int ny, int nz, float cell)
+{
+    const float TextureSize = 140;
+
+    public readonly float[] Field = new float[nx * ny * nz];
+
+    public int I(int i, int j, int k) => (k * ny + j) * nx + i;
+    public Vector3 At(int i, int j, int k) => start + new Vector3(i, j, k) * cell;
+
+    /// One column at a time: "column" takes x and z and returns the field as a function of height.
+    public void Fill(Func<float, float, Func<float, float>> column)
+    {
+        for (int k = 0; k < nz; k++)
+            for (int i = 0; i < nx; i++)
+            {
+                var p = At(i, 0, k);
+                var fieldAt = column(p.X, p.Z);
+                for (int j = 0; j < ny; j++) Field[I(i, j, k)] = fieldAt(p.Y + j * cell);
+            }
+    }
+
+    /// "belongs" picks the faces by the middle of the edge they cross, when the surface is shared between meshes.
+    /// "inward" turns the faces to the positive side, like the walls of a cave; otherwise outward, like a stone.
+    public Mesh Mesh(Vector3 origin, bool inward, Func<Vector3, Vector3, Vector3> normal, Func<Vector3, bool>? belongs = null)
+    {
+        var points = new Vector3[Field.Length];
+        var has = new bool[Field.Length];
+        Span<float> v = stackalloc float[8];
+        for (int k = 0; k < nz - 1; k++)
+            for (int j = 0; j < ny - 1; j++)
+                for (int i = 0; i < nx - 1; i++)
+                {
+                    int inside = 0;
+                    for (int q = 0; q < 8; q++) if ((v[q] = Field[I(i + (q & 1), j + (q >> 1 & 1), k + (q >> 2))]) > 0) inside++;
+                    if (inside is 0 or 8) continue;
+                    var sum = Vector3.Zero;
+                    int n = 0;
+                    for (int q = 0; q < 8; q++)
+                        for (int e = 1; e < 8; e <<= 1)
+                        {
+                            int r = q | e;
+                            if (r == q || v[q] > 0 == v[r] > 0) continue;
+                            Vector3 a = new(q & 1, q >> 1 & 1, q >> 2), b = new(r & 1, r >> 1 & 1, r >> 2);
+                            sum += Vector3.Lerp(a, b, v[q] / (v[q] - v[r]));
+                            n++;
+                        }
+                    points[I(i, j, k)] = At(i, j, k) + sum / n * cell - origin;
+                    has[I(i, j, k)] = true;
+                }
+
+        var mesh = new Mesh();
+        float side = inward ? 1 : -1;
+        for (int k = 1; k < nz - 1; k++)
+            for (int j = 1; j < ny - 1; j++)
+                for (int i = 1; i < nx - 1; i++)
+                {
+                    bool here = Field[I(i, j, k)] > 0;
+                    bool IsMine(Vector3 axis) => belongs is null || belongs(At(i, j, k) + axis * cell / 2);
+                    if (here != Field[I(i + 1, j, k)] > 0 && IsMine(Vector3.UnitX)) Face(I(i, j, k), I(i, j - 1, k), I(i, j - 1, k - 1), I(i, j, k - 1), Vector3.UnitX * (here ? -side : side));
+                    if (here != Field[I(i, j + 1, k)] > 0 && IsMine(Vector3.UnitY)) Face(I(i, j, k), I(i - 1, j, k), I(i - 1, j, k - 1), I(i, j, k - 1), Vector3.UnitY * (here ? -side : side));
+                    if (here != Field[I(i, j, k + 1)] > 0 && IsMine(Vector3.UnitZ)) Face(I(i, j, k), I(i - 1, j, k), I(i - 1, j - 1, k), I(i, j - 1, k), Vector3.UnitZ * (here ? -side : side));
+                }
+        return mesh;
+
+        void Face(int a, int b, int c, int d, Vector3 forward)
+        {
+            if (!has[a] || !has[b] || !has[c] || !has[d]) return;
+            var flat = Vector3.Cross(points[c] - points[a], points[d] - points[b]);
+            if (Vector3.Dot(flat, forward) < 0) flat = -flat;
+            var axis = Vector3.Abs(flat);
+            mesh.Quad(P(a), P(b), P(c), P(d));
+
+            // The texture is projected from the side the face looks at the most.
+            Mesh.Vertex P(int n)
+            {
+                var m = points[n] + origin;
+                var (uv, tangent) = axis.Y >= axis.X && axis.Y >= axis.Z ? (new Vector2(m.X, m.Z), Vector3.UnitX)
+                    : axis.X > axis.Z ? (new Vector2(m.Z, -m.Y), Vector3.UnitZ) : (new Vector2(m.X, -m.Y), Vector3.UnitX);
+                return new(points[n], normal(m, flat), tangent, uv / TextureSize);
+            }
+        }
+    }
+
+    /// The smooth normal of the field, or that of the face when the two disagree.
+    public static Vector3 Normal(Func<float, float, float, float> fieldAt, Vector3 m, Vector3 flat, float sense)
+    {
+        const float e = 4;
+        var g = sense * new Vector3(fieldAt(m.X + e, m.Y, m.Z) - fieldAt(m.X - e, m.Y, m.Z), fieldAt(m.X, m.Y + e, m.Z) - fieldAt(m.X, m.Y - e, m.Z),
+            fieldAt(m.X, m.Y, m.Z + e) - fieldAt(m.X, m.Y, m.Z - e));
+        return g.LengthSquared() < 1e-6f || Vector3.Dot(g, flat) <= 0 ? Vector3.Normalize(flat) : Vector3.Normalize(g);
+    }
+}

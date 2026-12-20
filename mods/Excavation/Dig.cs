@@ -1,0 +1,323 @@
+using System.Numerics;
+using Meitou.Data.World;
+
+namespace Excavation;
+
+/// A chunk that comes out in one go, like a pick hit in Enshrouded. Center in the plane of the shape.
+public sealed class Bite(Vector2 center, float level)
+{
+    public Vector2 Center { get; } = center;
+    public float Level { get; } = level; // height of the ground after it
+    public List<int> Samples { get; } = [];
+    public float Volume { get; set; }
+    public float Done { get; set; }
+    public bool Open => Done >= Volume;
+    public bool Inherited { get; set; } // the neighboring piece had already removed this soil
+}
+
+/// A dig in progress: the shape is painted on the terrain and the hole opens bite by bite.
+/// A single TerrainPatch per dig, replaced at every bite.
+public sealed class Dig
+{
+    const float Step = 36; // each bite takes 2 x 2 terrain points
+    const float LayerHeight = 10; // steps of 10 by 18 units (29 degrees): diggers can still walk between layers
+
+    public string Id { get; private init; } = "";
+    public Plan Plan { get; private set; }
+    public bool Downward { get; private init; }
+    public float Volume { get; private set; } // m³ of the whole dig, minus what came from the neighbor
+    public float Done => _bites.Sum(m => m.Inherited ? 0 : m.Done);
+
+    int _column, _row, _columns, _rows;
+    ushort[] _ground = []; // as it was before the dig
+    float _floor;
+    float _rise; // how much the ramp floor rises per unit forward
+    Bite[] _bites = []; // in digging order
+
+    /// The cavity open so far; null while nothing came out, and for a downward dig, which is a hole open to the sky.
+    public Tunnel? Tunnel
+    {
+        get
+        {
+            if (Downward || IsRamp || !Started) return null;
+            float end = Plan.Shape.End + 4;
+            if (Array.Find(_bites, m => !m.Open) is { } forward)
+            {
+                var rank = _bites.Where(m => m.Center.X == forward.Center.X).ToArray();
+                end = forward.Center.X - 9 + Step * rank.Count(m => m.Open) / rank.Length;
+            }
+            return new(Plan, _floor, end);
+        }
+    }
+
+    public float Floor => _floor;
+    public bool IsRamp => Plan.Shape.Name == Shape.RampName;
+    public float Rise => _rise;
+
+    /// How far forward the dig is already done.
+    public float Advance => Array.Find(_bites, m => !m.Open) is { } m ? MathF.Max(0, m.Center.X - 18) : Plan.Shape.End;
+    public float Top { get; private set; } // the highest ground inside the shape
+
+    /// How many are digging and how many m³ they take out per second, for the panel.
+    public volatile int People;
+    public volatile float Pace;
+    public string Name => Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
+    public float Progress => Volume <= 0 ? 1 : Math.Clamp(Done / Volume, 0, 1);
+
+    /// Placed is only a plan; ordered is work for the diggers.
+    public volatile bool Ordered;
+    public bool Finished => _givenUp || Array.TrueForAll(_bites, m => m.Open);
+    volatile bool _givenUp; // the player gave up on the rest; what is already open stays open
+    public bool Started => Array.Exists(_bites, m => m.Open && !m.Inherited);
+    public void GiveUp() => _givenUp = true;
+
+    /// null when there is nothing to take out.
+    public static Dig? Create(string id, Plan plan, float floor, bool downward, Func<int, int, int, int, ushort[]> read, float rise = 0)
+    {
+        // The smallest rectangle that holds the shape and the entrance: the game rebuilds the paths of everything it touches.
+        var f = plan.Shape;
+        float side = (f.CircleRadius > 0 ? f.CircleRadius : f.Boxes.Max(c => c.HalfWidth)) + 30;
+        Vector2[] corners = [.. from x in new[] { f.Start - 90, f.End + 30 } from y in new[] { -side, side } select plan.ToMap(new(x, y))];
+        var (c0, r0) = WorldLayout.ToSample(corners.Min(p => p.X), corners.Min(p => p.Y));
+        var (c1, r1) = WorldLayout.ToSample(corners.Max(p => p.X), corners.Max(p => p.Y));
+        int max = WorldLayout.HeightmapSize - 1;
+        int column = Math.Clamp((int)Math.Floor(c0), 0, max), row = Math.Clamp((int)Math.Floor(r0), 0, max);
+        int columns = Math.Clamp((int)Math.Ceiling(c1), 0, max) - column + 1, rows = Math.Clamp((int)Math.Ceiling(r1), 0, max) - row + 1;
+        var o = new Dig { Id = id, Plan = plan, Downward = downward };
+        (o._column, o._row, o._columns, o._rows, o._floor, o._rise) = (column, row, columns, rows, floor, rise);
+        o._ground = read(column, row, columns, rows);
+        o.SplitIntoBites();
+        return o.Volume < 1 ? null : o;
+    }
+
+    /// At the foot of the mountain the ground rises before the wall: goes back to the row of points (every 18) already level with the floor.
+    float Setback()
+    {
+        if (Plan.Shape.CircleRadius > 0) return 0; // the circle already starts half outside
+        if (Plan.Link > 0) return 18;
+        Span<float> high = stackalloc float[5];
+        float half = Plan.Shape.HalfWidthAt(0);
+        for (int n = 0; n < _ground.Length; n++)
+        {
+            var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
+            var p = Plan.ToShape((float)x, (float)z);
+            int rank = (int)MathF.Round(-p.X / 18);
+            if (rank is > 0 and < 5 && MathF.Abs(p.Y) <= half) high[rank] = MathF.Max(high[rank], WorldLayout.RawToHeight(_ground[n]));
+        }
+        int best = 1;
+        for (int i = 1; i < 5; i++)
+        {
+            if (high[i] < high[best]) best = i;
+            if (high[i] <= _floor + 0.5f) break;
+        }
+        return best * 18;
+    }
+
+    /// Splits the soil into bites: each point goes to the closest center of a honeycomb grid.
+    void SplitIntoBites()
+    {
+        if (!Downward && !IsRamp) Plan = Plan with { Setback = Setback() };
+        var points = new List<(int N, Vector2 P, float Height)>();
+        float top = _floor;
+        for (int n = 0; n < _ground.Length; n++)
+        {
+            var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
+            float height = WorldLayout.RawToHeight(_ground[n]);
+            // In a tunnel the trench goes half a step past the wall, so the walkable ground ends where the wall is seen (Tunnel.Walkable).
+            var p = Plan.ToShape((float)x, (float)z);
+            bool entrance = p.X < 0 && p.X > -Plan.Setback - 1 && MathF.Abs(p.Y) < Plan.Shape.HalfWidthAt(0) + 9.5f;
+            // A ramp cuts what is above it and fills what is missing.
+            bool excess = IsRamp ? MathF.Abs(height - FloorAt(p.X)) > 0.5f : height > _floor;
+            if (!excess || !entrance && !Plan.Shape.Contains(p, Downward || IsRamp ? 0 : 9)) continue;
+            points.Add((n, p, height));
+            top = MathF.Max(top, height);
+        }
+
+        Top = top;
+
+        // In a tunnel only the cavity comes out, not the mountain above it.
+        float Cavity(Vector2 p) => Downward || IsRamp ? float.MaxValue : 1.3f * MathF.Min(MathF.Max(Plan.Shape.HalfWidthAt(MathF.Max(p.X, Plan.Shape.Start)), 18), 54);
+
+        int layers = Downward ? Math.Max(1, (int)MathF.Ceiling((top - _floor) / LayerHeight)) : 1;
+        var all = new Dictionary<(int, int, int), Bite>();
+        foreach (var (n, p, height) in points)
+        {
+            int rank = (int)MathF.Floor((p.X + 1) / Step); // + 1: rounding slack
+            float detour = rank % 2 == 0 ? 0 : Step / 2;
+            int side = (int)MathF.Floor((p.Y - detour + 1) / Step);
+            for (int c = 1; c <= layers; c++)
+            {
+                float level = Downward ? top + (_floor - top) * c / layers : _floor;
+                float before = Downward && c > 1 ? MathF.Min(height, top + (_floor - top) * (c - 1) / layers) : height;
+                if (IsRamp) before = level + MathF.Abs(height - FloorAt(p.X));
+                if (before <= level) continue;
+                if (!all.TryGetValue((c, rank, side), out var m))
+                    all[(c, rank, side)] = m = new(new(rank * Step + 9, side * Step + detour + 9), level);
+                m.Samples.Add(n);
+                m.Volume += MathF.Min(before - level, Cavity(p)) * 0.1f * 1.8f * 1.8f;
+            }
+        }
+        _bites = [.. all.OrderBy(m => m.Key.Item1).ThenBy(m => m.Key.Item2).ThenBy(m => MathF.Abs(m.Value.Center.Y)).ThenBy(m => m.Key.Item3).Select(m => m.Value)];
+        Volume = _bites.Sum(m => m.Volume);
+    }
+
+    /// The bite of each worker: only from the front row, so nobody strikes behind the rock.
+    public Bite? BiteFor(int index)
+    {
+        int first = Array.FindIndex(_bites, m => !m.Open);
+        if (first < 0) return null;
+        var forward = _bites[first];
+        var available = _bites.Where(m => !m.Open && m.Level == forward.Level && m.Center.X == forward.Center.X).ToArray();
+        return available[index % available.Length];
+    }
+
+    /// Adds work; returns the new terrain when the bite comes out.
+    public TerrainPatch? Strike(Bite m, float m3)
+    {
+        if (m.Open) return null;
+        m.Done = MathF.Min(m.Volume, m.Done + m3);
+        return m.Open ? Terrain() : null;
+    }
+
+    float FloorAt(float x) => _floor + _rise * Math.Clamp(x, 0, Plan.Shape.End);
+
+    /// Ground height at that terrain point after the bite.
+    float Level(Bite m, int n)
+    {
+        if (!IsRamp) return m.Level;
+        var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
+        return FloorAt(Plan.ToShape((float)x, (float)z).X);
+    }
+
+    TerrainPatch Terrain()
+    {
+        var samples = (ushort[])_ground.Clone();
+        var changed = new bool[samples.Length];
+        foreach (var m in _bites.Where(m => m.Open))
+            foreach (int n in m.Samples)
+            {
+                ushort raw = WorldLayout.HeightToRaw(Level(m, n));
+                if (raw < samples[n] || IsRamp) (samples[n], changed[n]) = (raw, true);
+            }
+        return new TerrainPatch(Id, _column, _row, _columns, _rows, samples, changed);
+    }
+
+    /// The lowered ground in front of the mouth. It is the only part of a tunnel's trench drawn as terrain.
+    public TerrainPatch? Entrance()
+    {
+        if (Downward || IsRamp || Plan.Setback == 0 || Plan.Link > 0) return null;
+        var samples = (ushort[])_ground.Clone();
+        var changed = new bool[samples.Length];
+        ushort raw = WorldLayout.HeightToRaw(_floor);
+        foreach (int n in _bites.Where(m => m.Open && m.Center.X < 0).SelectMany(m => m.Samples))
+            if (raw < samples[n]) (samples[n], changed[n]) = (raw, true);
+        return Array.IndexOf(changed, true) < 0 ? null : new TerrainPatch(Id, _column, _row, _columns, _rows, samples, changed);
+    }
+
+    /// Ground height at a map point, with the bites already taken out (closest terrain point); null outside the dig's area.
+    public float? HeightAt(Vector2 map)
+    {
+        var (c, l) = WorldLayout.ToSample(map.X, map.Y);
+        int column = (int)Math.Round(c) - _column, row = (int)Math.Round(l) - _row;
+        if (column < 0 || row < 0 || column >= _columns || row >= _rows) return null;
+        int n = row * _columns + column;
+        float height = WorldLayout.RawToHeight(_ground[n]);
+        foreach (var m in _bites)
+            if (m.Open && (m.Level < height || IsRamp) && m.Samples.Contains(n)) height = Level(m, n);
+        return height;
+    }
+
+    /// Has this dig already opened the closest terrain point?
+    public bool IsOpenAt(Vector2 map)
+    {
+        var (c, l) = WorldLayout.ToSample(map.X, map.Y);
+        int column = (int)Math.Round(c) - _column, row = (int)Math.Round(l) - _row;
+        return column >= 0 && row >= 0 && column < _columns && row < _rows
+            && Array.Exists(_bites, m => m.Open && m.Samples.Contains(row * _columns + column));
+    }
+
+    /// Has any terrain point inside this map box been dug yet?
+    public bool IsOpenInBox(Vector2 min, Vector2 max) => Array.Exists(_bites, m => m.Open && m.Samples.Exists(n =>
+    {
+        var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
+        return x >= min.X && x <= max.X && z >= min.Y && z <= max.Y;
+    }));
+
+    /// Marks as dug the bites that neighbors on the same level already took out whole.
+    public void Inherit(Dig[] neighbors)
+    {
+        if (Downward || IsRamp || neighbors.Length == 0) return;
+        foreach (var m in _bites)
+        {
+            if (m.Open || !m.Samples.TrueForAll(n =>
+            {
+                var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
+                return Array.Exists(neighbors, v => v.IsOpenAt(new((float)x, (float)z)));
+            })) continue;
+            (m.Done, m.Inherited) = (m.Volume, true);
+        }
+        Volume = _bites.Sum(m => m.Inherited ? 0 : m.Volume);
+    }
+
+    /// Is the map point in the dig's plan, or in its entrance?
+    public bool Covers(Vector2 map, float clearance)
+    {
+        var p = Plan.ToShape(map.X, map.Y);
+        return Plan.Shape.Contains(p, clearance) || p.X < 0 && p.X > -Plan.Setback - clearance && MathF.Abs(p.Y) < Plan.Shape.HalfWidthAt(0) + clearance;
+    }
+
+    /// Where whoever strikes the bite stands; people sharing one stand side by side.
+    public Vector2 Station(Bite m, int index, float behind = 0, float sideways = 1)
+    {
+        float x = m.Center.X - (Downward ? 16 : 42) - behind;
+        float half = Plan.Shape.HalfWidthAt(MathF.Max(x, Plan.Shape.Start));
+        half = MathF.Max(0, Downward ? half - 30 : Tunnel.Walkable(half) - 4);
+        float y = m.Center.Y + (index % 3 - 1) * 14 * MathF.Min(1, index);
+        return Plan.ToMap(new(x, Math.Clamp(y, -half, half) * sideways));
+    }
+
+    public void Save(BinaryWriter w)
+    {
+        w.Write(Id);
+        w.Write(Array.FindIndex(Shape.All, f => f.Name == Plan.Shape.Name));
+        w.Write(IsRamp ? Plan.Shape.End : Plan.Shape.Scale);
+        w.Write(Plan.Origin.X); w.Write(Plan.Origin.Y); w.Write(Plan.Forward.X); w.Write(Plan.Forward.Y);
+        w.Write(Downward); w.Write(_floor);
+        if (IsRamp) w.Write(_rise);
+        w.Write(Plan.Link); w.Write(Ordered);
+        w.Write(_column); w.Write(_row); w.Write(_columns); w.Write(_rows);
+        foreach (ushort s in _ground) w.Write(s);
+        w.Write(_bites.Length);
+        foreach (var m in _bites) w.Write(m.Inherited ? -1 : m.Done);
+        w.Write(_givenUp);
+    }
+
+    public static Dig Read(BinaryReader r, int version)
+    {
+        string id = r.ReadString();
+        int pick = r.ReadInt32(); // -1: ramp, and the size is its length
+        float size = r.ReadSingle();
+        var shape = pick < 0 ? Shape.Ramp(size) : Shape.All[pick].Scaled(size);
+        var plan = new Plan(shape, new(r.ReadSingle(), r.ReadSingle()), new(r.ReadSingle(), r.ReadSingle()));
+        var o = new Dig { Id = id, Plan = plan, Downward = r.ReadBoolean() };
+        o._floor = r.ReadSingle();
+        if (pick < 0) o._rise = r.ReadSingle();
+        if (version >= 5) o.Plan = plan with { Link = r.ReadSingle() };
+        o.Ordered = version < 5 || r.ReadBoolean();
+        (o._column, o._row, o._columns, o._rows) = (r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
+        o._ground = new ushort[o._columns * o._rows];
+        for (int n = 0; n < o._ground.Length; n++) o._ground[n] = r.ReadUInt16();
+        o.SplitIntoBites();
+        int bites = r.ReadInt32();
+        for (int i = 0; i < bites; i++)
+        {
+            float done = r.ReadSingle();
+            if (i >= o._bites.Length) continue;
+            var m = o._bites[i];
+            (m.Done, m.Inherited) = done < 0 ? (m.Volume, true) : (done, false);
+        }
+        o.Volume = o._bites.Sum(m => m.Inherited ? 0 : m.Volume);
+        if (version >= 4) o._givenUp = r.ReadBoolean();
+        return o;
+    }
+}

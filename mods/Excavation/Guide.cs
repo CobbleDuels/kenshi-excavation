@@ -1,0 +1,151 @@
+using System.Numerics;
+using System.Reflection;
+using HarmonyLib;
+using Meitou.Content;
+using Meitou.Localisation;
+using Meitou.Data.Ui;
+using Meitou.Game;
+using Meitou.Game.Tutorials;
+using Meitou.Game.Ui;
+using Meitou.Modding;
+
+namespace Excavation;
+
+/// The guide for newcomers: a line in the game's tutorial list and its window, with the mod's pages. The "?" button opens it on the keys.
+/// It stays out of the game's catalog because the tutorial file only accepts the game's own numbers: without the mod, it would reset them all.
+public static class Guide
+{
+    const int Id = 900; // outside the game's numbers
+    const string Title = "How to dig a base", FileName = "excavation-guide.txt";
+
+    enum State { Waiting, Listed, Dismissed }
+
+    static State _state;
+    static bool _open, _keysOnly;
+    static int _page;
+    static long _flash;
+    static readonly FieldInfo Player = AccessTools.GetDeclaredFields(typeof(TutorialPanel)).Single(f => f.FieldType == typeof(PlayerInterface));
+
+    static string FilePath => DataFolder.Folder(FileName);
+
+    public static void Install(ModContext c)
+    {
+        try { _state = Enum.TryParse(File.ReadAllText(FilePath), out State e) ? e : State.Listed; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _state = State.Waiting; }
+        c.Harmony.Patch(AccessTools.Method(typeof(TutorialPanel), nameof(TutorialPanel.AddTutorialPanel)), postfix: new(typeof(Guide), nameof(Draw)));
+        c.Harmony.Patch(AccessTools.Method(typeof(TutorialPanel), nameof(TutorialPanel.TutorialAction)), prefix: new(typeof(Guide), nameof(Clicked)));
+    }
+
+    static void ChangeState(State next)
+    {
+        _state = next;
+        try { File.WriteAllText(FilePath, next.ToString()); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // it just shows up again next time
+    }
+
+    /// Entered digging mode or got a pickaxe: the line shows up, only once.
+    public static void Introduce()
+    {
+        if (_state == State.Waiting) ChangeState(State.Listed);
+    }
+
+    public static bool Close()
+    {
+        bool wasOpen = _open;
+        _open = false;
+        return wasOpen;
+    }
+
+    /// The "?" button: opens on the keys; PREVIOUS goes back to the rest of the guide.
+    public static void ToggleKeys()
+    {
+        if (Close()) return;
+        (_open, _keysOnly, _page) = (true, true, Pages().Length - 1);
+    }
+
+    static string[] Pages()
+    {
+        static string T(string key) => $"[{key}]";
+        string g = T(DigMode.KeyName);
+        return
+        [
+            $"The land itself can be your base: halls inside a mountain, pits in the ground, ramps between levels.\n\nEveryone who digs must carry a Pickaxe. It does not need to be equipped. Mechanical shops, adventure shops and stone camps sell them; caves sometimes hide a worn one.\n\nPress {g} or the Dig button to start.",
+            $"PLAN\n\nPick a shape, point at a rock wall and click to place it. Blue shows exactly what will be dug.\n\n{T("Tab")} changes the way to dig: into rock, straight down, or a ramp from the selected person to the cursor.\n\nPlanning is free and nobody digs yet.",
+            $"CONNECT\n\nPoint at the wall of a shape, planned or already dug, and the next one snaps to it. Rooms and tunnels become one base.\n\nHold {T("Ctrl")} to place a shape freely. A red shape lost its connection: {T("X")} removes it.",
+            $"SEND PEOPLE\n\nSelect people and click a planned shape. They open the way to it first, then dig it.\n\nOr press {T("F")} to dig everything planned. A team splits up between the shapes it can reach.",
+            "IT IS HARD WORK\n\nOne untrained person may need most of a day for a tunnel. Labouring and Strength make it faster.\n\nPickaxes wear down and break. Right-click a worn one in the backpack to repair it with Iron Plates.\n\nDigging makes people hungry very quickly, and the starving stop working. Bring food, and lanterns: it is dark in there.",
+            "CAVES\n\nThe map marks the caves you find and who was last seen there.\n\nClear one and the nearest town thanks you, but in a few days bandits or animals of the region move in. Build inside and you must defend it.\n\nBy day its people hunt and rob nearby. Deep rock shelters from acid rain and dust.",
+            $"{g}  Digging mode on / off\n{T("1 - 5")}  Shape\n{T("Tab")}  Into rock, down or ramp\n{T("Shift + wheel")}  Size\n{T("Click")}  Place a shape, or send people to a planned one\n{T("Ctrl + click")}  Place without snapping\n{T("F")}  Dig everything planned\n{T("X")}  Remove the shape under the cursor\n{T("Z")}  Undo the last shape",
+        ];
+    }
+
+    #region Hooks into the tutorial panel
+
+    static void Draw(TutorialPanel __instance, List<UiControl> controls)
+    {
+        var player = (PlayerInterface)Player.GetValue(__instance)!;
+        if (__instance.TutorialLineLayout is null || __instance.TutorialPanelLayout is not { } layout || !player.Viewer.Exists || player.CharacterEditor.EditorOpen) return;
+        if (__instance.TutorialShown is not null) _open = false;
+
+        if (_state == State.Listed && __instance._tutorials is { Enabled: true } list)
+        {
+            float tallness = MathF.Round(TutorialPanel.TutorialLineHeight * player.UiScale), wide = MathF.Round(player.Width * TutorialPanel.TutorialListWidth);
+            float y = player.Height * TutorialPanel.TutorialListHeight - (list.Active.Count + 1) * tallness;
+            controls.AddRange(__instance.TutorialLine(new(Id, Title, wide, tallness, y, player.UiScale, __instance.TutorialLineLayout, player.UiResources.Layers, Loc.Language)));
+            if (_flash == 0)
+            {
+                _flash = Environment.TickCount64;
+                player.InterfaceSounds.Sound("Thing_Complete");
+            }
+            float glow = 1 - (Environment.TickCount64 - _flash) / 1000f;
+            if (glow > 0) controls.Add(new($"tutorial-{Id}-flash", "Widget", new UiRect(0, y, wide, tallness), "", "", "", true, new Dictionary<string, string>(), new Vector4(1, 1, 1, glow), Pickable: false));
+        }
+
+        if (!_open) return;
+        string[] pages = Pages();
+        bool last = _page == pages.Length - 1;
+        var b = new UiBindings { TextHeight = c => player.UiTextHeight(c, player.StandardPixels) };
+        b.Hidden.Add("TooltipsPanel");
+        b.Text["TutorialWindow"] = last ? "Digging keys" : Title;
+        b.Text["TutorialDescription"] = pages[_page];
+        b.Text["PagingText"] = $"{_page + 1} / {pages.Length}";
+        b.Text["NextTutorialButton"] = !last ? "CONTINUE" : _keysOnly ? "CLOSE" : "FINISH";
+        b.Text["DismissButton"] = "DISMISS";
+        if (last || _keysOnly) b.Hidden.Add("DismissButton");
+        if (_page == 0) b.Disabled.Add("PrevTutorialButton");
+        foreach (var c in MyGuiPresentation.Arrange(layout, player.Width, player.Height, b, player.UiResources.Layers))
+        {
+            string? button = c.Name switch { "NextTutorialButton" => "next", "PrevTutorialButton" => "prev", "DismissButton" => "dismiss", _ => null };
+            if (button is null && c.Action.StartsWith("mygui:close", StringComparison.Ordinal)) button = "hide";
+            var control = c with { Name = c.Name.Length > 0 ? "tutorial-window-" + c.Name : c.Name };
+            if (button is not null) control = control with { Action = "meitou:tutorial", Argument = button };
+            else if (c.Name == "Root") control = control with { Pickable = false };
+            controls.Add(control);
+        }
+    }
+
+    static bool Clicked(TutorialPanel __instance, string argument)
+    {
+        bool ours = argument.EndsWith($":{Id}", StringComparison.Ordinal);
+        if (!ours && (!_open || argument.Contains(':'))) return true; // the game's own
+        ((PlayerInterface)Player.GetValue(__instance)!).InterfaceSounds.Sound("General_Click");
+        switch (ours ? argument[..argument.IndexOf(':')] : argument)
+        {
+            case "open":
+                __instance.TutorialShown = null;
+                (_open, _keysOnly, _page) = (true, false, 0);
+                break;
+            case "next" when _page < Pages().Length - 1: _page++; break;
+            case "next" when _keysOnly: _open = false; break;
+            case "prev": _page = Math.Max(0, _page - 1); break;
+            case "hide": _open = false; break;
+            default: // FINISH, DISMISS or the X of the line
+                _open = false;
+                ChangeState(State.Dismissed);
+                break;
+        }
+        return false;
+    }
+
+    #endregion
+}

@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <!-- Versão do Meitou contra a qual os mods compilam. O testar.ps1 usa esta mesma versão. -->
+    <!-- The Meitou version the mod is built against. -->
     <MeitouVersion>0.39.0</MeitouVersion>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>

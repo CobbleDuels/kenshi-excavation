@@ -1,0 +1,206 @@
+using System.Numerics;
+using System.Text;
+using Meitou.Data.Ogre;
+
+namespace Excavation;
+
+/// Triangles of a surface, written in the game's .mesh format (Ogre 1.8).
+public sealed class Mesh
+{
+    public readonly record struct Vertex(Vector3 P, Vector3 Normal, Vector3 Tangent, Vector2 Uv)
+    {
+        public static Vertex Between(Vertex a, Vertex b, float t) => new(Vector3.Lerp(a.P, b.P, t), Vector3.Lerp(a.Normal, b.Normal, t),
+            Vector3.Lerp(a.Tangent, b.Tangent, t), Vector2.Lerp(a.Uv, b.Uv, t));
+    }
+
+    readonly List<Vertex> _vertices = []; // three per triangle
+
+    public bool Empty => _vertices.Count == 0;
+
+    /// The triangle faces the side of the normal.
+    public void Triangle(Vertex a, Vertex b, Vertex c)
+    {
+        var n = Vector3.Cross(b.P - a.P, c.P - a.P);
+        if (n.LengthSquared() < 1e-4f) return;
+        if (Vector3.Dot(n, a.Normal + b.Normal + c.Normal) < 0) (b, c) = (c, b);
+        _vertices.AddRange([a, b, c]);
+    }
+
+    public void Quad(Vertex a, Vertex b, Vertex c, Vertex d)
+    {
+        Triangle(a, b, c);
+        Triangle(a, c, d);
+    }
+
+    /// A box turned inside out, like the masks: starts at "start" and goes to "far" along "forward".
+    public static Mesh Box(Vector2 start, Vector2 forward, float far, float left, float right, float bottom, float top)
+    {
+        var mesh = new Mesh();
+        Vector2 side = new(-forward.Y, forward.X);
+        Vector3 mid = new Vector3(far, (bottom + top) / 2, (left + right) / 2), half = new(far / 2, (top - bottom) / 2, (right - left) / 2);
+        mid.X /= 2;
+        for (int axis = 0; axis < 3; axis++)
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Vector3 n = default, u = default, v = default;
+                (n[axis], u[(axis + 1) % 3], v[(axis + 2) % 3]) = (s, 1, 1);
+                mesh.Quad(P(n - u - v), P(n + u - v), P(n + u + v), P(n - u + v));
+
+                Vertex P(Vector3 corner) => new(At(mid + corner * half) + new Vector3(start.X, 0, start.Y), At(-n), Vector3.UnitX, default);
+            }
+        return mesh;
+
+        Vector3 At(Vector3 p) => new(ToWorld(p).X, p.Y, ToWorld(p).Y);
+        Vector2 ToWorld(Vector3 p) => forward * p.X + side * p.Z;
+    }
+
+    /// A model from the game.
+    public static Mesh Load(string file)
+    {
+        var mesh = new Mesh();
+        var ogre = OgreMeshReader.ReadFile(file);
+        foreach (var sub in ogre.SubMeshes)
+        {
+            if (sub.Operation != OgreOperationType.TriangleList || (sub.VertexData ?? ogre.SharedVertexData) is not { } v || v.ReadPositions() is not { } p) continue;
+            float[]? n = v.Find(OgreVertexSemantic.Normal) is { } en ? v.ReadFloats(en) : null;
+            var self = v.Find(OgreVertexSemantic.TextureCoordinates);
+            float[]? uv = self is null ? null : v.ReadFloats(self);
+            int step = self?.Type.ComponentCount() ?? 2;
+            var i = sub.Indices.Indices;
+            for (int k = 0; k + 2 < i.Length; k += 3)
+            {
+                var face = Vector3.Cross(p[i[k + 1]] - p[i[k]], p[i[k + 2]] - p[i[k]]);
+                if (face.LengthSquared() < 1e-9f) continue;
+                for (int q = 0; q < 3; q++)
+                {
+                    int j = (int)i[k + q];
+                    var normal = n is null ? Vector3.Normalize(face) : new Vector3(n[j * 3], n[j * 3 + 1], n[j * 3 + 2]);
+                    var axis = MathF.Abs(normal.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX;
+                    mesh._vertices.Add(new(p[j], normal, Vector3.Normalize(Vector3.Cross(axis, normal)), uv is null ? default : new(uv[j * step], uv[j * step + 1])));
+                }
+            }
+        }
+        return mesh;
+    }
+
+    /// Adds another mesh, moved; "uv" repeats the texture.
+    public void Append(Mesh other, Matrix4x4 place, float uv = 1)
+    {
+        foreach (var p in other._vertices)
+            _vertices.Add(new(Vector3.Transform(p.P, place), Vector3.Normalize(Vector3.TransformNormal(p.Normal, place)),
+                Vector3.Normalize(Vector3.TransformNormal(p.Tangent, place)), p.Uv * uv));
+    }
+
+    /// Only what lies where "inside" is positive, cut at the boundary.
+    public Mesh Clip(Func<Vector3, float> inside)
+    {
+        var fresh = new Mesh();
+        var polygon = new List<Vertex>(4);
+        for (int i = 0; i < _vertices.Count; i += 3)
+        {
+            polygon.Clear();
+            for (int k = 0; k < 3; k++)
+            {
+                Vertex a = _vertices[i + k], b = _vertices[i + (k + 1) % 3];
+                float fa = inside(a.P), fb = inside(b.P);
+                if (fa >= 0) polygon.Add(a);
+                if (fa >= 0 != fb >= 0) polygon.Add(Vertex.Between(a, b, Boundary(a.P, b.P, fa, fb)));
+            }
+            for (int k = 2; k < polygon.Count; k++) fresh.Triangle(polygon[0], polygon[k - 1], polygon[k]);
+        }
+        return fresh;
+
+        // The field is not straight between the two points: close in step by step, or the edge comes out jagged.
+        float Boundary(Vector3 a, Vector3 b, float fa, float fb)
+        {
+            float ta = 0, tb = 1;
+            for (int n = 0; n < 5; n++)
+            {
+                float t = Math.Clamp(fa / (fa - fb), 0.05f, 0.95f) * (tb - ta) + ta, f = inside(Vector3.Lerp(a, b, t));
+                if (MathF.Abs(f) < 0.05f) return t;
+                if (f >= 0 == fa >= 0) (ta, fa) = (t, f); else (tb, fb) = (t, f);
+            }
+            return ta + (tb - ta) * fa / (fa - fb);
+        }
+    }
+
+    public void Save(string file, string material)
+    {
+        const int perPoint = 44;
+        Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        foreach (var p in _vertices) (min, max) = (Vector3.Min(min, p.P), Vector3.Max(max, p.P));
+
+        byte[] vertices = Bytes(w =>
+        {
+            foreach (var p in _vertices)
+            {
+                Vector(w, p.P);
+                Vector(w, Vector3.Normalize(p.Normal));
+                Vector(w, Vector3.Normalize(p.Tangent));
+                w.Write(p.Uv.X); w.Write(p.Uv.Y);
+            }
+        });
+        byte[] geometry = Bytes(w =>
+        {
+            w.Write(_vertices.Count);
+            Chunk(w, 0x5100, Bytes(d =>
+            {
+                Element(d, 2, 1, 0); // position
+                Element(d, 2, 4, 12); // normal
+                Element(d, 2, 9, 24); // tangent
+                Element(d, 1, 7, 36); // texture
+            }));
+            Chunk(w, 0x5200, Bytes(b =>
+            {
+                b.Write((ushort)0); b.Write((ushort)perPoint);
+                Chunk(b, 0x5210, vertices);
+            }));
+        });
+        byte[] mesh = Bytes(w =>
+        {
+            w.Write(false); // no skeleton
+            Chunk(w, 0x4000, Bytes(s =>
+            {
+                Text(s, material);
+                s.Write(false); // own vertices
+                s.Write(_vertices.Count);
+                s.Write(true); // 32-bit indices
+                for (int i = 0; i < _vertices.Count; i++) s.Write(i);
+                Chunk(s, 0x5000, geometry);
+                Chunk(s, 0x4010, [4, 0]); // triangle list
+            }));
+            Chunk(w, 0x9000, Bytes(b =>
+            {
+                Vector(b, min); Vector(b, max);
+                b.Write(MathF.Max(min.Length(), max.Length()));
+            }));
+        });
+        File.WriteAllBytes(file, Bytes(w =>
+        {
+            w.Write((ushort)0x1000);
+            Text(w, "[MeshSerializer_v1.8]");
+            Chunk(w, 0x3000, mesh);
+        }));
+
+        static void Element(BinaryWriter w, ushort kind, ushort use, ushort spot)
+        {
+            Chunk(w, 0x5110, Bytes(e => { e.Write((ushort)0); e.Write(kind); e.Write(use); e.Write(spot); e.Write((ushort)0); }));
+        }
+    }
+
+    static byte[] Bytes(Action<BinaryWriter> write)
+    {
+        var m = new MemoryStream();
+        write(new BinaryWriter(m));
+        return m.ToArray();
+    }
+
+    static void Chunk(BinaryWriter w, ushort id, byte[] content)
+    {
+        w.Write(id); w.Write(content.Length + 6); w.Write(content);
+    }
+
+    static void Text(BinaryWriter w, string s) => w.Write(Encoding.ASCII.GetBytes(s + "\n"));
+
+    static void Vector(BinaryWriter w, Vector3 v) { w.Write(v.X); w.Write(v.Y); w.Write(v.Z); }
+}

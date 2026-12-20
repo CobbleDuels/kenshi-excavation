@@ -1,0 +1,428 @@
+using System.Numerics;
+using Meitou.Data.World;
+
+namespace Excavation;
+
+/// A straight piece of the cave; curved corridors are several in a row, and a room is a short, wide one.
+public readonly record struct Segment(Vector2 A, Vector2 B, float FloorA, float FloorB, float WidthA, float WidthB, float HeightA, float HeightB);
+
+/// A whole cave as a single volume: its segments blend, so bends, rooms and forks have no seams.
+/// "Height" is half the height of the section, as in Tunnel: the ceiling sits at 1.55 times it.
+public enum CaveKind : byte { Den, Empty, Hideout, Base, Ruin }
+
+/// "Patrols" walks between the rooms; the others stand guard where they are.
+public sealed record Group(string Tag, string Behavior, bool Patrols) { public int Platoon = -1, Squad = -1, Misses; public bool Searched; }
+
+public sealed class Cave : ICavity
+{
+    const float Cell = 8, FloorCut = 0.55f, Blend = 7, Margin = 16;
+    static readonly float FloorWidth = MathF.Sqrt(1 - FloorCut * FloorCut);
+
+    public string Id { get; }
+    public int Seed { get; }
+    public Segment[] Segments { get; }
+    public Vector2 Mouth { get; } // level with the ground outside
+    public Vector2 Forward { get; } // into the mountain
+    public float Setback { get; } // from the mouth to where the rock starts to cover it
+
+    public CaveKind Kind { get; init; }
+    public bool Populated { get; set; }
+
+    /// The groups that live here, by platoon id.
+    public List<Group> Groups { get; } = [];
+
+    /// Who lives here now; empty for nobody.
+    public string Who = "";
+    public bool Animal;
+
+    /// What the player knows about it: null, not found; "?", only saw the entrance; empty, nobody; otherwise, who was last seen.
+    public string? Known;
+
+    /// Game hour when it was cleared, and how many times the next residents have been picked.
+    public double ClearedAt = -1;
+    public int Waves;
+    public bool ClearedByPlayer; // who cleared it
+    public bool Furnished; // already has the residents' furniture
+    public bool PlayerBuilt; // the player built in here; refreshed every so often
+    public bool Accessible; // already checked that people can get in
+    public readonly Passage Passage = new();
+    public int EmptyChecks; // checks in a row with nobody standing
+
+    IEnumerable<Segment> WideSegments => Segments.Where(t => t.WidthA >= 60);
+
+    /// The center of each room, on the floor.
+    public Vector3[] Rooms => [.. WideSegments.Select(t => FloorPoint((t.A + t.B) / 2))];
+
+    /// Half the width of each room, in the same order.
+    public float[] Radii => [.. WideSegments.Select(t => t.WidthA)];
+
+    /// Where a patrol walks: the middle of the corridors and around the rooms.
+    public Vector3[] PatrolPoints => [.. Segments.Skip(2).Where(t => t.WidthA < 60).Select(t => FloorPoint((t.A + t.B) / 2)),
+        .. WideSegments.SelectMany(t => Enumerable.Range(0, t.WidthA > 110 ? 8 : 3).Select(i => FloorPoint((t.A + t.B) / 2 + t.WidthA * 0.62f * AroundPoint(i * MathF.Tau / (t.WidthA > 110 ? 8 : 3)))))];
+
+    /// Away from the mouth, turned to one side.
+    public static Vector2 Outward(Vector2 forward, float spin)
+    {
+        var (sin, cos) = MathF.SinCos(spin);
+        return new(-forward.X * cos + forward.Y * sin, -forward.X * sin - forward.Y * cos);
+    }
+
+    static Vector2 AroundPoint(float a) => new(MathF.Cos(a), MathF.Sin(a));
+
+    /// The end of the branch that leads nowhere.
+    public Vector3 DeadEnd => FloorPoint(Segments[^1].A);
+
+    Vector3 FloorPoint(Vector2 p) => new(p.X, FloorAt(p.X, p.Y), p.Y);
+
+    readonly Vector2 _min, _max;
+    readonly float _phase;
+
+    public Cave(string id, int seed, Segment[] segments, Vector2 mouth, Vector2 forward, float setback)
+    {
+        (Id, Seed, Segments, Mouth, Forward, Setback) = (id, seed, segments, mouth, forward, setback);
+        _phase = seed % 1000 * 0.37f;
+        (_min, _max) = (new(float.MaxValue), new(float.MinValue));
+        foreach (var t in segments)
+        {
+            var clearance = new Vector2(MathF.Max(t.WidthA, t.WidthB) * 1.35f + 34);
+            _min = Vector2.Min(_min, Vector2.Min(t.A, t.B) - clearance);
+            _max = Vector2.Max(_max, Vector2.Max(t.A, t.B) + clearance);
+        }
+        Origin = new((_min.X + _max.X) / 2, segments.Min(t => MathF.Min(t.FloorA, t.FloorB)) - 2, (_min.Y + _max.Y) / 2);
+        Reach = Vector2.Distance(_min, _max) / 2;
+        Heights = (Origin.Y - 2, segments.Max(t => MathF.Max(t.FloorA + 1.6f * t.HeightA, t.FloorB + 1.6f * t.HeightB)) + 30);
+    }
+
+    public string Signature => $"{Id} {Seed}";
+    public Vector3 Origin { get; }
+    public float Reach { get; }
+    public (float Min, float Max) Heights { get; }
+
+    /// Seen from above: distance to the wall (positive inside), floor, half width and half height.
+    (float D, float Floor, float Width, float Height) TopView(float x, float z)
+    {
+        var p = new Vector2(x, z);
+        float largest = float.MinValue;
+        Span<float> d = stackalloc float[Segments.Length];
+        Span<float> spot = stackalloc float[Segments.Length];
+        for (int i = 0; i < Segments.Length; i++)
+        {
+            ref readonly var s = ref Segments[i];
+            var ab = s.B - s.A;
+            float t = Math.Clamp(Vector2.Dot(p - s.A, ab) / MathF.Max(ab.LengthSquared(), 1e-3f), 0, 1);
+            spot[i] = t;
+            d[i] = s.WidthA + (s.WidthB - s.WidthA) * t - Vector2.Distance(p, s.A + ab * t);
+            largest = MathF.Max(largest, d[i]);
+        }
+        float sum = 0, weights = 0, floor = 0, width = 0, height = 0;
+        for (int i = 0; i < Segments.Length; i++)
+        {
+            float missing = largest - d[i];
+            if (missing > 120) continue;
+            ref readonly var s = ref Segments[i];
+            sum += MathF.Exp(-missing / Blend);
+            float w = MathF.Exp(-missing / 18);
+            weights += w;
+            floor += w * (s.FloorA + (s.FloorB - s.FloorA) * spot[i]);
+            width += w * (s.WidthA + (s.WidthB - s.WidthA) * spot[i]);
+            height += w * (s.HeightA + (s.HeightB - s.HeightA) * spot[i]);
+        }
+        float wrinkles = 4.5f * MathF.Sin(x * 0.071f + _phase) * MathF.Sin(z * 0.083f + _phase * 1.7f) + 2.5f * MathF.Sin(x * 0.17f + z * 0.13f + _phase);
+        return (largest + Blend * MathF.Log(sum) + wrinkles, floor / weights + 1.3f * MathF.Sin(x * 0.083f + _phase) * MathF.Sin(z * 0.091f - _phase), width / weights, height / weights);
+    }
+
+    public float Inward(float x, float z) => Vector2.Dot(new Vector2(x, z) - Mouth, Forward);
+
+    /// In front of this plane the entrance is open to the sky; no branch comes back there.
+    float OpenSkyDepth(float x, float z) => Inward(x, z) - MathF.Max(Setback - 18, 0);
+
+    float Section((float D, float Floor, float Width, float Height) c, float x, float y, float z)
+    {
+        float s = FloorWidth * MathF.Max(0, (c.Width - c.D) / c.Width), h = (y - c.Floor - FloorCut * c.Height) / c.Height;
+        float f = (1 - MathF.Sqrt(s * s + h * h)) * MathF.Min(c.Width, c.Height);
+        return f < -30 || f > 30 ? f : f + Relief(x, y - c.Floor, z);
+    }
+
+    /// Ledges, niches and layers in the rock. Almost always carved outward, so they take no room from people walking along the wall.
+    float Relief(float x, float y, float z)
+    {
+        float large = MathF.Sin(x * 0.047f + y * 0.031f + _phase) * MathF.Sin(z * 0.053f - y * 0.04f + _phase * 2.3f);
+        float middle = MathF.Sin(x * 0.11f - z * 0.06f + _phase * 1.3f) * MathF.Sin(y * 0.13f + z * 0.09f) * MathF.Sin(z * 0.12f + x * 0.05f);
+        float layer = MathF.Abs(MathF.Sin(y * 0.085f + 0.7f * MathF.Sin(x * 0.021f + _phase) + 0.7f * MathF.Sin(z * 0.018f)));
+        return 4 + 7 * large + 6 * middle - 5 * layer * Math.Clamp(y / 25, 0, 1);
+    }
+
+    /// Distance to the wall, in plan: positive where people walk.
+    public float Clearance(float x, float z) => TopView(x, z).D;
+
+    /// The ceiling as sculpted.
+    public float? CeilingAt(float x, float z)
+    {
+        var c = TopView(x, z);
+        if (Section(c, x, c.Floor + FloorCut * c.Height, z) <= 0) return null;
+        float y = c.Floor + FloorCut * c.Height;
+        while (y < Heights.Max && Section(c, x, y, z) > 0) y += 2;
+        return y;
+    }
+
+    bool Outside(float x, float z) => x < _min.X || z < _min.Y || x > _max.X || z > _max.Y;
+
+    public float Inside(Vector3 p)
+    {
+        if (Outside(p.X, p.Z) || p.Y < Heights.Min || p.Y > Heights.Max || OpenSkyDepth(p.X, p.Z) <= 0) return -1;
+        var c = TopView(p.X, p.Z);
+        return p.Y < c.Floor - 1 ? -1 : Section(c, p.X, p.Y, p.Z);
+    }
+
+    public float Field(Vector3 m)
+    {
+        if (Outside(m.X, m.Z)) return -50;
+        var c = TopView(m.X, m.Z);
+        return MathF.Min(MathF.Min(Section(c, m.X, m.Y, m.Z), m.Y - c.Floor), OpenSkyDepth(m.X, m.Z));
+    }
+
+    public bool InPlan(float x, float z) => !Outside(x, z) && OpenSkyDepth(x, z) > 0 && TopView(x, z).D > 0;
+    public float FloorAt(float x, float z) => TopView(x, z).Floor;
+
+    public Vector3 FloorNormal(float x, float z) =>
+        Vector3.Normalize(new(FloorAt(x - 4, z) - FloorAt(x + 4, z), 8, FloorAt(x, z - 4) - FloorAt(x, z + 4)));
+
+    public float Ceiling(float x, float z)
+    {
+        var c = TopView(x, z);
+        return c.Floor + (1 + FloorCut) * c.Height;
+    }
+
+    public bool NearMouth(Vector3 p) => Vector2.Distance(new(p.X, p.Z), Mouth) < Setback + 200;
+
+    /// The trench people walk in.
+    public TerrainPatch Trench(Func<int, int, int, int, ushort[]> read)
+    {
+        var clearance = new Vector2(IsRamp ? SlopeReach : 0);
+        var (c0, l0) = WorldLayout.ToSample(MathF.Min(_min.X, Mouth.X - clearance.X), MathF.Min(_min.Y, Mouth.Y - clearance.Y));
+        var (c1, l1) = WorldLayout.ToSample(MathF.Max(_max.X, Mouth.X + clearance.X), MathF.Max(_max.Y, Mouth.Y + clearance.Y));
+        int column = (int)Math.Floor(c0), row = (int)Math.Floor(l0);
+        int columns = (int)Math.Ceiling(c1) - column + 1, rows = (int)Math.Ceiling(l1) - row + 1;
+        var samples = read(column, row, columns, rows);
+        var changed = new bool[samples.Length];
+        for (int n = 0; n < samples.Length; n++)
+        {
+            var (x, z) = WorldLayout.FromSample(column + n % columns, row + n / columns);
+            if (Inward((float)x, (float)z) < -1) continue;
+            var p = TopView((float)x, (float)z);
+            float? height = p.D >= -Margin ? p.Floor : null;
+            if (Crumbled((float)x, (float)z) is { } soil) height = height is { } a ? MathF.Min(a, soil) : soil;
+            if (height is not { } fresh) continue;
+            ushort raw = WorldLayout.HeightToRaw(fresh);
+            if (raw >= samples[n]) continue;
+            (samples[n], changed[n]) = (raw, true);
+        }
+        return new TerrainPatch(Id, column, row, columns, rows, samples, changed);
+    }
+
+    /// Only the part of the trench open to the sky in front of the mouth, which is also drawn.
+    public TerrainPatch Entrance(TerrainPatch trench)
+    {
+        var changed = new bool[trench.Raw.Length];
+        for (int n = 0; n < changed.Length; n++)
+        {
+            int i = n % trench.Columns, j = n / trench.Columns;
+            var (x, z) = WorldLayout.FromSample(trench.Column0 + i, trench.Row0 + j);
+            changed[n] = trench.TryGet(trench.Column0 + i, trench.Row0 + j, out _)
+                && (OpenSkyDepth((float)x, (float)z) < Seam || Crumbled((float)x, (float)z) is not null);
+        }
+        return new TerrainPatch(trench.Id, trench.Column0, trench.Row0, trench.Columns, trench.Rows, trench.Raw, changed);
+    }
+
+    /// The drawn terrain stays dug this far past the mouth: a sample and a half, so the floor meets the rock.
+    const float Seam = 28;
+
+    /// The ground seen from outside, ramp included.
+    public float VisibleGround(float x, float z, Func<float, float, float> height)
+    {
+        float outside = height(x, z), inside = Inward(x, z);
+        if (Crumbled(x, z) is { } soil) outside = MathF.Min(outside, soil);
+        if (inside < 0 || OpenSkyDepth(x, z) > Seam - 9) return outside;
+        var c = TopView(x, z);
+        return c.D > -8 ? MathF.Min(outside, c.Floor) : outside;
+    }
+
+    public Mesh Mask() => Surface(true);
+    public Mesh Rock(ICavity[] neighbors) => Surface(false);
+
+    public (Vector2 Point, Vector2 Forward) Wall => (Mouth + Forward * MathF.Max(Setback - 18, 0), Forward);
+    (Vector2 Point, Vector2 Forward)? ICavity.Entrance => Wall;
+
+    public IEnumerable<Vector2> Corners
+    {
+        get
+        {
+            foreach (var t in Segments)
+                foreach (var (p, l) in new[] { (t.A, t.WidthA), (t.B, t.WidthB) })
+                    for (int x = -1; x <= 1; x += 2)
+                        for (int y = -1; y <= 1; y += 2) yield return p + new Vector2(x, y) * (l * 1.35f + 24);
+        }
+    }
+
+    Mesh Surface(bool closed)
+    {
+        int nx = (int)((_max.X - _min.X) / Cell) + 2, nz = (int)((_max.Y - _min.Y) / Cell) + 2;
+        int ny = (int)((Heights.Max - Heights.Min + 2 * Cell) / Cell) + 2;
+        var sculpture = new Sculpture(new(_min.X, Heights.Min - Cell, _min.Y), nx, ny, nz, Cell);
+        for (int k = 0; k < nz; k++)
+            for (int i = 0; i < nx; i++)
+            {
+                var p = sculpture.At(i, 0, k);
+                var c = TopView(p.X, p.Z);
+                float open = closed ? OpenSkyDepth(p.X, p.Z) : float.MaxValue;
+                for (int j = 0; j < ny; j++)
+                {
+                    float y = p.Y + j * Cell;
+                    sculpture.Field[sculpture.I(i, j, k)] = MathF.Min(MathF.Min(Section(c, p.X, y, p.Z), y - c.Floor), open);
+                }
+            }
+        // The lid over the mouth exists only in the mask; the rock is cut straight there.
+        return closed ? sculpture.Mesh(Origin, true, (_, flat) => flat)
+            : sculpture.Mesh(Origin, true, Normal).Clip(p => OpenSkyDepth(p.X + Origin.X, p.Z + Origin.Z));
+
+        Vector3 Normal(Vector3 m, Vector3 flat) => m.Y < TopView(m.X, m.Z).Floor + 2 ? FloorNormal(m.X, m.Z)
+            : Sculpture.Normal((x, y, z) => Section(TopView(x, z), x, y, z), m, flat, 1);
+    }
+
+    #region Entrance on open ground
+
+    /// Does the entrance go down a ramp instead of through a mountain wall?
+    public bool IsRamp => Segments[0].FloorA - Segments[0].FloorB > 5;
+
+    /// How far the slope beside the ramp can reach.
+    const float SlopeReach = 130;
+
+    /// Height of the soil that slid around the ramp. null where the ground stays as it was.
+    float? Crumbled(float x, float z)
+    {
+        if (!IsRamp) return null;
+        float a = OpenSkyDepth(x, z), inside = Inward(x, z);
+        if (a > 70 || inside < -1) return null;
+        var t = Segments[0];
+        float wide = t.WidthA, sideways = MathF.Abs(Vector2.Dot(new Vector2(x, z) - Mouth, new(-Forward.Y, Forward.X)));
+        // On top of the cave the soil stays; there it only slopes down at the sides.
+        if (a > 0 && sideways < wide * 1.3f + 22) return null;
+        float far = new Vector2(MathF.Max(a, 0), MathF.Max(sideways - wide + 6, 0)).Length();
+        if (far <= 0 || far > SlopeReach) return null;
+        float floor = t.FloorA + (t.FloorB - t.FloorA) * Math.Clamp(inside / Vector2.Distance(t.A, t.B), 0, 1);
+        float skewed = 0.95f + 0.25f * MathF.Sin(x * 0.031f + z * 0.022f + _phase) + 0.12f * MathF.Sin(x * 0.083f - z * 0.067f + _phase * 2);
+        return floor + far * skewed;
+    }
+
+    /// The stone the mouth opens from, a single mass with the hole under it: an outcrop on open ground, the hillside itself on a mountain.
+    public Mesh Outcrop(Func<float, float, float> ground)
+    {
+        var r = new Random(Seed * 17 + 3);
+        Vector2 side = new(-Forward.Y, Forward.X), plane = Mouth + Forward * MathF.Max(Setback - 18, 0);
+        float wide = Segments[0].WidthA, tall = Segments[0].HeightA, floor = FloorAt(plane.X, plane.Y), arch = floor + 1.55f * tall;
+        float top = IsRamp ? MathF.Max(ground((plane + Forward * 60).X, (plane + Forward * 60).Y), arch + 6) + Between(14, 26) : arch + 40;
+        float skew = Between(-18, 18), thickness = Between(26, 36);
+        // Center (inward, sideways, height) and size of each block.
+        var blocks = new List<(Vector3 C, Vector3 R)>
+        {
+            (new(44, Between(-10, 10), floor + 0.5f * tall), new(Between(58, 72), wide * 1.35f + Between(48, 66), top - floor - 0.5f * tall)),
+            (new(30, -(wide + Between(48, 66)), floor + Between(8, 24)), new(Between(44, 58), Between(48, 64), Between(48, 74))),
+            (new(30, wide + Between(48, 66), floor + Between(8, 24)), new(Between(44, 58), Between(48, 64), Between(48, 74))),
+            (new(Between(8, 20), Between(-24, 24), top - 14), new(Between(30, 40), Between(40, 62), Between(14, 22))),
+            (new(Between(60, 90), Between(-50, 50), top - 22), new(Between(40, 60), Between(40, 60), Between(24, 34))),
+        };
+        for (int i = r.Next(2, 5); i > 0; i--)
+            blocks.Add((new(Between(-34, 0), (r.Next(2) * 2 - 1) * (wide + Between(22, 60)), floor + Between(-4, 10)), new(Between(14, 26), Between(14, 26), Between(14, 34))));
+
+        float Field(float x, float y, float z)
+        {
+            var p = new Vector2(x, z);
+            float a = Vector2.Dot(p - plane, Forward), l = Vector2.Dot(p - plane, side), f = -1000;
+            if (!IsRamp)
+            {
+                // On a wall it is the hillside itself, thickened around the hole and more so above it.
+                var d = new Vector2(l - skew, (y - floor - 0.7f * tall) * 1.15f);
+                float far = (d.Length() + 16 * MathF.Sin(l * 0.037f + _phase) + 12 * MathF.Sin(y * 0.061f + 2 * _phase)) / (wide + 78);
+                float shell = (thickness + (y > arch - 12 ? 10 : 0)) * Math.Clamp(1.5f - 1.5f * far, 0, 1) - 5;
+                var behind = p + Forward * shell;
+                f = MathF.Min(Math.Clamp((ground(behind.X, behind.Y) - y) * 0.6f, -24, 24), 60 - a);
+                if (shell <= -5) f = MathF.Min(f, -2);
+            }
+            else foreach (var (c, size) in blocks)
+            {
+                var d = new Vector3(a, l, y) - c;
+                float updated = (1 - (d / size).Length()) * MathF.Min(size.X, MathF.Min(size.Y, size.Z)), k = Math.Clamp(0.5f + (updated - f) / 40, 0, 1);
+                f = f + (updated - f) * k + 20 * k * (1 - k);
+            }
+            if (f < -30) return f;
+            // Broken layers and cracks, like the walls inside.
+            float layer = MathF.Abs(MathF.Sin(y * 0.1f + 0.8f * MathF.Sin(x * 0.023f + _phase) + 0.8f * MathF.Sin(z * 0.019f)));
+            float crack = MathF.Abs(MathF.Sin(x * 0.052f + z * 0.037f + 0.6f * MathF.Sin(y * 0.05f) + _phase));
+            float before = f;
+            f += 5 - 7 * layer + 6 * MathF.Sin(x * 0.061f + y * 0.043f + _phase) * MathF.Sin(z * 0.057f - y * 0.03f) - 7 * MathF.Pow(1 - crack, 6)
+                + 3 * MathF.Sin(x * 0.17f + y * 0.11f) * MathF.Sin(z * 0.19f + _phase);
+            if (!IsRamp && before <= -2 && f > 0) f = -0.5f;
+            // The mouth, flared outward, with rock hanging from the top so it is not a perfect arch.
+            var flat = TopView(x, z);
+            float tip = MathF.Max(0, MathF.Sin(l * 0.11f + _phase) + 0.8f * MathF.Sin(l * 0.23f + a * 0.06f + 2 * _phase) + 0.4f)
+                * 9 * Math.Clamp((y - flat.Floor - 30) / 18, 0, 1) * Math.Clamp((45 - MathF.Abs(a + 6)) / 20, 0, 1);
+            return MathF.Min(f, -Section(flat, x, MathF.Max(y, flat.Floor + 2), z) - 1 - Math.Clamp(-a, 0, 50) * (0.3f + 0.2f * MathF.Sin(l * 0.045f + _phase)) + tip);
+        }
+
+        const float cell = 6;
+        float radius = wide + (IsRamp ? 150 : 100);
+        var center = plane + Forward * 30;
+        int n = (int)(2 * radius / cell) + 2, ny = (int)((top + 50 - (floor - 30)) / cell) + 2;
+        var sculpture = new Sculpture(new(center.X - radius, floor - 30, center.Y - radius), n, ny, n, cell);
+        for (int k = 0; k < n; k++)
+            for (int j = 0; j < ny; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    var p = sculpture.At(i, j, k);
+                    sculpture.Field[sculpture.I(i, j, k)] = Field(p.X, p.Y, p.Z);
+                }
+        return sculpture.Mesh(Origin, false, (m, flat) => Sculpture.Normal(Field, m, flat, -1));
+
+        float Between(float a, float b) => a + (b - a) * r.NextSingle();
+    }
+
+    #endregion
+
+    public void Save(BinaryWriter w)
+    {
+        w.Write(Id); w.Write(Seed); w.Write(Populated); w.Write((byte)Kind);
+        w.Write(Groups.Count);
+        foreach (var g in Groups) { w.Write(g.Tag); w.Write(g.Behavior); w.Write(g.Patrols); }
+        w.Write(Who); w.Write(Animal); w.Write(Known is not null); w.Write(Known ?? ""); w.Write(ClearedAt); w.Write(Waves); w.Write(ClearedByPlayer); w.Write(Furnished); w.Write(PlayerBuilt); w.Write(Accessible);
+        w.Write(Mouth.X); w.Write(Mouth.Y); w.Write(Forward.X); w.Write(Forward.Y); w.Write(Setback);
+        w.Write(Segments.Length);
+        foreach (var t in Segments)
+            foreach (float f in (float[])[t.A.X, t.A.Y, t.B.X, t.B.Y, t.FloorA, t.FloorB, t.WidthA, t.WidthB, t.HeightA, t.HeightB]) w.Write(f);
+    }
+
+    public static Cave Read(BinaryReader r, int version)
+    {
+        string id = r.ReadString();
+        int seed = r.ReadInt32();
+        bool populated = r.ReadBoolean();
+        var kind = version >= 3 ? (CaveKind)r.ReadByte() : CaveKind.Den;
+        Group[] groups = version >= 3 ? [.. Enumerable.Range(0, r.ReadInt32()).Select(_ => new Group(r.ReadString(), r.ReadString(), r.ReadBoolean()))] : [];
+        var life = version >= 6
+            ? (Who: r.ReadString(), Animal: r.ReadBoolean(), Seen: r.ReadBoolean(), Known: r.ReadString(), ClearedAt: r.ReadDouble(), Waves: r.ReadInt32(), ByPlayer: r.ReadBoolean(), Furnished: r.ReadBoolean(), PlayerBuilt: r.ReadBoolean(), Accessible: r.ReadBoolean())
+            : ("", false, false, "", -1, 0, false, kind is not (CaveKind.Den or CaveKind.Empty), false, false);
+        Vector2 mouth = V(), forward = V();
+        float setback = r.ReadSingle();
+        var segments = new Segment[r.ReadInt32()];
+        for (int i = 0; i < segments.Length; i++)
+            segments[i] = new(V(), V(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+        var cave = new Cave(id, seed, segments, mouth, forward, setback)
+        {
+            Kind = kind, Populated = populated, Who = life.Who, Animal = life.Animal, Known = life.Seen ? life.Known : null, ClearedAt = life.ClearedAt, Waves = life.Waves,
+            ClearedByPlayer = life.ByPlayer, Furnished = life.Furnished, PlayerBuilt = life.PlayerBuilt, Accessible = life.Accessible,
+        };
+        cave.Groups.AddRange(groups);
+        return cave;
+
+        Vector2 V() => new(r.ReadSingle(), r.ReadSingle());
+    }
+}

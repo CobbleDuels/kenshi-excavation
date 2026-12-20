@@ -1,0 +1,185 @@
+using System.Numerics;
+using System.Reflection;
+using HarmonyLib;
+using Meitou.Data.Ui;
+using Meitou.Game;
+using Meitou.Game.Host.Input;
+using Meitou.Game.Ui.Hud;
+using Meitou.Game.Ui.Kit;
+using Meitou.Modding;
+
+namespace Excavation;
+
+public enum Tool { Enter, Down, Ramp }
+
+/// Digging mode: one key turns it on and off. While on, a click places the shape on the plan, and 1-5, Tab, F, Z, X and Shift+wheel belong to the mod; while off, everything belongs to the game.
+public static class DigMode
+{
+    const string Panel = "dig-bar";
+    const float Width = 660, Height = 158;
+
+    public static bool Active { get; private set; }
+    public static Tool Tool { get; private set; }
+    public static int Index { get; private set; } = 1;
+    public static float Scale { get; private set; } = 1;
+    public static Shape Shape => Shape.All[Index].Scaled(Scale);
+
+    /// What the player asked for since the last frame; whoever handles it reads and clears it.
+    public static bool Clicked, Undo, Cancel, Send;
+    /// The cursor is over one of the player's people: the click selects, as always.
+    public static bool OverFriend;
+    /// The line that explains the aim, and the digs in progress.
+    public static (string Text, bool Error) Aim = ("", false);
+    public static (string Name, float Progress, int People, float Hours)[] Digs = [];
+    /// How many pieces are not dug yet, and how much is left.
+    public static (int Pieces, float Volume, int Pickaxes) Planned;
+
+    static ModKeyAction _key = null!;
+    static ModHudHost.ModDock? _dock;
+    static readonly FieldInfo Canvas = AccessTools.GetDeclaredFields(typeof(ModKitCanvasAdapter)).Single(f => f.FieldType == typeof(KitCanvas));
+
+    public static void Install(ModContext c)
+    {
+        _key = c.AddKeyAction("dig-mode", "Digging mode on / off", _ => Toggle(), Key.G);
+        c.MeitouUi.AddUtilityPill("dig", 0, (_, ui, r) =>
+        {
+            if (ui.Button("dig", r, $"Dig [{KeyName}]", Active, tooltip: "Dig bases, tunnels and pits into the land")) Toggle();
+        });
+        c.MeitouUi.AddHudDock(Panel, new MeitouDockOptions("Digging", Width, Height, HudAnchor.BottomCenter, 0, -172), Draw);
+        c.Harmony.Patch(AccessTools.Method(typeof(ModHudHost), nameof(ModHudHost.DrawDocks)), prefix: new(typeof(DigMode), nameof(ShowPanel)));
+        c.Harmony.Patch(AccessTools.Method(typeof(Meitou.Game.Building.BuildMode), "BuildClick"), prefix: new(typeof(DigMode), nameof(OnBuildClick)));
+        c.Harmony.Patch(AccessTools.Method(typeof(PlayerInterface), nameof(PlayerInterface.UiKey)), prefix: new(typeof(DigMode), nameof(OnKey)));
+        c.Harmony.Patch(AccessTools.Method(typeof(PlayerInterface), nameof(PlayerInterface.UiScroll)), prefix: new(typeof(DigMode), nameof(OnWheel)));
+    }
+
+    public static string KeyName => _key.Keys is [var k, ..] ? k.ToString() : "-";
+
+    public static void Toggle() => SetActive(!Active);
+
+    public static void SetActive(bool active)
+    {
+        Active = active;
+        if (active) Guide.Introduce();
+        Clicked = Undo = Cancel = Send = OverFriend = false;
+    }
+
+    static void Choose(int index)
+    {
+        Index = index;
+        if (Tool == Tool.Ramp) Tool = Tool.Enter;
+    }
+
+    static void Resize(float amount) => Scale = Math.Clamp(MathF.Round((Scale + amount) * 4) / 4, 0.5f, 2.5f);
+
+    #region Hooks into the game's input
+
+    /// The left click on the world, after the interface passed on it.
+    static bool OnBuildClick(Meitou.Game.Building.BuildMode __instance, ref bool __result)
+    {
+        if (!Active || __instance.Active || OverFriend) return true;
+        Clicked = __result = true;
+        return false;
+    }
+
+    static bool OnKey(PlayerInterface __instance, Key key, bool ctrl, ref bool __result)
+    {
+        if (!Active || ctrl || !__instance.UiVisible || __instance.UiEditing || __instance.ModalOpen || __instance.Build.Active) return true;
+        if (key >= Key.D1 && key < Key.D1 + Shape.All.Length) Choose(key - Key.D1);
+        else if (key == Key.Tab) Tool = (Tool)(((int)Tool + 1) % 3);
+        else if (key == Key.Z) Undo = true;
+        else if (key == Key.X) Cancel = true;
+        else if (key == Key.F) Send = true;
+        else if (key is Key.Equal or Key.KeypadAdd) Resize(0.25f);
+        else if (key is Key.Minus or Key.KeypadSubtract) Resize(-0.25f);
+        else if (key == Key.Escape) { if (!Guide.Close()) SetActive(false); }
+        else return true;
+        __result = true;
+        return false;
+    }
+
+    static bool OnWheel(PlayerInterface __instance, float steps, ref bool __result)
+    {
+        if (!Active || !__instance.UiVisible || __instance.ModalOpen || !__instance.HeldModifiers.HasFlag(KeyModifiers.Shift)) return true;
+        Resize(steps > 0 ? 0.25f : -0.25f);
+        __result = true;
+        return false;
+    }
+
+    static void ShowPanel(ModHudHost __instance, HudLayoutConfig layout)
+    {
+        _dock ??= __instance._docks.Find(d => d.FullId.EndsWith(":" + Panel, StringComparison.Ordinal));
+        if (_dock is not { Options: var o } dock) return;
+        layout.GetOrCreate(dock.FullId, new HudDockPlacement { Anchor = o.Anchor, OffsetX = o.OffsetX, OffsetY = o.OffsetY }).Visible = Active;
+    }
+
+    #endregion
+
+    /// Three lines: the way to dig; the shapes and the size; what the aim says and how the dig is going.
+    static void Draw(MeitouHudContext ctx, IMeitouCanvas ui)
+    {
+        if (_dock is not { LastBounds: var b }) return;
+        var canvas = (KitCanvas)Canvas.GetValue(ui)!;
+        var colors = ui.Tokens;
+        float s = ui.Scale;
+        UiRect R(float x, float y, float w, float h) => new(b.X + x * s, b.Y + y * s, w * s, h * s);
+
+        (string Name, string Tooltip)[] ways =
+        [
+            ("Into rock", "Dig into the wall you point at, level with its foot"),
+            ("Down", "Dig a pit below the ground you point at"),
+            ("Ramp", "Cut and fill a straight ramp from the selected person to the cursor"),
+        ];
+        for (int i = 0; i < ways.Length; i++)
+            if (ui.Button("way" + i, R(12 + i * 104, 10, 98, 24), ways[i].Name, (int)Tool == i, tooltip: ways[i].Tooltip + " [Tab]")) Tool = (Tool)i;
+        if (ui.Button("send", R(330, 10, 114, 24), "Dig it all [F]", disabled: Planned.Pieces == 0, tooltip: "Send the selected people to dig everything planned")) Send = true;
+        if (ui.Button("undo", R(450, 10, 84, 24), "Undo [Z]", tooltip: "Undo the last shape")) Undo = true;
+        if (ui.Button("exit", R(540, 10, 78, 24), $"Exit [{KeyName}]", tooltip: "Back to exploring [Esc]")) SetActive(false);
+        if (ui.Button("help", R(624, 10, 24, 24), "?", tooltip: "Keys and how digging works")) Guide.ToggleKeys();
+
+        bool ramp = Tool == Tool.Ramp;
+        for (int i = 0; i < Shape.All.Length; i++)
+        {
+            var r = R(12 + i * 96, 40, 90, 66);
+            bool chosen = i == Index && !ramp;
+            if (ui.Button("shape" + i, r, "", chosen, tooltip: $"{Shape.All[i].Name}, {Shape.All[i].Scaled(Scale).Dimensions} [{i + 1}]")) Choose(i);
+            Icon(canvas, Shape.All[i], new(r.X, r.Y + 4 * s, r.Width, 42 * s), chosen ? new(0.45f, 0.75f, 1, 1) : colors.PaperLight with { W = ramp ? 0.35f : 0.8f });
+            canvas.DrawCenteredText(Shape.All[i].Name, new(r.X, r.Y + 47 * s, r.Width, 16 * s), 10.5f * s, chosen ? colors.PaperLight : colors.Main);
+            canvas.Renderer.DrawText((i + 1).ToString(), r.X + 6 * s, r.Y + 4 * s, 10.5f * s, colors.Main with { W = 0.8f });
+        }
+
+        canvas.DrawCenteredText("Size", R(498, 40, 150, 16), 10.5f * s, colors.Main);
+        if (ui.Button("smaller", R(498, 60, 34, 30), "-", disabled: ramp || Scale <= 0.5f, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-0.25f);
+        canvas.DrawCenteredText($"{Scale * 100:0}%", R(532, 60, 82, 30), 15 * s, colors.PaperLight);
+        if (ui.Button("bigger", R(614, 60, 34, 30), "+", disabled: ramp || Scale >= 2.5f, tooltip: "Bigger [=] or [Shift + wheel]")) Resize(0.25f);
+
+        string text = canvas.Renderer.FitText(Aim.Text, 636 * s, 12 * s);
+        ui.Text(text, b.X + 12 * s, b.Y + 112 * s, 12, Aim.Error ? colors.BadBright : colors.PaperLight);
+        if (Digs is [var dig, ..])
+        {
+            string rest = (dig.People == 0 ? "nobody digging" : $"{dig.People} digging, {Hours(dig.Hours)} left") + (Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "");
+            ui.Text($"{dig.Name} {dig.Progress * 100:0}%: {rest}", b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+            ui.ProgressBar("work", R(400, 136, 248, 10), dig.Progress);
+        }
+        else ui.Text(Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
+            : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.", b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+    }
+
+    /// Game hours, short.
+    public static string Hours(float h) => h < 1 ? $"{MathF.Max(1, h * 60):0} min" : $"{h:0.#} h";
+
+    /// The shape seen from above, with the entrance at the bottom.
+    static void Icon(KitCanvas canvas, Shape shape, UiRect r, Vector4 color)
+    {
+        const int strips = 20;
+        float depth = shape.End - shape.Start, wide = 0;
+        for (int i = 0; i < strips; i++) wide = MathF.Max(wide, 2 * shape.HalfWidthAt(shape.Start + depth * (i + 0.5f) / strips));
+        float u = MathF.Min(r.Height / 320, MathF.Min(r.Height * 0.94f / depth, r.Width * 0.8f / wide)), rowHeight = depth * u / strips;
+        float bottom = r.Y + (r.Height + depth * u) / 2;
+        for (int i = 0; i < strips; i++)
+        {
+            float half = shape.HalfWidthAt(shape.Start + depth * (i + 0.5f) / strips) * u;
+            float y0 = MathF.Round(bottom - (i + 1) * rowHeight), y1 = MathF.Round(bottom - i * rowHeight); // whole pixels: strips without seams
+            canvas.Renderer.Rect(new(r.X + r.Width / 2 - half, y0, 2 * half, y1 - y0), color);
+        }
+    }
+}
