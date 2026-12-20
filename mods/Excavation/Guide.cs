@@ -70,6 +70,8 @@ public static class Guide
         return wasOpen;
     }
 
+    public static bool KeysOpen => _open && _keysOnly;
+
     /// The "?" button: opens on the keys; PREVIOUS goes back to the rest of the guide.
     public static void ToggleKeys()
     {

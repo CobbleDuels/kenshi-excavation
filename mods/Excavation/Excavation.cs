@@ -110,6 +110,11 @@ public sealed class Excavation : IMod, IModDataPhase
             _c.Enqueue(new CancelDig() { Tick = 0 });
             _target = null;
         }
+        if (DigMode.CloseCaves)
+        {
+            DigMode.CloseCaves = false;
+            _c.Enqueue(new CleanCaves { Tick = 0 });
+        }
 
         bool cancel = DigMode.Cancel, send = DigMode.Send;
         DigMode.Cancel = DigMode.Send = false;
@@ -263,6 +268,7 @@ public sealed class Excavation : IMod, IModDataPhase
         }
 
         (_layout, _activity, _options, _faction) = (layout, snapshot.Extra<DigActivity>(), snapshot.Extra<DigOptions>(), snapshot.Viewer.Faction);
+        DigMode.Hosting = snapshot.Viewer is { SeatId: 0, Faction: >= 0 };
         CaveView.Draw(layout.Digs, layout.Caves);
         if (_activity is { } activity)
         {

@@ -39,6 +39,10 @@ static class Residents
         "11624-Dialogue (10).mod", "1083-gamedata.base", "defaultEmpireFactionSID", "51646-Dialogue.mod", "56777-Dialogue.mod", "18000-gamedata.base",
         "1233-gamedata.base", "1088-gamedata.base", "18891-rebirth.mod", "41162-Dialogue.mod", "48814-Dialogue.mod", "58229-Dialogue.mod", "49377-rebirth.mod",
     ];
+    // Squads the map's own events use, or too big for a cave. Only a veto: a name that says nothing is judged by its data.
+    static readonly string[] NotInCaves = ["caravan", "lost", "escape", "solo skeleton", "invasion", "dead", "alive", "broken", "override", "diaspora", "weakened", "robot", "massive", "elder", "mega"];
+    static readonly string[] TooBig = ["massive", "levi", "army"];
+
     const string Campfire = "16848-nodes_otto1.mod", Bed = "16845-nodes_otto1.mod", Chest = "3466-otto.mod", Torch = "5437-new_furniture_otto.mod", LargeTorch = "44905-rebirth.mod", Cage = "1783-gamedata.base",
         Boxes = "5193-TwoStorey.mod", Throne = "56107-Newwworld.mod", Barrels = "896-gamedata.base";
     static readonly string[] Tents = ["18026-small_changes_otto.mod", "2330-Cannibals.mod", "2614-Cannibals.mod"];
@@ -351,11 +355,14 @@ static class Residents
             foreach (var resident in place.GetReferences("roaming squads")) Look(resident.TargetStringId, owner);
         }
         foreach (var wanderer in region.GetReferences("homeless spawns")) Look(wanderer.TargetStringId, null);
+        // Grazing animals only where nothing hunts.
+        if (beasts.Exists(b => b.Weight > 1)) beasts.RemoveAll(b => b.Weight == 1);
         return (beasts, people, furniture);
 
         void Look(string model, string? owner)
         {
             if (data.Db.Find(model) is not { Type: FcsRecordType.SquadTemplate } crew) return;
+            string name = crew.Name.ToLowerInvariant();
             string faction = crew.GetReferences("faction").Select(f => f.TargetStringId).LastOrDefault() ?? owner ?? Savages;
             int index = data.FactionIndex(faction);
             if (index < 0 || faction == FactionData.PlayerId || world is not null && data.IsPlayerFaction(world, index)) return;
@@ -370,10 +377,10 @@ static class Residents
                 var animals = template.Animals.Concat(template.Animals2).Select(a => data.Db.Find(a.Id))
                     .Where(a => a is { Type: FcsRecordType.AnimalCharacter } && CharacterAppearance.AnimalRaceId(a) is { } race
                         && data.Db.Find(race) is { Type: FcsRecordType.Race }).ToArray();
-                if (animals.Length > 0) beasts.Add(new(model, faction, hostile || animals.Any(a => a!.GetReferences("weapon").Count > 0) ? 3 : 1));
+                if (animals.Length > 0 && !Array.Exists(TooBig, name.Contains)) beasts.Add(new(model, faction, hostile || animals.Any(a => a!.GetReferences("weapon").Count > 0) ? 3 : 1));
             }
-            else if (hostile || IsBandit(data, faction) || Major.Contains(faction)
-                || role is FundamentalType.Military or FundamentalType.Slaver or FundamentalType.Adventurer)
+            else if (!Array.Exists(NotInCaves, name.Contains) && (hostile || IsBandit(data, faction) || Major.Contains(faction)
+                || role is FundamentalType.Military or FundamentalType.Slaver or FundamentalType.Adventurer))
                 people.Add(new(model, faction, hostile ? 3 : 1));
         }
     }
