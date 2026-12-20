@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Vista.cs mexe no desenho do terreno, que não tem API pública. -->
+    <MeitouPublicized>true</MeitouPublicized>
+    <DebugType>none</DebugType>
+    <!-- Same source, same DLL: anyone can build it and compare with the Workshop file. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

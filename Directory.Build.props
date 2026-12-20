@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <!-- Versão do Meitou contra a qual os mods compilam. O testar.ps1 usa esta mesma versão. -->
+    <MeitouVersion>0.39.0</MeitouVersion>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Meitou.References" Version="$(MeitouVersion)" />
+  </ItemGroup>
+</Project>
