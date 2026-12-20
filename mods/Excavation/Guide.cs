@@ -141,7 +141,7 @@ public static class Guide
         {
             string? button = c.Name switch { "NextTutorialButton" => "next", "PrevTutorialButton" => "prev", "DismissButton" => "dismiss", _ => null };
             if (button is null && c.Action.StartsWith("mygui:close", StringComparison.Ordinal)) button = "hide";
-            var control = c with { Name = c.Name.Length > 0 ? "tutorial-excavation-window-" + c.Name : c.Name };
+            var control = c with { Name = c.Name.Length > 0 ? "tutorial-window-" + c.Name : c.Name };
             if (button is not null) control = control with { Action = _action, Argument = button };
             else if (c.Name == "Root") control = control with { Pickable = false };
             controls.Add(control);

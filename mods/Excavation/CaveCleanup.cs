@@ -14,6 +14,7 @@ public sealed record CleanCaves : SimCommand, IPausedCommand;
 public sealed partial class DigWork
 {
     bool _cavesDisabled;
+    int? _cleaning; // the faction that asked: the residents can only leave in the slow world
 
     void Clean(World world, int faction)
     {
@@ -74,8 +75,8 @@ public sealed partial class DigWork
 
         var furniture = Caves.SelectMany(c => Residents.FurnitureIn(world, c)).Distinct().ToArray();
         RemoveFurniture(world, furniture);
-        ApplyTerrain(world, patches.Select(p => new RemoveTerrainPatch(p.Id) { Tick = world.Tick }).ToArray());
-        _cuts.RemoveAll(cut => caveIds.Contains(cut.Patch.Id));
+        _cuts.RemoveAll(cut => cut is SetTerrainPatch { Patch: var patch } && caveIds.Contains(patch.Id));
+        _cuts.AddRange(patches.Select(p => new RemoveTerrainPatch(p.Id) { Tick = world.Tick + 1 }));
         Caves = [];
         _cavesDisabled = true;
         Notice(world, faction, "Natural caves closed. Your digs stay. Save this world before disabling Excavation.");

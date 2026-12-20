@@ -26,7 +26,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     Meitou.Simulation.Population.PopulationData? _data;
     readonly List<Dig> _digs = [];
-    readonly List<SetTerrainPatch> _cuts = [];
+    readonly List<SimCommand> _cuts = [];
     readonly Dictionary<CharacterId, long> _noPath = [];
     readonly Dictionary<CharacterId, long> _waiting = []; // since when the newly opened passage has not been walkable
     readonly Dictionary<CharacterId, TaskBar> _bars = []; // who has the pickaxe in hand
@@ -73,6 +73,10 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             foreach (var cave in Caves)
                 if (world.Terrain.Patches.Find(mod + "/" + cave.Id) is null)
                     _cuts.Add(new SetTerrainPatch(cave.Trench(terrain.ReadSamples).WithId(mod + "/" + cave.Id)) { Tick = world.Tick + 1 });
+            // And one made right as the caves closed can still hold their trenches.
+            foreach (var patch in world.Terrain.Patches.All)
+                if (patch.Id.StartsWith(mod + "/cave-", StringComparison.Ordinal) && !Array.Exists(Caves, c => mod + "/" + c.Id == patch.Id))
+                    _cuts.Add(new RemoveTerrainPatch(patch.Id) { Tick = world.Tick + 1 });
             _checkTerrain = false;
         }
         Migrate(world);
@@ -84,7 +88,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         {
             if (command is CleanCaves)
             {
-                if (command.Seat == 0 && Seat(world, command) is { } local) Clean(world, local.Faction.Index);
+                if (command.Seat == 0 && Seat(world, command) is { } local)
+                {
+                    _cleaning = local.Faction.Index;
+                    Notice(world, local.Faction.Index, "Closing the natural caves. If the game is paused, let it run for a moment.");
+                }
                 continue;
             }
             if (command is not (PlanDig or CancelDig or GiveUpDig or OrderDig) || Seat(world, command) is not { } seat) continue;
@@ -358,6 +366,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     {
         Migrate(world);
         _data ??= world.SystemOf<Meitou.Simulation.Population.PopulationSystem>()?.Data;
+        if (_cleaning is { } faction)
+        {
+            _cleaning = null;
+            Clean(world, faction);
+        }
         if (!_cavesDisabled && _data is { } data && _scatterer.Find(world, data, _cells, _redone, Caves) is { } cell)
         {
             _cells.Add(cell.Cell);
@@ -554,6 +567,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         h.Add(_digs.Count);
         h.Add(Caves.Length);
         h.Add(_cavesDisabled ? 1 : 0);
+        h.Add(_cleaning ?? -1);
         h.Add(_lastId);
         foreach (var o in _digs)
         {
