@@ -137,7 +137,7 @@ public sealed partial class DigWork
     TerrainPatch? StrikeWall(World world, Dig dig, Bite bite, Defense defense, float work)
     {
         if (!CanBreach(MayPlanBreach(world, dig.Owner, defense.Owner), Present(world, dig.Owner), Present(world, defense.Owner)))
-            return StopAtWall(world, dig);
+            return PauseAtWall(world, dig);
 
         var hit = _wallHits.GetValueOrDefault(dig.Id);
         float done = hit.Defense == defense.Id && hit.Row == bite.Center.X ? hit.Done + work : work;
@@ -190,6 +190,14 @@ public sealed partial class DigWork
     {
         var (x, z) = WorldLayout.ToSample(p.X, p.Y);
         return patch.TryGet((int)Math.Round(x), (int)Math.Round(z), out _);
+    }
+
+    /// For now nobody may break in: the diggers leave, and the plan waits for a new order.
+    TerrainPatch? PauseAtWall(World world, Dig dig)
+    {
+        if (dig.Ordered) Notice(world, dig.Owner, HardRock);
+        dig.Ordered = false;
+        return null;
     }
 
     TerrainPatch? StopAtWall(World world, Dig dig)
@@ -293,8 +301,12 @@ public sealed partial class DigWork
             if (hit.Defense != defense.Id || hit.Row != bite.Center.X
                 || hit.Done < dig.WallVolume(bite) * (_reinforced.Contains(defense.Id) ? 9 : 3)) continue;
             changed = true;
-            if (!CanBreach(MayPlanBreach(world, dig.Owner, defense.Owner), Present(world, dig.Owner), Present(world, defense.Owner))
-                || TryBreach(dig, bite, defense.Id, defense.Owner, defense.Floor, defense.At,
+            if (!CanBreach(MayPlanBreach(world, dig.Owner, defense.Owner), Present(world, dig.Owner), Present(world, defense.Owner)))
+            {
+                PauseAtWall(world, dig);
+                continue;
+            }
+            if (TryBreach(dig, bite, defense.Id, defense.Owner, defense.Floor, defense.At,
                     p => FloorIsProtected(world, dig, p)) is not { } opening
                 || ProtectedClanAtJoint(world, dig, opening, defenses))
             {

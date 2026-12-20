@@ -470,10 +470,10 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                     workers[id] = new(dig.Id, feet + new Vector3(offset.X, 12, offset.Y), lastWall);
                 }
                 terrain = (wall is null ? dig.Strike(bite, m3) : StrikeWall(world, dig, bite, wall, m3)) ?? terrain;
-                if (dig.Finished || _pendingBreaches.Contains(dig.Id)) break;
+                if (dig.Finished || !dig.Ordered || _pendingBreaches.Contains(dig.Id)) break;
             }
-            (dig.People, dig.Pace) = (people, total / world.Settings.TickSeconds);
-            if (terrain is not null || dig.Finished) UpdateReady(world);
+            (dig.People, dig.Pace) = dig.Ordered ? (people, total / world.Settings.TickSeconds) : (0, 0);
+            if (terrain is not null || dig.Finished || !dig.Ordered) UpdateReady(world);
             if (dig.Finished && wall is null) Notice(world, dig.Owner, $"{dig.Name} finished");
             if (terrain is not null) _cuts.Add(new SetTerrainPatch(terrain.WithId(mod + "/" + terrain.Id)) { Tick = world.Tick + 1 });
         }
