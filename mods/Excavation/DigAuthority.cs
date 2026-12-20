@@ -38,6 +38,8 @@ public sealed partial class DigWork
         _migrate = false;
     }
 
+    internal const string Foreign = "That ground belongs to another faction";
+
     static bool Share(World world, int a, int b) => a == b || a >= 0 && b >= 0
         && world.SystemOf<PopulationSystem>()?.Data.Relations.IsTacticalAlly(a, b) == true;
 
@@ -60,7 +62,7 @@ public sealed partial class DigWork
         var planner = new Planner(terrain, views);
         var neighbor = command.Neighbor is { } id ? views.FirstOrDefault(d => d.Id == id) : null;
         if (command.Neighbor is not null && neighbor is null) return Refuse("The dig to join is gone");
-        if (neighbor is not null && !Share(world, owner, neighbor.Owner)) return Refuse("That ground belongs to another faction");
+        if (neighbor is not null && !Share(world, owner, neighbor.Owner)) return Refuse(Foreign);
 
         Target? target = neighbor is not null
             ? planner.Snap(neighbor, command.Point, command.Tool, command.Shape, command.Scale / 4f)
@@ -68,16 +70,14 @@ public sealed partial class DigWork
         if (target is null) return Refuse("Point at a wall to join it");
         if (Vector2.Distance(new(from.Value.X, from.Value.Z), target.Plan.Origin) > Planner.MaxReach)
             return Refuse("Too far from the selected person");
+        if (_digs.Any(d => !Share(world, owner, d.Owner) && Meets(target.Plan, d.Plan))) return Refuse(Foreign);
         if (target.Dig is not { } fresh) return Refuse(target.Reason ?? "Nothing left to dig here");
-
-        if (_digs.Any(d => !Share(world, owner, d.Owner) && Meets(fresh.Plan, d.Plan)))
-            return Refuse("That ground belongs to another faction");
         foreach (var cave in Caves)
         {
             if (!Meets(fresh.Plan, cave)) continue;
             cave.Claim(world);
             if (cave.Owner >= 0 && !Share(world, owner, cave.Owner))
-                return Refuse("That ground belongs to another faction");
+                return Refuse(Foreign);
         }
 
         var prefix = mod + "/";
@@ -116,7 +116,7 @@ public sealed partial class DigWork
     }
 
     /// Tests both footprints on the terrain grid. The margin covers the edge samples and the mouth's cut.
-    static bool Meets(Plan a, Plan b)
+    internal static bool Meets(Plan a, Plan b)
     {
         if (Vector2.Distance(a.Origin, b.Origin) > a.Shape.Reach + b.Shape.Reach + 180) return false;
         return Samples(a, p => Within(b, p, 27)) || Samples(b, p => Within(a, p, 27));

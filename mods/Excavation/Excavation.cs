@@ -185,6 +185,9 @@ public sealed class Excavation : IMod, IModDataPhase
             var planner = new Planner(_c.Terrain, Digs);
             _target = neighbor is null ? planner.AimAt(near.Position, point, DigMode.Tool, DigMode.Index, DigMode.Scale)
                 : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale);
+            // The server would refuse it: say so before the click.
+            if (_target is { } found && Digs.Any(d => !Share(snapshot, d.Owner) && DigWork.Meets(found.Plan, d.Plan)))
+                _target = found with { Dig = null, Reason = DigWork.Foreign };
             _aimed = now;
         }
         if (_target is not { } aim) return;
