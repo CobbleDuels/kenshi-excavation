@@ -306,7 +306,7 @@ public sealed partial class DigWork
             _wallHits.Remove(dig.Id);
             Cut(dig);
             Notice(world, dig.Owner, "Your dig has broken through to an enemy base");
-            Notice(world, defense.Owner, "An enemy tunnel has broken into your base. To seal it, press V over it in digging mode");
+            Notice(world, defense.Owner, "An enemy tunnel has broken into your base. To seal it, click on it in digging mode");
         }
         _pendingBreaches.Clear();
         foreach (var (id, job) in _seals.ToArray())
@@ -528,22 +528,6 @@ public sealed partial class Dig
 sealed class BreachSource : ISnapshotSource
 {
     public object? Publish(World world) => world.SystemOf<DigWork>()?.Marks();
-}
-
-static class Breach
-{
-    /// The keys that seal a breach and reinforce a room.
-    public static bool Defend(ModContext context, ModFrame frame, Vector3? at)
-    {
-        WallWork? work = DigMode.Wall;
-        DigMode.Wall = null;
-        if (work is null) return false;
-        if (frame.Selected.Count is 0 or > Net.MaxPeople || at is null)
-            frame.Notify("Select workers and point at the wall or breach", error: true);
-        else
-            context.Enqueue(new WorkWall(work.Value, new(at.Value.X, at.Value.Z), [.. frame.Selected]) { Tick = 0 });
-        return true;
-    }
 }
 
 sealed class BreachMap : IUiExtension

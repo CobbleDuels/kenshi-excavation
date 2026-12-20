@@ -82,26 +82,26 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
         UiNode Text(string id, UiPlacement at, string text, string style, Vector4? color = null) =>
             new(id, UiNodeKind.Label) { Placement = at, Text = text, Style = style, TextColour = color };
 
-        for (int i = 0; i < DigMode.Ways.Length; i++)
+        for (int i = 0; i < DigMode.WayCount; i++)
         {
             var way = (Tool)i;
-            Add(Button("dig-way" + i, At(12 + i * 104, 10, 98, 24), DigMode.Ways[i].Name, () => DigMode.Tool = way, DigMode.Ways[i].Tooltip, DigMode.Tool == way));
+            Add(Button("dig-way" + i, At(12 + i * DigMode.WayStep, 10, DigMode.WayStep - 6, 24), DigMode.Ways[i].Name, () => DigMode.Tool = way, DigMode.Ways[i].Tooltip, DigMode.Tool == way));
         }
         Add(Button("dig-send", At(330, 10, 114, 24), "Dig it all [F]", () => DigMode.Send = true, "Send the selected people to dig everything planned", enabled: DigMode.Planned.Pieces > 0));
         Add(Button("dig-undo", At(450, 10, 84, 24), "Undo [Z]", () => DigMode.Undo = true, "Undo the last shape"));
         Add(Button("dig-exit", At(540, 10, 78, 24), $"Exit [{DigMode.KeyName}]", () => DigMode.SetActive(false), "Back to exploring [Esc]"));
         Add(Button("dig-help", At(624, 10, 24, 24), "?", Guide.ToggleKeys, "Keys and how digging works"));
 
-        bool ramp = DigMode.Tool == Tool.Ramp;
+        bool shapeless = DigMode.Shapeless;
         for (int i = 0; i < Shape.All.Length; i++)
         {
             int index = i;
-            bool chosen = i == DigMode.Index && !ramp;
+            bool chosen = i == DigMode.Index && !shapeless;
             var shape = Button("dig-shape" + i, At(12 + i * 96, 40, 90, 66), "", () => DigMode.Choose(index), DigMode.ShapeTooltip(i), chosen);
             foreach (var strip in DigMode.Icon(Shape.All[i], new(0, 4 * s, 90 * s, 40 * s)))
                 shape.Children.Add(new("dig-icon" + i)
                 {
-                    Placement = new(strip.Width, strip.Height, strip.X, strip.Y), Style = _ink, Opacity = chosen ? 1 : ramp ? 0.25f : 0.5f, Pickable = false,
+                    Placement = new(strip.Width, strip.Height, strip.X, strip.Y), Style = _ink, Opacity = chosen ? 1 : shapeless ? 0.25f : 0.5f, Pickable = false,
                 });
             shape.Children.Add(Text("dig-name" + i, At(0, 44, 90, 16), Shape.All[i].Name, _centered, chosen ? Lit : Dim));
             shape.Children.Add(Text("dig-number" + i, At(7, 3, 20, 16), $"{i + 1}", _label, chosen ? Lit : Dim));
@@ -109,9 +109,9 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
         }
 
         Add(Text("dig-size", At(498, 40, 150, 16), "Size", _centered));
-        Add(Button("dig-smaller", At(498, 60, 34, 30), "-", () => DigMode.Resize(-0.25f), "Smaller [-] or [Shift + wheel]", enabled: !ramp && DigMode.Scale > 0.5f));
+        Add(Button("dig-smaller", At(498, 60, 34, 30), "-", () => DigMode.Resize(-0.25f), "Smaller [-] or [Shift + wheel]", enabled: !shapeless && DigMode.Scale > 0.5f));
         Add(Text("dig-scale", At(532, 60, 82, 30), $"{DigMode.Scale * 100:0}%", _centered));
-        Add(Button("dig-bigger", At(614, 60, 34, 30), "+", () => DigMode.Resize(0.25f), "Bigger [=] or [Shift + wheel]", enabled: !ramp && DigMode.Scale < 2.5f));
+        Add(Button("dig-bigger", At(614, 60, 34, 30), "+", () => DigMode.Resize(0.25f), "Bigger [=] or [Shift + wheel]", enabled: !shapeless && DigMode.Scale < 2.5f));
 
         Add(Text("dig-aim", At(12, 111, 636, 18), DigMode.Aim.Text, _label, DigMode.Aim.Error ? Bad : null));
         if (DigMode.OffersCleanup)

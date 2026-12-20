@@ -137,7 +137,7 @@ public sealed class Excavation : IMod, IModDataPhase
         var at = ray is { } aimRay && _enemies.Count > 0
             ? CaveView.AimPoint(aimRay.Origin, aimRay.Direction)
             : frame.MovePoint(frame.Pointer);
-        if (Breach.Defend(_c, frame, at)) return;
+        if (!cancel && Defend(frame, at, clicked)) return;
         bool free = frame.Ctrl, ramp = DigMode.Tool == Tool.Ramp, down = DigMode.Tool == Tool.Down;
         DigView? under = null;
         if (!free || cancel)
@@ -240,6 +240,27 @@ public sealed class Excavation : IMod, IModDataPhase
         (_target, _aimed) = (null, null);
     }
 
+    /// Over a breach in the own base a click seals it; with Reinforce chosen it strengthens the room. false leaves the click to the digging.
+    bool Defend(ModFrame frame, Vector3? at, bool clicked)
+    {
+        var point = at is { } p ? new Vector2(p.X, p.Z) : default;
+        var breach = at is null ? null : frame.Snapshot.Extra<WallMarks>()?.Marks.FirstOrDefault(m =>
+            m.Defender == _faction && !m.Sealed && Vector2.Distance(m.Point, point) < DigWork.WallReach / 2);
+        if (breach is null && DigMode.Tool != Tool.Reinforce) return false;
+        _target = null;
+
+        int people = frame.Selected.Count;
+        string? missing = at is null ? "Point at the floor of your base"
+            : people == 0 ? breach is null ? "Select someone carrying Iron Plates" : "Breach: select people nearby and click to seal it"
+            : people > Net.MaxPeople ? "Select fewer people" : null;
+        DigMode.Aim = (missing ?? (breach is null ? "Click a room of your base to reinforce it with one Iron Plates"
+            : breach.Sealing ? "Breach: your people are sealing it" : $"Breach: click to seal it with {PeopleCount(people)}"), missing is not null);
+        if (!clicked) return true;
+        if (missing is not null) frame.Notify(missing, error: true);
+        else _c.Enqueue(new WorkWall(breach is null ? WallWork.Reinforce : WallWork.Seal, point, [.. frame.Selected]) { Tick = 0 });
+        return true;
+    }
+
     static string PeopleCount(int n) => n == 1 ? "1 person" : $"{n} people";
 
     /// Where to draw from: a piece linked to an open space starts at the wall, so nothing hangs in the air in there.
@@ -288,6 +309,8 @@ public sealed class Excavation : IMod, IModDataPhase
         }
 
         (_layout, _activity, _options, _faction) = (layout, snapshot.Extra<DigActivity>(), snapshot.Extra<DigOptions>(), snapshot.Viewer.Faction);
+        DigMode.Breaching = _options?.Breaching == true;
+        if (!DigMode.Breaching && DigMode.Tool == Tool.Reinforce) DigMode.Tool = Tool.Enter;
         DigMode.Hosting = snapshot.Viewer is { SeatId: 0, Faction: >= 0 };
         _enemies.Clear();
         foreach (var t in snapshot.Treaties)

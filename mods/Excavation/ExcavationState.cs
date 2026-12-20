@@ -99,12 +99,13 @@ public sealed partial class DigWork
         return _activity;
     }
 
-    internal DigOptions Options()
+    internal DigOptions Options(World world)
     {
+        bool breaching = settings.Breaching && world.Settings.Server is not null;
         if (_options is not { } old || old.Speed != settings.Speed || old.Hunger != settings.Hunger || old.Wear != settings.Wear
-            || old.Retake != settings.Retake || old.Sound != settings.Sound || old.Breaching != settings.Breaching || old.Survey.Length != Caves.Length
+            || old.Retake != settings.Retake || old.Sound != settings.Sound || old.Breaching != breaching || old.Survey.Length != Caves.Length
             || Caves.Where((c, i) => c.Id != old.Survey[i].Id || c.Owner != old.Survey[i].Owner || !c.Known.SequenceEqual(old.Survey[i].Known)).Any())
-            _options = new(settings.Speed, settings.Hunger, settings.Wear, settings.Retake, settings.Sound, settings.Breaching,
+            _options = new(settings.Speed, settings.Hunger, settings.Wear, settings.Retake, settings.Sound, breaching,
                 [.. Caves.Select(c => new CaveKnowledge(c.Id, c.Owner, new SortedDictionary<int, string>(c.Known)))]);
         return _options;
     }
@@ -117,5 +118,5 @@ sealed class DigActivitySource : ISnapshotSource
 
 sealed class DigOptionsSource : ISnapshotSource
 {
-    public object? Publish(World world) => world.SystemOf<DigWork>()?.Options();
+    public object? Publish(World world) => world.SystemOf<DigWork>()?.Options(world);
 }
