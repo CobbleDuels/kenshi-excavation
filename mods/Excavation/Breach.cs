@@ -530,49 +530,10 @@ sealed class BreachSource : ISnapshotSource
     public object? Publish(World world) => world.SystemOf<DigWork>()?.Marks();
 }
 
-sealed class BreachView
+static class Breach
 {
-    object? _seen;
-    public DigView[] VisibleDigs { get; private set; } = [];
-    public Cave[] VisibleCaves { get; private set; } = [];
-    public string[] HiddenPatches { get; private set; } = [];
-
-    public static bool AtWar(WorldSnapshot snapshot, int faction, int other) =>
-        snapshot.Treaties.Any(t => t.Treaty == FactionTreaty.War
-            && (t.First == faction && t.Second == other || t.Second == faction && t.First == other));
-
-    public void Clear()
-    {
-        _seen = null;
-        VisibleDigs = [];
-        VisibleCaves = [];
-        HiddenPatches = [];
-    }
-
-    public void Update(WorldSnapshot snapshot, DigLayouts layout, DigOptions? options, Func<int, bool> share)
-    {
-        int faction = snapshot.Viewer.Faction;
-        var marks = snapshot.Extra<WallMarks>();
-        var version = (layout, options, marks, snapshot.Treaties, snapshot.Coalitions, faction);
-        if (version.Equals(_seen)) return;
-        _seen = version;
-        var discovered = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var m in marks?.Marks ?? [])
-        {
-            if (m.Attacker == faction) discovered.Add(m.Defense);
-            if (m.Defender == faction) discovered.Add(m.Dig);
-        }
-        bool Show(string id, int owner) => owner < 0 || share(owner) || !AtWar(snapshot, faction, owner) || discovered.Contains(id);
-        var digs = layout.Digs.Where(d => Show(d.Id, d.Owner)).ToArray();
-        var caves = layout.Caves.Where((c, i) => options is null || i >= options.Survey.Length || options.Survey[i].Id != c.Id
-            || Show(c.Id, options.Survey[i].Owner)).ToArray();
-        var hidden = layout.Digs.Except(digs).Select(d => d.Id).Concat(layout.Caves.Except(caves).Select(c => c.Id)).ToArray();
-        if (!digs.SequenceEqual(VisibleDigs)) VisibleDigs = digs;
-        if (!caves.SequenceEqual(VisibleCaves)) VisibleCaves = caves;
-        if (!hidden.SequenceEqual(HiddenPatches)) HiddenPatches = hidden;
-    }
-
-    public bool Defend(ModContext context, ModFrame frame, Vector3? at)
+    /// The keys that seal a breach and reinforce a room.
+    public static bool Defend(ModContext context, ModFrame frame, Vector3? at)
     {
         WallWork? work = DigMode.Wall;
         DigMode.Wall = null;

@@ -43,6 +43,20 @@ static class Residents
     static readonly string[] NotInCaves = ["caravan", "lost", "escape", "solo skeleton", "invasion", "dead", "alive", "broken", "override", "diaspora", "weakened", "robot", "massive", "elder", "mega"];
     static readonly string[] TooBig = ["massive", "levi", "army"];
 
+    static readonly HashSet<string> OpenGroundRaces =
+    [
+        "3966-gamedata.base", // leviathan
+        "3985-gamedata.base", "3992-gamedata.base", "3998-gamedata.base", // bull, goat, garru
+    ];
+    static readonly HashSet<string> GrazingRaces = ["44910-rebirth.mod", "42071-small_changes_otto.mod"]; // river and swamp raptors
+
+    static readonly HashSet<string> PassingSquads =
+    [
+        "51389-rebirth.mod", "51390-rebirth.mod", // the two camps at Bugmaster's
+        "46994-rebirth.mod", // hireable bar mercenaries
+        "62658-Dialogue.mod", "42087-rebirth.mod", // traveller and skeleton searcher
+    ];
+
     const string Campfire = "16848-nodes_otto1.mod", Bed = "16845-nodes_otto1.mod", Chest = "3466-otto.mod", Torch = "5437-new_furniture_otto.mod", LargeTorch = "44905-rebirth.mod", Cage = "1783-gamedata.base",
         Boxes = "5193-TwoStorey.mod", Throne = "56107-Newwworld.mod", Barrels = "896-gamedata.base";
     static readonly string[] Tents = ["18026-small_changes_otto.mod", "2330-Cannibals.mod", "2614-Cannibals.mod"];
@@ -76,12 +90,17 @@ static class Residents
     public static (string Name, bool Animal) Name(PopulationData data, string model, int faction)
     {
         string owner = data.Db.Find(data.FactionId(faction) ?? "")?.Name ?? "Somebody";
-        if (data.Db.Find(model) is not { } crew || crew.GetReferences("squad").Count + crew.GetReferences("leader").Count > 0) return (owner, false);
-        string? animal = crew.GetReferences("animals").Concat(crew.GetReferences("animals2"))
-            .Select(a => data.Db.Find(a.TargetStringId)?.Name).FirstOrDefault(n => !string.IsNullOrEmpty(n));
+        if (data.Db.Find(model) is not { } crew) return (owner, false);
+        var template = SquadTemplate.From(crew);
+        if (HasMembers(template)) return (owner, false);
+        string? animal = template.Animals.Concat(template.Animals2)
+            .Select(a => data.Db.Find(a.Id)?.Name).FirstOrDefault(n => !string.IsNullOrEmpty(n));
         if (animal is not null && !animal.EndsWith('s')) animal += "s";
         return (animal ?? owner, animal is not null);
     }
+
+    static bool HasMembers(SquadTemplate template) => template.Leader is not null || template.Squad.Count > 0
+        || template.Squad2.Count > 0 || template.ChooseFrom.Count > 0 && Math.Max(template.NumRandomChars, template.NumRandomCharsMax) > 0;
 
     public static string FactionOf(PopulationData data, string name) => data.Factions.FirstOrDefault(f => f.Name == name)?.Id ?? "";
 
@@ -347,6 +366,7 @@ static class Residents
         var furniture = new Dictionary<string, string[]>();
         if (data.BiomeGroupAt(spot) is not { } id || data.Db.Find(id) is not { } region) return (beasts, people, furniture);
 
+        int[] players = world is null ? [] : data.PlayerFactionsOf(world);
         foreach (var nest in region.GetReferences("nests"))
         {
             if (data.Db.Find(nest.TargetStringId) is not { } place) continue;
@@ -362,25 +382,35 @@ static class Residents
         void Look(string model, string? owner)
         {
             if (data.Db.Find(model) is not { Type: FcsRecordType.SquadTemplate } crew) return;
-            string name = crew.Name.ToLowerInvariant();
+            string name = crew.BaseName.ToLowerInvariant();
+            bool original = Meitou.Data.LoadOrder.BaseFiles.Contains(crew.DefinedBy);
             string faction = crew.GetReferences("faction").Select(f => f.TargetStringId).LastOrDefault() ?? owner ?? Savages;
             int index = data.FactionIndex(faction);
             if (index < 0 || faction == FactionData.PlayerId || world is not null && data.IsPlayerFaction(world, index)) return;
             var template = SquadTemplate.From(crew);
             var role = RoleOf(data, faction);
-            if (template.IsTrader || template.Vendors.Count > 0 || role == FundamentalType.Trader
+            if (template.IsTrader || template.Vendors.Count > 0 || role == FundamentalType.Trader || PassingSquads.Contains(model)
                 || template.AiPackages.Any(p => data.Ai.Package(p.Id) is { } a && PackageClasses.Of(a.Signal) == PackageClass.WanderingTrader)) return;
-            bool members = crew.GetReferences("squad").Count + crew.GetReferences("leader").Count + crew.GetReferences("squad2").Count > 0;
-            bool hostile = world is not null && data.PlayerFactionsOf(world).Any(player => data.Relations.IsHostile(index, player));
-            if (!members)
+
+            bool hostile = players.Any(player => data.Relations.IsHostile(index, player));
+            if (!HasMembers(template))
             {
-                var animals = template.Animals.Concat(template.Animals2).Select(a => data.Db.Find(a.Id))
-                    .Where(a => a is { Type: FcsRecordType.AnimalCharacter } && CharacterAppearance.AnimalRaceId(a) is { } race
-                        && data.Db.Find(race) is { Type: FcsRecordType.Race }).ToArray();
-                if (animals.Length > 0 && !Array.Exists(TooBig, name.Contains)) beasts.Add(new(model, faction, hostile || animals.Any(a => a!.GetReferences("weapon").Count > 0) ? 3 : 1));
+                if (original && Array.Exists(TooBig, name.Contains)) return;
+                bool any = false, predator = false;
+                foreach (var link in template.Animals.Concat(template.Animals2))
+                {
+                    if (data.Db.Find(link.Id) is not { Type: FcsRecordType.AnimalCharacter } animal
+                        || CharacterAppearance.AnimalRaceId(animal) is not { } race
+                        || data.Db.Find(race) is not { Type: FcsRecordType.Race }) continue;
+                    if (OpenGroundRaces.Contains(race)) return;
+                    any = true;
+                    predator |= !GrazingRaces.Contains(race) && (hostile || animal.GetReferences("weapon").Count > 0);
+                }
+                if (any) beasts.Add(new(model, faction, predator ? 3 : 1));
             }
-            else if (!Array.Exists(NotInCaves, name.Contains) && (hostile || IsBandit(data, faction) || Major.Contains(faction)
-                || role is FundamentalType.Military or FundamentalType.Slaver or FundamentalType.Adventurer))
+            else if (faction != AncientMachines && (!original || !Array.Exists(NotInCaves, name.Contains))
+                && (hostile || IsBandit(data, faction) || Major.Contains(faction)
+                    || role is FundamentalType.Military or FundamentalType.Slaver or FundamentalType.Adventurer))
                 people.Add(new(model, faction, hostile ? 3 : 1));
         }
     }
@@ -452,16 +482,14 @@ static class Residents
     }
 
     /// The kind drawn, changed when nobody in the region could live there: with no faction or bandit it becomes a ruin or a den, with no animal it stays empty.
-    public static CaveKind FitToRegion(PopulationData? data, Vector2 spot, CaveKind kind)
+    public static CaveKind FitToRegion(World world, PopulationData data, Vector2 spot, CaveKind kind)
     {
-        if (data is null) return kind;
-        var (beasts, people, _) = OfRegion(data, spot);
-        bool bandits = people.Exists(t => Bandits.Contains(t.Faction)), majors = people.Exists(t => Major.Contains(t.Faction));
+        var (beasts, people, _) = OfRegion(data, spot, world);
         return kind switch
         {
-            CaveKind.Base when !bandits && !majors => CaveKind.Ruin,
-            CaveKind.Hideout when !bandits && !majors => beasts.Count > 0 ? CaveKind.Den : CaveKind.Empty,
-            CaveKind.Den when beasts.Count == 0 => majors || bandits ? CaveKind.Hideout : CaveKind.Empty,
+            CaveKind.Base when people.Count == 0 => CaveKind.Ruin,
+            CaveKind.Hideout when people.Count == 0 => beasts.Count > 0 ? CaveKind.Den : CaveKind.Empty,
+            CaveKind.Den when beasts.Count == 0 => people.Count > 0 ? CaveKind.Hideout : CaveKind.Empty,
             _ => kind,
         };
     }

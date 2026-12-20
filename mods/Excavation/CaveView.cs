@@ -58,10 +58,9 @@ public static class CaveView
     static TerrainHeightmap? _map;
     static FoliageBiomeMap? _biomes;
     static Dictionary<uint, BiomeTerrain>? _textures;
-    static (TerrainPatches? Game, GroundMaps? Maps, DigView[]? Digs, Cave[]? Caves, string[]? Hidden) _seen;
+    static (TerrainPatches? Game, GroundMaps? Maps, DigView[]? Digs, Cave[]? Caves) _seen;
     static DigView[] _digs = [];
     static Cave[] _caves = [];
-    static string[] _hidden = [];
     static volatile (InteriorVolume Hole, InteriorVolume InsideMask, ICavity Cavity)[] _holes = [];
     static volatile ICavity[] _tunnels = [];
     static readonly InteriorVolume Interior = new("excavation", [], 0, 0);
@@ -398,10 +397,10 @@ public static class CaveView
     static void Publish()
     {
         var game = TerrainEditLayer.Shared;
-        var now = (game.Current, game.Maps, _digs, _caves, _hidden);
+        var now = (game.Current, game.Maps, _digs, _caves);
         if (now == _seen) return;
         _seen = now;
-        var patches = BreachTerrain.Without(game.Current, _c.Id, _hidden) ?? game.Current;
+        var patches = game.Current;
         foreach (var o in _digs)
             if (!o.Downward && !o.IsRamp)
             {
@@ -490,10 +489,10 @@ public static class CaveView
     static float Original(float x, float z) => _c.Terrain.BaseHeightAt(x, z);
 
     /// Draws this frame's tunnels and caves.
-    public static void Draw(DigView[] digs, Cave[] caves, string[] hidden)
+    public static void Draw(DigView[] digs, Cave[] caves)
     {
         if (!_drawCavities) return;
-        (_digs, _caves, _hidden) = (digs, caves, hidden);
+        (_digs, _caves) = (digs, caves);
         Publish();
         (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(o => o.Tunnel is not null).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
             .. caves.Where(c => Vector2.Distance(c.Mouth, new(_eye.X, _eye.Z)) < (Drawings.ContainsKey(c.Id) ? SeeUpTo + 600 : SeeUpTo)).OrderBy(c => Vector2.DistanceSquared(c.Mouth, new(_eye.X, _eye.Z))).Select(c => (c.Id, (ICavity)c))];
