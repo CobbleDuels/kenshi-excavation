@@ -5,6 +5,7 @@ using Meitou.Data.World;
 using Meitou.Game.Host.Input;
 using Meitou.Modding;
 using Meitou.Simulation;
+using Meitou.Simulation.Construction;
 
 namespace Excavation;
 
@@ -206,7 +207,8 @@ public sealed class Excavation : IMod, IModDataPhase
         if (DigMode.Undo)
         {
             DigMode.Undo = false;
-            frame.Notify(Undo());
+            if (UndoBlocker(frame.Snapshot) is { } blocker) frame.Notify(blocker, error: true);
+            else frame.Notify(Undo());
             _target = null;
         }
 
@@ -394,6 +396,20 @@ public sealed class Excavation : IMod, IModDataPhase
         if (!_planned.Remove(dig)) _canceled.Add(dig.Id);
         _c.Enqueue(new GiveUpDig(dig.Id) { Tick = 0 });
         return dig.Started ? $"{dig.Name} canceled, what was dug stays" : $"{dig.Name} canceled";
+    }
+
+    /// Filling the rock back would bury what was built in the last dig: people end up on top of it, buildings stay where they are.
+    string? UndoBlocker(WorldSnapshot world)
+    {
+        if (All.LastOrDefault() is not { Started: true } dig) return null;
+        bool Buried(BuildingSnapshot b)
+        {
+            Vector2 p = new(b.Position.X, b.Position.Z);
+            return !b.TownBuilt && !b.Stowed && b.Carrier is null && dig.IsOpenAt(p)
+                && (dig.Downward || dig.IsRamp || b.Position.Y < dig.Floor + 30) // above a tunnel there is still the mountain to build on
+                && !All.Any(o => o != dig && o.IsOpenAt(p)) && !Array.Exists(_digWork!.Caves, c => c.InPlan(p.X, p.Y));
+        }
+        return world.Buildings.Any(Buried) ? $"Dismantle what is built in the last dig first ({dig.Name})" : null;
     }
 
     string Undo()
