@@ -51,10 +51,10 @@ public sealed class Excavation : IMod, IModDataPhase
         _c = c;
         c.AddSettings(_settings);
         _sound = new(c.Streams);
-        c.AddJobType(DigWork.DigTask, "Dig");
+        var job = DigWork.RegisterJob(c);
         var anchor = SystemAnchor.AfterPart(StandardParts.Combat);
         Net.Install(c);
-        c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain), anchor);
+        c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain, job), anchor);
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
         DigMode.Install(c);

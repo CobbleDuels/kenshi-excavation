@@ -15,7 +15,6 @@ namespace Excavation;
 /// It stays out of the game's catalog because the tutorial file only accepts the game's own numbers: without the mod, it would reset them all.
 public static class Guide
 {
-    const int Id = 900; // outside the game's numbers
     const string Title = "How to dig a base", FileName = "excavation-guide.txt";
 
     enum State { Waiting, Listed, Dismissed }
@@ -24,16 +23,31 @@ public static class Guide
     static bool _open, _keysOnly;
     static int _page;
     static long _flash;
-    static readonly FieldInfo Player = AccessTools.GetDeclaredFields(typeof(TutorialPanel)).Single(f => f.FieldType == typeof(PlayerInterface));
+    static string? _action;
+    static TutorialPanel? _panel;
+    static readonly FieldInfo? Player = Hooks.UniqueField(typeof(TutorialPanel), typeof(PlayerInterface));
+    static readonly FieldInfo? TutorialList = Hooks.UniqueField(typeof(TutorialPanel), typeof(TutorialManager));
 
     static string FilePath => DataFolder.Folder(FileName);
 
     public static void Install(ModContext c)
     {
+        if (Player is null)
+        {
+            c.Log("Disabled digging guide: tutorial player field unavailable.");
+            return;
+        }
         try { _state = Enum.TryParse(File.ReadAllText(FilePath), out State e) ? e : State.Listed; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _state = State.Waiting; }
-        c.Harmony.Patch(AccessTools.Method(typeof(TutorialPanel), nameof(TutorialPanel.AddTutorialPanel)), postfix: new(typeof(Guide), nameof(Draw)));
-        c.Harmony.Patch(AccessTools.Method(typeof(TutorialPanel), nameof(TutorialPanel.TutorialAction)), prefix: new(typeof(Guide), nameof(Clicked)));
+        if (TutorialList is null) c.Log("Disabled the digging guide's tutorial list entry: tutorial manager field unavailable.");
+        if (Hooks.Patch(c, typeof(TutorialPanel), nameof(TutorialPanel.AddTutorialPanel), postfix: new(typeof(Guide), nameof(Draw))))
+            c.AddUi(new Actions());
+    }
+
+    sealed class Actions : IUiExtension
+    {
+        public string Id => "excavation-guide";
+        public void Register(UiRegistration registration) => _action = registration.RegisterAction("page", ctx => Clicked(ctx.Argument));
     }
 
     static void ChangeState(State next)
@@ -83,22 +97,30 @@ public static class Guide
 
     static void Draw(TutorialPanel __instance, List<UiControl> controls)
     {
-        var player = (PlayerInterface)Player.GetValue(__instance)!;
-        if (__instance.TutorialLineLayout is null || __instance.TutorialPanelLayout is not { } layout || !player.Viewer.Exists || player.CharacterEditor.EditorOpen) return;
+        var player = (PlayerInterface)Player!.GetValue(__instance)!;
+        if (_action is null || __instance.TutorialLineLayout is null || __instance.TutorialPanelLayout is not { } layout || !player.Viewer.Exists || player.CharacterEditor.EditorOpen) return;
+        _panel = __instance;
         if (__instance.TutorialShown is not null) _open = false;
 
-        if (_state == State.Listed && __instance._tutorials is { Enabled: true } list)
+        if (_state == State.Listed && TutorialList?.GetValue(__instance) is TutorialManager { Enabled: true } list)
         {
             float tallness = MathF.Round(TutorialPanel.TutorialLineHeight * player.UiScale), wide = MathF.Round(player.Width * TutorialPanel.TutorialListWidth);
             float y = player.Height * TutorialPanel.TutorialListHeight - (list.Active.Count + 1) * tallness;
-            controls.AddRange(__instance.TutorialLine(new(Id, Title, wide, tallness, y, player.UiScale, __instance.TutorialLineLayout, player.UiResources.Layers, Loc.Language)));
+            var line = __instance.TutorialLine(new(0, Title, wide, tallness, y, player.UiScale, __instance.TutorialLineLayout, player.UiResources.Layers, Loc.Language));
+            foreach (var control in line)
+                controls.Add(control with
+                {
+                    Name = control.Name.Replace("tutorial-0-", "tutorial-excavation-", StringComparison.Ordinal),
+                    Action = control.Action == "meitou:tutorial" ? _action : control.Action,
+                    Argument = control.Action == "meitou:tutorial" ? control.Argument.Split(':')[0] : control.Argument,
+                });
             if (_flash == 0)
             {
                 _flash = Environment.TickCount64;
                 player.InterfaceSounds.Sound("Thing_Complete");
             }
             float glow = 1 - (Environment.TickCount64 - _flash) / 1000f;
-            if (glow > 0) controls.Add(new($"tutorial-{Id}-flash", "Widget", new UiRect(0, y, wide, tallness), "", "", "", true, new Dictionary<string, string>(), new Vector4(1, 1, 1, glow), Pickable: false));
+            if (glow > 0) controls.Add(new("tutorial-excavation-flash", "Widget", new UiRect(0, y, wide, tallness), "", "", "", true, new Dictionary<string, string>(), new Vector4(1, 1, 1, glow), Pickable: false));
         }
 
         if (!_open) return;
@@ -117,22 +139,21 @@ public static class Guide
         {
             string? button = c.Name switch { "NextTutorialButton" => "next", "PrevTutorialButton" => "prev", "DismissButton" => "dismiss", _ => null };
             if (button is null && c.Action.StartsWith("mygui:close", StringComparison.Ordinal)) button = "hide";
-            var control = c with { Name = c.Name.Length > 0 ? "tutorial-window-" + c.Name : c.Name };
-            if (button is not null) control = control with { Action = "meitou:tutorial", Argument = button };
+            var control = c with { Name = c.Name.Length > 0 ? "tutorial-excavation-window-" + c.Name : c.Name };
+            if (button is not null) control = control with { Action = _action, Argument = button };
             else if (c.Name == "Root") control = control with { Pickable = false };
             controls.Add(control);
         }
     }
 
-    static bool Clicked(TutorialPanel __instance, string argument)
+    static void Clicked(string argument)
     {
-        bool ours = argument.EndsWith($":{Id}", StringComparison.Ordinal);
-        if (!ours && (!_open || argument.Contains(':'))) return true; // the game's own
-        ((PlayerInterface)Player.GetValue(__instance)!).InterfaceSounds.Sound("General_Click");
-        switch (ours ? argument[..argument.IndexOf(':')] : argument)
+        if (_panel is not { } panel || Player?.GetValue(panel) is not PlayerInterface player) return;
+        player.InterfaceSounds.Sound("General_Click");
+        switch (argument)
         {
             case "open":
-                __instance.TutorialShown = null;
+                panel.TutorialShown = null;
                 (_open, _keysOnly, _page) = (true, false, 0);
                 break;
             case "next" when _page < Pages().Length - 1: _page++; break;
@@ -144,7 +165,6 @@ public static class Guide
                 ChangeState(State.Dismissed);
                 break;
         }
-        return false;
     }
 
     #endregion

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Meitou.Data.Gameplay;
 using Meitou.Game.Ui;
 using Meitou.Simulation;
 using Meitou.Simulation.Ai;
@@ -23,6 +24,7 @@ static class CaveLife
         var close = factions.Where(f => f.Value.Exists(p => Distance(p, c.Mouth) < Nearby || Inside(c, p))).Select(f => f.Key).ToArray();
         var within = factions.Where(f => f.Value.Exists(p => Inside(c, p))).Select(f => f.Key).ToArray();
         bool near = close.Length > 0, inside = within.Length > 0;
+        if (inside || people.Exists(p => Distance(p, c.Mouth) < 450)) Residents.LeaveLoot(world, c, data, mod);
         void Witnesses(string line)
         {
             foreach (int faction in close) notify(faction, line);
@@ -201,8 +203,10 @@ static class CaveLife
         foreach (var s in data.Sites)
         {
             int holder = data.FactionOfSite(s.Index);
-            if (holder < 0 || data.IsPlayerFaction(world, holder) || !Residents.HasTowns(data.FactionId(holder) ?? "") || s.Town.Name.Length == 0) continue;
+            if (holder < 0 || data.IsPlayerFaction(world, holder) || s.Town.Type is not (TownType.Town or TownType.Village) || s.Town.Name.Length == 0) continue;
             float far = Vector2.Distance(new(s.Position.X, s.Position.Z), from);
+            if (far >= TownRange) continue;
+            if (Residents.PrefersTown(data.FactionId(holder) ?? "")) far *= 0.9f;
             if (far < best.Far) best = (s, far);
         }
         return best.Site;

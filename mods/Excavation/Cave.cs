@@ -47,6 +47,9 @@ public sealed class Cave : ICavity
     public int Waves;
     public bool Furnished; // already has the residents' furniture
     public bool Accessible; // already checked that people can get in
+    internal bool LegacyFurniture;
+    internal readonly List<string> Furniture = [];
+    internal int? LootWave;
     public readonly Passage Passage = new();
     public int EmptyChecks; // checks in a row with nobody standing
 
@@ -403,6 +406,10 @@ public sealed class Cave : ICavity
         w.Write(Owner); w.Write(ClearedFaction);
         w.Write(Known.Count);
         foreach (var (faction, seen) in Known) { w.Write(faction); w.Write(seen); }
+        w.Write(LegacyFurniture);
+        w.Write(Furniture.Count);
+        foreach (string site in Furniture) w.Write(site);
+        w.Write(LootWave ?? -1);
     }
 
     public static Cave Read(BinaryReader r, int version)
@@ -431,6 +438,13 @@ public sealed class Cave : ICavity
             cave.Owner = r.ReadInt32();
             cave.ClearedFaction = r.ReadInt32();
             for (int n = r.ReadInt32(); n > 0; n--) cave.Known.Add(r.ReadInt32(), r.ReadString());
+        }
+        cave.LegacyFurniture = version < 8 ? cave.Furnished : r.ReadBoolean();
+        if (version >= 8)
+        {
+            for (int n = r.ReadInt32(); n > 0; n--) cave.Furniture.Add(r.ReadString());
+            int wave = r.ReadInt32();
+            if (wave >= 0) cave.LootWave = wave;
         }
         return cave;
 

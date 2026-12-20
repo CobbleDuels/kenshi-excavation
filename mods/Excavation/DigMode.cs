@@ -16,7 +16,7 @@ public enum Tool { Enter, Down, Ramp }
 public static class DigMode
 {
     const string Panel = "dig-bar";
-    const float Width = 660, Height = 158;
+    const float Width = 660, Height = 190;
 
     public static bool Active { get; private set; }
     public static Tool Tool { get; private set; }
@@ -36,7 +36,8 @@ public static class DigMode
 
     static ModKeyAction _key = null!;
     static ModHudHost.ModDock? _dock;
-    static readonly FieldInfo Canvas = AccessTools.GetDeclaredFields(typeof(ModKitCanvasAdapter)).Single(f => f.FieldType == typeof(KitCanvas));
+    static bool _confirmCleanup;
+    static readonly FieldInfo? Canvas = Hooks.UniqueField(typeof(ModKitCanvasAdapter), typeof(KitCanvas));
 
     public static void Install(ModContext c)
     {
@@ -45,11 +46,15 @@ public static class DigMode
         {
             if (ui.Button("dig", r, $"Dig [{KeyName}]", Active, tooltip: "Dig bases, tunnels and pits into the land")) Toggle();
         });
-        c.MeitouUi.AddHudDock(Panel, new MeitouDockOptions("Digging", Width, Height, HudAnchor.BottomCenter, 0, -172), Draw);
-        c.Harmony.Patch(AccessTools.Method(typeof(ModHudHost), nameof(ModHudHost.DrawDocks)), prefix: new(typeof(DigMode), nameof(ShowPanel)));
-        c.Harmony.Patch(AccessTools.Method(typeof(Meitou.Game.Building.BuildMode), "BuildClick"), prefix: new(typeof(DigMode), nameof(OnBuildClick)));
-        c.Harmony.Patch(AccessTools.Method(typeof(PlayerInterface), nameof(PlayerInterface.UiKey)), prefix: new(typeof(DigMode), nameof(OnKey)));
-        c.Harmony.Patch(AccessTools.Method(typeof(PlayerInterface), nameof(PlayerInterface.UiScroll)), prefix: new(typeof(DigMode), nameof(OnWheel)));
+        if (Canvas is null) c.Log("Disabled Dig panel: HUD canvas field unavailable.");
+        else
+        {
+            c.MeitouUi.AddHudDock(Panel, new MeitouDockOptions("Digging", Width, Height, HudAnchor.BottomCenter, 0, -172), Draw);
+            Hooks.Patch(c, typeof(ModHudHost), nameof(ModHudHost.DrawDocks), prefix: new(typeof(DigMode), nameof(ShowPanel)));
+        }
+        Hooks.Patch(c, typeof(Meitou.Game.Building.BuildMode), "BuildClick", prefix: new(typeof(DigMode), nameof(OnBuildClick)));
+        Hooks.Patch(c, typeof(PlayerInterface), nameof(PlayerInterface.UiKey), prefix: new(typeof(DigMode), nameof(OnKey)));
+        Hooks.Patch(c, typeof(PlayerInterface), nameof(PlayerInterface.UiScroll), prefix: new(typeof(DigMode), nameof(OnWheel)));
     }
 
     public static string KeyName => _key.Keys is [var k, ..] ? k.ToString() : "-";
@@ -59,6 +64,7 @@ public static class DigMode
     public static void SetActive(bool active)
     {
         Active = active;
+        if (!active) _confirmCleanup = false;
         if (active) Guide.Introduce();
         Clicked = Undo = Cancel = Send = OverFriend = false;
     }
@@ -118,7 +124,7 @@ public static class DigMode
     static void Draw(MeitouHudContext ctx, IMeitouCanvas ui)
     {
         if (_dock is not { LastBounds: var b }) return;
-        var canvas = (KitCanvas)Canvas.GetValue(ui)!;
+        if (Canvas?.GetValue(ui) is not KitCanvas canvas) return;
         var colors = ui.Tokens;
         float s = ui.Scale;
         UiRect R(float x, float y, float w, float h) => new(b.X + x * s, b.Y + y * s, w * s, h * s);
@@ -162,6 +168,21 @@ public static class DigMode
         }
         else ui.Text(Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
             : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.", b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+
+        if (ctx.Snapshot.Viewer is not { SeatId: 0, Faction: >= 0 }) return;
+        if (!_confirmCleanup)
+        {
+            if (ui.Button("cleanup", R(12, 157, 166, 24), "Prepare to uninstall",
+                tooltip: "Close natural caves before disabling Excavation. Your own digs stay.")) _confirmCleanup = true;
+            return;
+        }
+        ui.Text("Close natural caves? Your own digs stay. Save afterward.", b.X + 12 * s, b.Y + 161 * s, 12, colors.PaperLight);
+        if (ui.Button("confirm-cleanup", R(456, 157, 105, 24), "Close caves"))
+        {
+            _confirmCleanup = false;
+            ctx.Enqueue(new CleanCaves { Tick = 0 });
+        }
+        if (ui.Button("cancel-cleanup", R(568, 157, 80, 24), "Cancel")) _confirmCleanup = false;
     }
 
     /// Game hours, short.
