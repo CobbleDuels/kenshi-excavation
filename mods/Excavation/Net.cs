@@ -1,0 +1,263 @@
+using System.Numerics;
+using Meitou.Data.World;
+using Meitou.Modding;
+using Meitou.Simulation;
+using Meitou.Simulation.Network;
+
+namespace Excavation;
+
+public sealed record PlanDig(Tool Tool, byte Shape, byte Scale, Vector2 Point, CharacterId From, string? Neighbor = null) : SimCommand, IPausedCommand;
+public sealed record OrderDig(IReadOnlyList<CharacterId> Who, string? Target = null) : SimCommand, IPausedCommand;
+public sealed record GiveUpDig(string Id) : SimCommand, IPausedCommand;
+public sealed record CancelDig : SimCommand, IPausedCommand;
+
+static class Net
+{
+    internal const int MaxDigs = 1000, MaxPeople = 256;
+    const int MaxCaves = 1024, MaxFactions = 4096;
+
+    internal static void Install(ModContext c)
+    {
+        c.RegisterCommand("plan", PlanCodec, (world, order) => Valid(order) && DigWork.Seat(world, order) is not null);
+        c.RegisterCommand("order", OrderCodec, (world, order) => Valid(order) && DigWork.CanOrder(world, order));
+        c.RegisterCommand("give-up", GiveUpCodec, (world, order) => ValidId(order.Id) && DigWork.Seat(world, order) is not null);
+        c.RegisterCommand("undo", UndoCodec, (world, order) => DigWork.Seat(world, order) is not null);
+        c.RegisterSnapshotExtra("layouts", LayoutCodec);
+        c.RegisterSnapshotExtra("activity", ActivityCodec);
+        c.RegisterSnapshotExtra("settings", OptionsCodec);
+    }
+
+    internal static bool Valid(PlanDig order) => order.Tool is Tool.Enter or Tool.Down or Tool.Ramp
+        && order.Shape < Shape.All.Length && order.Scale is >= 2 and <= 10 && Planner.InWorld(order.Point)
+        && (order.Neighbor is null || order.Tool != Tool.Ramp && ValidId(order.Neighbor))
+        && (order.From == CharacterId.None || ValidCharacter(order.From));
+
+    internal static bool Valid(OrderDig order) => order.Who.Count is > 0 and <= MaxPeople
+        && order.Who.All(ValidCharacter) && (order.Target is null || ValidId(order.Target));
+
+    internal static int Number(string id) => int.TryParse(id, System.Globalization.NumberStyles.None,
+        System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : 0;
+
+    internal static bool ValidId(string id) => id.Length is >= 1 and <= 10 && Number(id) > 0;
+    static bool ValidCharacter(CharacterId id) => id.Slot >= 0 && id.Generation >= 0;
+
+    internal static readonly ICommandCodec<PlanDig> PlanCodec = new Command<PlanDig>((w, c) =>
+    {
+        w.Write((byte)c.Tool); w.Write(c.Shape); w.Write(c.Scale); Vector(w, c.Point); Character(w, c.From); w.Write(c.Neighbor ?? "");
+    }, (r, tick) =>
+    {
+        var order = new PlanDig((Tool)r.ReadByte(), r.ReadByte(), r.ReadByte(), Vector(r), Character(r), OptionalId(r)) { Tick = tick };
+        return Valid(order) ? order : throw new InvalidDataException("Invalid excavation plan");
+    });
+
+    internal static readonly ICommandCodec<OrderDig> OrderCodec = new Command<OrderDig>((w, c) =>
+    {
+        w.Write((ushort)c.Who.Count);
+        foreach (var id in c.Who) Character(w, id);
+        w.Write(c.Target ?? "");
+    }, (r, tick) =>
+    {
+        var who = new CharacterId[Count(r, MaxPeople)];
+        for (int i = 0; i < who.Length; i++) who[i] = Character(r);
+        var order = new OrderDig(who, OptionalId(r)) { Tick = tick };
+        return Valid(order) ? order : throw new InvalidDataException("Invalid excavation workers");
+    });
+
+    internal static readonly ICommandCodec<GiveUpDig> GiveUpCodec = new Command<GiveUpDig>((w, c) => w.Write(c.Id),
+        (r, tick) => new GiveUpDig(OptionalId(r) ?? throw new InvalidDataException("Missing excavation id")) { Tick = tick });
+    internal static readonly ICommandCodec<CancelDig> UndoCodec = new Command<CancelDig>((_, _) => { }, (_, tick) => new() { Tick = tick });
+
+    sealed class Command<T>(Action<BinaryWriter, T> write, Func<BinaryReader, long, T> read) : ICommandCodec<T> where T : SimCommand
+    {
+        public void Write(BinaryWriter w, T command) => write(w, command);
+        public T Read(BinaryReader r, long tick)
+        {
+            try
+            {
+                var command = read(r, tick);
+                return r.BaseStream.Position == r.BaseStream.Length ? command : null!;
+            }
+            catch (Exception e) when (e is InvalidDataException or EndOfStreamException)
+            {
+                // Unreadable requests are rejected by ModCommands without reporting a mod fault.
+                return null!;
+            }
+        }
+    }
+
+    sealed class Extra<T>(Action<BinaryWriter, T> write, Func<BinaryReader, T> read) : ISnapshotExtraCodec<T> where T : class
+    {
+        public void Write(BinaryWriter w, T extra) => write(w, extra);
+        public T Read(BinaryReader r) => read(r);
+    }
+
+    internal static readonly ISnapshotExtraCodec<DigLayouts> LayoutCodec = new Extra<DigLayouts>((w, value) =>
+    {
+        w.Write((ushort)value.Digs.Length);
+        foreach (var d in value.Digs) WriteLayout(w, d);
+        w.Write((ushort)value.Caves.Length);
+        foreach (var c in value.Caves) WriteCave(w, c);
+    }, r =>
+    {
+        var digs = new DigView[Count(r, MaxDigs)];
+        for (int i = 0; i < digs.Length; i++) digs[i] = ReadLayout(r);
+        var caves = new Cave[Count(r, MaxCaves)];
+        for (int i = 0; i < caves.Length; i++) caves[i] = ReadCave(r);
+        return new(digs, caves);
+    });
+
+    internal static readonly ISnapshotExtraCodec<DigActivity> ActivityCodec = new Extra<DigActivity>((w, value) =>
+    {
+        w.Write((ushort)value.Progress.Count);
+        foreach (var (id, p) in value.Progress)
+        {
+            w.Write(id); w.Write(p.Volume); w.Write(p.Done); w.Write(p.Pace); w.Write((ushort)p.People); w.Write(p.Ordered);
+        }
+        w.Write((ushort)value.Workers.Count);
+        foreach (var (id, worker) in value.Workers)
+        {
+            Character(w, id); w.Write(worker.Dig); Point(w, worker.At);
+        }
+        w.Write((ushort)value.Residents.Count);
+        foreach (var (squad, cave) in value.Residents) { w.Write(squad); w.Write(cave); }
+        w.Write((ushort)value.Diggers.Length);
+        foreach (int faction in value.Diggers) w.Write(faction);
+    }, r =>
+    {
+        var progress = new Dictionary<string, DigProgress>();
+        for (int n = Count(r, MaxDigs); n > 0; n--) progress.Add(r.ReadString(), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadUInt16(), r.ReadBoolean()));
+        var workers = new Dictionary<CharacterId, DigSound.Worker>();
+        for (int n = Count(r, ushort.MaxValue); n > 0; n--) workers.Add(Character(r), new(r.ReadString(), Point(r)));
+        var residents = new Dictionary<int, string>();
+        for (int n = Count(r, ushort.MaxValue); n > 0; n--) residents.Add(r.ReadInt32(), r.ReadString());
+        var diggers = new int[Count(r, MaxFactions)];
+        for (int i = 0; i < diggers.Length; i++) diggers[i] = r.ReadInt32();
+        return new(progress, workers, residents, diggers);
+    });
+
+    internal static readonly ISnapshotExtraCodec<DigOptions> OptionsCodec = new Extra<DigOptions>((w, value) =>
+    {
+        w.Write(value.Speed); w.Write(value.Hunger); w.Write(value.Wear); w.Write(value.Retake); w.Write(value.Sound);
+        w.Write((ushort)value.Survey.Length);
+        foreach (var cave in value.Survey)
+        {
+            w.Write(cave.Id); w.Write(cave.Owner);
+            w.Write((ushort)cave.Known.Count);
+            foreach (var (faction, known) in cave.Known) { w.Write(faction); w.Write(known); }
+        }
+    }, r =>
+    {
+        float speed = r.ReadSingle(), hunger = r.ReadSingle(), wear = r.ReadSingle(), retake = r.ReadSingle(), sound = r.ReadSingle();
+        var survey = new CaveKnowledge[Count(r, MaxCaves)];
+        for (int i = 0; i < survey.Length; i++)
+        {
+            string id = r.ReadString();
+            int owner = r.ReadInt32();
+            var known = new Dictionary<int, string>();
+            for (int n = Count(r, MaxFactions); n > 0; n--) known.Add(r.ReadInt32(), r.ReadString());
+            survey[i] = new(id, owner, known);
+        }
+        return new(speed, hunger, wear, retake, sound, survey);
+    });
+
+    static void WriteLayout(BinaryWriter w, DigView d)
+    {
+        w.Write(d.Id); w.Write(d.Owner); w.Write(d.Planner ?? "");
+        var p = d.Plan;
+        w.Write((sbyte)Array.FindIndex(Shape.All, f => f.Name == p.Shape.Name));
+        w.Write(d.IsRamp ? p.Shape.End : p.Shape.Scale);
+        Vector(w, p.Origin); Vector(w, p.Forward);
+        w.Write(p.Setback); w.Write(p.Link); w.Write(d.Floor); w.Write(d.Rise); w.Write(d.Top); w.Write(d.Advance);
+        w.Write((byte)((d.Downward ? 1 : 0) | (d.Started ? 2 : 0) | (d.Finished ? 4 : 0) | (d.TunnelEnd is not null ? 8 : 0)));
+        if (d.TunnelEnd is { } end) w.Write(end);
+        w.Write((ushort)d.Column); w.Write((ushort)d.Row); w.Write((ushort)d.Columns); w.Write((ushort)d.Rows);
+        Mask(w, d.Open); Mask(w, d.Mouth);
+    }
+
+    static DigView ReadLayout(BinaryReader r)
+    {
+        string id = r.ReadString();
+        int owner = r.ReadInt32();
+        string planner = r.ReadString();
+        int index = r.ReadSByte();
+        float size = r.ReadSingle();
+        var shape = index == -1 ? Shape.Ramp(size) : Shape.All[index].Scaled(size);
+        var plan = new Plan(shape, Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle());
+        float floor = r.ReadSingle(), rise = r.ReadSingle(), top = r.ReadSingle(), advance = r.ReadSingle();
+        byte flags = r.ReadByte();
+        float? end = (flags & 8) != 0 ? r.ReadSingle() : null;
+        int col = r.ReadUInt16(), row = r.ReadUInt16(), cols = Count(r, TerrainPatch.MaxSide), rows = Count(r, TerrainPatch.MaxSide);
+        int bytes = (cols * rows + 7) / 8;
+        return new(id, owner, planner.Length == 0 ? null : planner, plan, floor, rise, top, (flags & 1) != 0,
+            (flags & 2) != 0, (flags & 4) != 0, advance, end, col, row, cols, rows, Mask(r, bytes), Mask(r, bytes));
+    }
+
+    static void WriteCave(BinaryWriter w, Cave c)
+    {
+        w.Write(c.Id); w.Write(c.Seed); w.Write((byte)c.Kind); Vector(w, c.Mouth); Vector(w, c.Forward); w.Write(c.Setback);
+        w.Write((ushort)c.Segments.Length);
+        foreach (var s in c.Segments)
+        {
+            Vector(w, s.A); Vector(w, s.B);
+            w.Write(s.FloorA); w.Write(s.FloorB); w.Write(s.WidthA); w.Write(s.WidthB); w.Write(s.HeightA); w.Write(s.HeightB);
+        }
+    }
+
+    static Cave ReadCave(BinaryReader r)
+    {
+        string id = r.ReadString();
+        int seed = r.ReadInt32();
+        var kind = (CaveKind)r.ReadByte();
+        var mouth = Vector(r);
+        var forward = Vector(r);
+        float setback = r.ReadSingle();
+        var segments = new Segment[Count(r, 1024)];
+        if (segments.Length == 0) throw new InvalidDataException("Empty excavation cave");
+        for (int i = 0; i < segments.Length; i++)
+            segments[i] = new(Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+        return new(id, seed, segments, mouth, forward, setback) { Kind = kind };
+    }
+
+    static void Mask(BinaryWriter w, ReadOnlyMemory<byte> mask)
+    {
+        w.Write(!mask.IsEmpty);
+        if (!mask.IsEmpty) w.Write(mask.Span);
+    }
+
+    static byte[] Mask(BinaryReader r, int bytes)
+    {
+        if (!r.ReadBoolean()) return [];
+        var mask = r.ReadBytes(bytes);
+        return mask.Length == bytes ? mask : throw new EndOfStreamException();
+    }
+
+    static int Count(BinaryReader r, int max)
+    {
+        int n = r.ReadUInt16();
+        return n <= max ? n : throw new InvalidDataException("Excavation count is too large");
+    }
+
+    static string? OptionalId(BinaryReader r)
+    {
+        // The command writes only ASCII digits (max ten), so its string prefix is a single byte.
+        int size = r.ReadByte();
+        if (size == 0) return null;
+        if (size > 10) throw new InvalidDataException("Invalid excavation id length");
+        Span<char> digits = stackalloc char[size];
+        for (int i = 0; i < size; i++)
+        {
+            byte digit = r.ReadByte();
+            if (digit is < (byte)'0' or > (byte)'9') throw new InvalidDataException("Invalid excavation id");
+            digits[i] = (char)digit;
+        }
+        string id = new(digits);
+        return ValidId(id) ? id : throw new InvalidDataException("Invalid excavation id");
+    }
+
+    static void Character(BinaryWriter w, CharacterId id) { w.Write(id.Slot); w.Write(id.Generation); }
+    static CharacterId Character(BinaryReader r) => new(r.ReadInt32(), r.ReadInt32());
+    static void Vector(BinaryWriter w, Vector2 p) { w.Write(p.X); w.Write(p.Y); }
+    static Vector2 Vector(BinaryReader r) => new(r.ReadSingle(), r.ReadSingle());
+    static void Point(BinaryWriter w, Vector3 p) { w.Write(p.X); w.Write(p.Y); w.Write(p.Z); }
+    static Vector3 Point(BinaryReader r) => new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+}

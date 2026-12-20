@@ -28,9 +28,9 @@ static class Shelter
     public static bool Covered(Vector3 p)
     {
         if (_digWork() is not { } t) return false;
-        foreach (var c in t.Caves)
+        foreach (var c in t.PublishedCaves)
             if (Vector2.DistanceSquared(new(p.X, p.Z), new(c.Origin.X, c.Origin.Z)) < c.Reach * c.Reach && c.Inward(p.X, p.Z) > c.Setback && c.InPlan(p.X, p.Z)) return true;
-        foreach (var o in t.Visible)
+        foreach (var o in t.PublishedDigs)
             if (!o.Downward && !o.IsRamp && Vector2.Distance(new(p.X, p.Z), o.Plan.Origin) < o.Plan.Shape.Reach * 2 + 100 && o.IsOpenAt(new(p.X, p.Z))) return true;
         return false;
     }

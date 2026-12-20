@@ -1,0 +1,121 @@
+using System.Numerics;
+using Meitou.Data.World;
+using Meitou.Simulation;
+
+namespace Excavation;
+
+/// The excavation visible at one tick. The open and entrance masks share the terrain sample grid.
+public sealed record DigView(string Id, int Owner, string? Planner, Plan Plan, float Floor, float Rise, float Top,
+    bool Downward, bool Started, bool Finished, float Advance, float? TunnelEnd,
+    int Column, int Row, int Columns, int Rows, ReadOnlyMemory<byte> Open, ReadOnlyMemory<byte> Mouth)
+{
+    public bool IsRamp => Plan.Shape.Name == Shape.RampName;
+    public string Name => Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
+    public Tunnel? Tunnel => TunnelEnd is { } end ? new(Plan, Floor, end) : null;
+
+    public bool Covers(Vector2 map, float clearance) => Dig.Covers(Plan, map, clearance);
+
+    public bool IsOpenAt(Vector2 p)
+    {
+        var (x, z) = WorldLayout.ToSample(p.X, p.Y);
+        int column = (int)Math.Round(x) - Column, row = (int)Math.Round(z) - Row;
+        return !Open.IsEmpty && column >= 0 && row >= 0 && column < Columns && row < Rows && Has(Open.Span, row * Columns + column);
+    }
+
+    public bool IsOpenInBox(Vector2 min, Vector2 max)
+    {
+        if (Open.IsEmpty) return false;
+        var a = WorldLayout.ToSample(min.X, min.Y);
+        var b = WorldLayout.ToSample(max.X, max.Y);
+        for (int row = Math.Max(0, (int)Math.Ceiling(Math.Min(a.Item2, b.Item2)) - Row); row <= Math.Min(Rows - 1, (int)Math.Floor(Math.Max(a.Item2, b.Item2)) - Row); row++)
+            for (int col = Math.Max(0, (int)Math.Ceiling(Math.Min(a.Item1, b.Item1)) - Column); col <= Math.Min(Columns - 1, (int)Math.Floor(Math.Max(a.Item1, b.Item1)) - Column); col++)
+                if (Has(Open.Span, row * Columns + col)) return true;
+        return false;
+    }
+
+    internal TerrainPatch? Entrance()
+    {
+        if (Mouth.IsEmpty) return null;
+        var raw = new ushort[Columns * Rows];
+        Array.Fill(raw, WorldLayout.HeightToRaw(Floor));
+        var marks = new bool[raw.Length];
+        for (int i = 0; i < marks.Length; i++) marks[i] = Has(Mouth.Span, i);
+        return new(Id, Column, Row, Columns, Rows, raw, marks);
+    }
+
+    static bool Has(ReadOnlySpan<byte> bits, int i) => (bits[i / 8] & (1 << (i % 8))) != 0;
+}
+
+sealed record DigLayouts(DigView[] Digs, Cave[] Caves);
+readonly record struct DigProgress(float Volume, float Done, float Pace, int People, bool Ordered)
+{
+    internal float Fraction => Volume <= 0 ? 1 : Math.Clamp(Done / Volume, 0, 1);
+}
+
+sealed record DigActivity(IReadOnlyDictionary<string, DigProgress> Progress, IReadOnlyDictionary<CharacterId, DigSound.Worker> Workers,
+    IReadOnlyDictionary<int, string> Residents, int[] Diggers);
+
+sealed record CaveKnowledge(string Id, int Owner, IReadOnlyDictionary<int, string> Known);
+sealed record DigOptions(float Speed, float Hunger, float Wear, float Retake, float Sound, CaveKnowledge[] Survey);
+
+public sealed partial class DigWork
+{
+    volatile DigLayouts? _layouts;
+    Cave[]? _publishedCaves;
+    DigActivity? _activity;
+    DigOptions? _options;
+    bool _activityChanged = true;
+
+    internal DigView[] PublishedDigs => _layouts?.Digs ?? [];
+    internal Cave[] PublishedCaves => _layouts?.Caves ?? [];
+
+    public object Publish(World world)
+    {
+        Migrate(world);
+        var digs = _digs.Select(o => o.View()).ToArray();
+        bool cavesChanged = !ReferenceEquals(_publishedCaves, Caves);
+        if (_layouts is not { } old || cavesChanged || !digs.SequenceEqual(old.Digs))
+        {
+            var caves = cavesChanged ? Caves.Select(c => new Cave(c.Id, c.Seed, c.Segments, c.Mouth, c.Forward, c.Setback) { Kind = c.Kind }).ToArray() : _layouts?.Caves ?? [];
+            _layouts = new(digs, caves);
+            _publishedCaves = Caves;
+        }
+        return _layouts!;
+    }
+
+    internal DigActivity Activity(World world)
+    {
+        if (!_activityChanged && _activity is not null && world.Tick % 4 != 0) return _activity;
+        _activityChanged = false;
+        var progress = _digs.Where(d => !d.Finished).ToDictionary(d => d.Id, d => new DigProgress(d.Volume, d.Done, d.Pace, d.People, d.Ordered));
+        var residents = new Dictionary<int, string>();
+        foreach (var cave in Caves)
+            foreach (var group in cave.Groups)
+                if (group.Squad >= 0) residents[group.Squad] = cave.Id;
+        var diggers = _diggers.Order().ToArray();
+        if (_activity is not { } old || !progress.SequenceEqual(old.Progress) || !_workers.SequenceEqual(old.Workers)
+            || !residents.SequenceEqual(old.Residents) || !diggers.SequenceEqual(old.Diggers))
+            _activity = new(progress, _workers, residents, diggers);
+        return _activity;
+    }
+
+    internal DigOptions Options()
+    {
+        if (_options is not { } old || old.Speed != settings.Speed || old.Hunger != settings.Hunger || old.Wear != settings.Wear
+            || old.Retake != settings.Retake || old.Sound != settings.Sound || old.Survey.Length != Caves.Length
+            || Caves.Where((c, i) => c.Id != old.Survey[i].Id || c.Owner != old.Survey[i].Owner || !c.Known.SequenceEqual(old.Survey[i].Known)).Any())
+            _options = new(settings.Speed, settings.Hunger, settings.Wear, settings.Retake, settings.Sound,
+                [.. Caves.Select(c => new CaveKnowledge(c.Id, c.Owner, new SortedDictionary<int, string>(c.Known)))]);
+        return _options;
+    }
+}
+
+sealed class DigActivitySource : ISnapshotSource
+{
+    public object? Publish(World world) => world.SystemOf<DigWork>()?.Activity(world);
+}
+
+sealed class DigOptionsSource : ISnapshotSource
+{
+    public object? Publish(World world) => world.SystemOf<DigWork>()?.Options();
+}

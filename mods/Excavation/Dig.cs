@@ -21,8 +21,11 @@ public sealed class Dig
 {
     const float Step = 36; // each bite takes 2 x 2 terrain points
     const float LayerHeight = 10; // steps of 10 by 18 units (29 degrees): diggers can still walk between layers
+    const float MaxNewPitDepth = 180;
 
-    public string Id { get; private init; } = "";
+    public string Id { get; internal set; } = "";
+    internal int Owner { get; set; } = -1;
+    internal string? Planner { get; set; }
     public Plan Plan { get; private set; }
     public bool Downward { get; private init; }
     public float Volume { get; private set; } // m³ of the whole dig, minus what came from the neighbor
@@ -69,7 +72,11 @@ public sealed class Dig
     public bool Finished => _givenUp || Array.TrueForAll(_bites, m => m.Open);
     volatile bool _givenUp; // the player gave up on the rest; what is already open stays open
     public bool Started => Array.Exists(_bites, m => m.Open && !m.Inherited);
-    public void GiveUp() => _givenUp = true;
+    public void GiveUp()
+    {
+        _givenUp = true;
+        _view = null;
+    }
 
     /// null when there is nothing to take out.
     public static Dig? Create(string id, Plan plan, float floor, bool downward, Func<int, int, int, int, ushort[]> read, float rise = 0)
@@ -86,7 +93,7 @@ public sealed class Dig
         var o = new Dig { Id = id, Plan = plan, Downward = downward };
         (o._column, o._row, o._columns, o._rows, o._floor, o._rise) = (column, row, columns, rows, floor, rise);
         o._ground = read(column, row, columns, rows);
-        o.SplitIntoBites();
+        o.SplitIntoBites(newPlan: true);
         return o.Volume < 1 ? null : o;
     }
 
@@ -114,7 +121,7 @@ public sealed class Dig
     }
 
     /// Splits the soil into bites: each point goes to the closest center of a honeycomb grid.
-    void SplitIntoBites()
+    void SplitIntoBites(bool newPlan = false)
     {
         if (!Downward && !IsRamp) Plan = Plan with { Setback = Setback() };
         var points = new List<(int N, Vector2 P, float Height)>();
@@ -134,6 +141,7 @@ public sealed class Dig
         }
 
         Top = top;
+        if (newPlan && Downward && top - _floor > MaxNewPitDepth) return;
 
         // In a tunnel only the cavity comes out, not the mountain above it.
         float Cavity(Vector2 p) => Downward || IsRamp ? float.MaxValue : 1.3f * MathF.Min(MathF.Max(Plan.Shape.HalfWidthAt(MathF.Max(p.X, Plan.Shape.Start)), 18), 54);
@@ -176,7 +184,9 @@ public sealed class Dig
     {
         if (m.Open) return null;
         m.Done = MathF.Min(m.Volume, m.Done + m3);
-        return m.Open ? Terrain() : null;
+        if (!m.Open) return null;
+        _view = null;
+        return Terrain();
     }
 
     float FloorAt(float x) => _floor + _rise * Math.Clamp(x, 0, Plan.Shape.End);
@@ -203,15 +213,35 @@ public sealed class Dig
     }
 
     /// The lowered ground in front of the mouth. It is the only part of a tunnel's trench drawn as terrain.
-    public TerrainPatch? Entrance()
+    byte[] EntranceMask()
     {
-        if (Downward || IsRamp || Plan.Setback == 0 || Plan.Link > 0) return null;
-        var samples = (ushort[])_ground.Clone();
-        var changed = new bool[samples.Length];
+        if (Downward || IsRamp || Plan.Setback == 0 || Plan.Link > 0) return [];
+        byte[] marks = [];
         ushort raw = WorldLayout.HeightToRaw(_floor);
         foreach (int n in _bites.Where(m => m.Open && m.Center.X < 0).SelectMany(m => m.Samples))
-            if (raw < samples[n]) (samples[n], changed[n]) = (raw, true);
-        return Array.IndexOf(changed, true) < 0 ? null : new TerrainPatch(Id, _column, _row, _columns, _rows, samples, changed);
+            if (raw < _ground[n])
+            {
+                if (marks.Length == 0) marks = new byte[(_ground.Length + 7) / 8];
+                marks[n / 8] |= (byte)(1 << (n % 8));
+            }
+        return marks;
+    }
+
+    DigView? _view;
+
+    internal DigView View()
+    {
+        if (_view is { } cached && cached.Id == Id && cached.Owner == Owner && cached.Planner == Planner) return cached;
+        byte[] open = [];
+        foreach (var bite in _bites)
+            if (bite.Open)
+                foreach (int n in bite.Samples)
+                {
+                    if (open.Length == 0) open = new byte[(_ground.Length + 7) / 8];
+                    open[n / 8] |= (byte)(1 << (n % 8));
+                }
+        return _view = new(Id, Owner, Planner, Plan, Floor, Rise, Top, Downward, Started, Finished, Advance, Tunnel?.End,
+            _column, _row, _columns, _rows, open, EntranceMask());
     }
 
     /// Ground height at a map point, with the bites already taken out (closest terrain point); null outside the dig's area.
@@ -255,15 +285,18 @@ public sealed class Dig
                 return Array.Exists(neighbors, v => v.IsOpenAt(new((float)x, (float)z)));
             })) continue;
             (m.Done, m.Inherited) = (m.Volume, true);
+            _view = null;
         }
         Volume = _bites.Sum(m => m.Inherited ? 0 : m.Volume);
     }
 
     /// Is the map point in the dig's plan, or in its entrance?
-    public bool Covers(Vector2 map, float clearance)
+    public bool Covers(Vector2 map, float clearance) => Covers(Plan, map, clearance);
+
+    internal static bool Covers(Plan plan, Vector2 map, float clearance)
     {
-        var p = Plan.ToShape(map.X, map.Y);
-        return Plan.Shape.Contains(p, clearance) || p.X < 0 && p.X > -Plan.Setback - clearance && MathF.Abs(p.Y) < Plan.Shape.HalfWidthAt(0) + clearance;
+        var p = plan.ToShape(map.X, map.Y);
+        return plan.Shape.Contains(p, clearance) || p.X < 0 && p.X > -plan.Setback - clearance && MathF.Abs(p.Y) < plan.Shape.HalfWidthAt(0) + clearance;
     }
 
     /// Where whoever strikes the bite stands; people sharing one stand side by side.
@@ -290,6 +323,8 @@ public sealed class Dig
         w.Write(_bites.Length);
         foreach (var m in _bites) w.Write(m.Inherited ? -1 : m.Done);
         w.Write(_givenUp);
+        w.Write(Owner);
+        w.Write(Planner ?? "");
     }
 
     public static Dig Read(BinaryReader r, int version)
@@ -318,6 +353,12 @@ public sealed class Dig
         }
         o.Volume = o._bites.Sum(m => m.Inherited ? 0 : m.Volume);
         if (version >= 4) o._givenUp = r.ReadBoolean();
+        if (version >= 7)
+        {
+            o.Owner = r.ReadInt32();
+            string planner = r.ReadString();
+            o.Planner = planner.Length == 0 ? null : planner;
+        }
         return o;
     }
 }

@@ -1,5 +1,6 @@
 using System.Numerics;
 using Meitou.Data.World;
+using Meitou.Simulation;
 
 namespace Excavation;
 
@@ -35,15 +36,16 @@ public sealed class Cave : ICavity
     public string Who = "";
     public bool Animal;
 
-    /// What the player knows about it: null, not found; "?", only saw the entrance; empty, nobody; otherwise, who was last seen.
-    public string? Known;
+    /// What each faction knows: absent until found; "?" outside; empty if deserted; otherwise the last residents seen.
+    internal readonly SortedDictionary<int, string> Known = [];
+    internal int Owner = -1, ClearedFaction = -1;
+    string? _oldKnown;
+    bool _oldCleared, _oldBuilt;
 
     /// Game hour when it was cleared, and how many times the next residents have been picked.
     public double ClearedAt = -1;
     public int Waves;
-    public bool ClearedByPlayer; // who cleared it
     public bool Furnished; // already has the residents' furniture
-    public bool PlayerBuilt; // the player built in here; refreshed every so often
     public bool Accessible; // already checked that people can get in
     public readonly Passage Passage = new();
     public int EmptyChecks; // checks in a row with nobody standing
@@ -393,11 +395,14 @@ public sealed class Cave : ICavity
         w.Write(Id); w.Write(Seed); w.Write(Populated); w.Write((byte)Kind);
         w.Write(Groups.Count);
         foreach (var g in Groups) { w.Write(g.Tag); w.Write(g.Behavior); w.Write(g.Patrols); }
-        w.Write(Who); w.Write(Animal); w.Write(Known is not null); w.Write(Known ?? ""); w.Write(ClearedAt); w.Write(Waves); w.Write(ClearedByPlayer); w.Write(Furnished); w.Write(PlayerBuilt); w.Write(Accessible);
+        w.Write(Who); w.Write(Animal); w.Write(false); w.Write(""); w.Write(ClearedAt); w.Write(Waves); w.Write(false); w.Write(Furnished); w.Write(false); w.Write(Accessible);
         w.Write(Mouth.X); w.Write(Mouth.Y); w.Write(Forward.X); w.Write(Forward.Y); w.Write(Setback);
         w.Write(Segments.Length);
         foreach (var t in Segments)
             foreach (float f in (float[])[t.A.X, t.A.Y, t.B.X, t.B.Y, t.FloorA, t.FloorB, t.WidthA, t.WidthB, t.HeightA, t.HeightB]) w.Write(f);
+        w.Write(Owner); w.Write(ClearedFaction);
+        w.Write(Known.Count);
+        foreach (var (faction, seen) in Known) { w.Write(faction); w.Write(seen); }
     }
 
     public static Cave Read(BinaryReader r, int version)
@@ -417,12 +422,40 @@ public sealed class Cave : ICavity
             segments[i] = new(V(), V(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
         var cave = new Cave(id, seed, segments, mouth, forward, setback)
         {
-            Kind = kind, Populated = populated, Who = life.Who, Animal = life.Animal, Known = life.Seen ? life.Known : null, ClearedAt = life.ClearedAt, Waves = life.Waves,
-            ClearedByPlayer = life.ByPlayer, Furnished = life.Furnished, PlayerBuilt = life.PlayerBuilt, Accessible = life.Accessible,
+            Kind = kind, Populated = populated, Who = life.Who, Animal = life.Animal, _oldKnown = life.Seen ? life.Known : null, ClearedAt = life.ClearedAt, Waves = life.Waves,
+            _oldCleared = life.ByPlayer, Furnished = life.Furnished, _oldBuilt = life.PlayerBuilt, Accessible = life.Accessible,
         };
         cave.Groups.AddRange(groups);
+        if (version >= 7)
+        {
+            cave.Owner = r.ReadInt32();
+            cave.ClearedFaction = r.ReadInt32();
+            for (int n = r.ReadInt32(); n > 0; n--) cave.Known.Add(r.ReadInt32(), r.ReadString());
+        }
         return cave;
 
         Vector2 V() => new(r.ReadSingle(), r.ReadSingle());
+    }
+
+    internal void Migrate(int faction)
+    {
+        if (_oldKnown is { } seen) Known[faction] = seen;
+        if (_oldCleared) ClearedFaction = faction;
+        if (_oldBuilt) Owner = faction;
+        (_oldKnown, _oldCleared, _oldBuilt) = (null, false, false);
+    }
+
+    internal void Claim(World world)
+    {
+        if (Owner >= 0) return;
+        foreach (var site in world.Buildings.All)
+        {
+            var p = site.Position;
+            if (site.TownBuilt || site.Stowed || site.Carried is not null || world.Players.Of(site.Owner) is null
+                || !InPlan(p.X, p.Z) || MathF.Abs(p.Y - FloorAt(p.X, p.Z)) >= 25) continue;
+            Owner = site.Owner;
+            Known.TryAdd(Owner, "?");
+            return;
+        }
     }
 }

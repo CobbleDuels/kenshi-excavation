@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Numerics;
 using Meitou.Data.Gameplay.Ai;
 using Meitou.Data.Gameplay.Bodies;
@@ -15,29 +14,20 @@ using Meitou.Simulation.Production;
 
 namespace Excavation;
 
-public sealed record PlanDig(Dig Dig) : SimCommand;
-/// A map square already drawn, with the cave it got or with none.
-public sealed record SeedCell(int Cell, Cave? Cave, TerrainPatch? Trench) : SimCommand;
-/// Removes the whole dig.
-public sealed record CancelDig(string Id) : SimCommand;
-/// Gives up on what is left; with nothing open, the dig disappears.
-public sealed record GiveUpDig(string Id) : SimCommand;
-/// Sends people to dig one piece, with whatever is missing to reach it, or the whole plan.
-public sealed record OrderDig(IReadOnlyList<CharacterId> Who, string? Target = null) : SimCommand;
-
 /// The digs, finished ones included (drawing the tunnel needs them), and who works on them. The "Dig" job sits in the character's job list, like the game's own;
 /// only people carrying a pickaxe work. Everything here runs in the serial step of the simulation.
-public sealed class DigWork(string mod, DigSettings settings, Func<float, float, float> ground) : ITickSystem, IStateHashed, IModSaveData, IChooserOwner, IJobSource, INeedRateFilter
+public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain terrain) : ISnapshotSource, IPausedCommandHandler, IStateHashed, IModSaveData, IChooserOwner, IJobSource, INeedRateFilter
 {
     public const TaskType DigTask = (TaskType)7310;
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 6; // of what goes into the save
+    const int Format = 7; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
 
-    public Meitou.Simulation.Population.PopulationData? Data;
+    Meitou.Simulation.Population.PopulationData? _data;
     readonly List<Dig> _digs = [];
+    readonly List<SetTerrainPatch> _cuts = [];
     readonly Dictionary<CharacterId, long> _noPath = [];
     readonly Dictionary<CharacterId, long> _waiting = []; // since when the newly opened passage has not been walkable
     readonly Dictionary<CharacterId, TaskBar> _bars = []; // who has the pickaxe in hand
@@ -48,112 +38,144 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
     /// Who is swinging the pickaxe right now; the hunger math reads it from several threads.
     volatile HashSet<CharacterId> _digging = [];
 
-    // Presentation only. The host requests these copies when it has audio; the simulation never uses their contents.
-    internal volatile bool ObserveSound;
-    internal volatile IReadOnlyDictionary<CharacterId, DigSound.Worker> SoundWorkers = new Dictionary<CharacterId, DigSound.Worker>();
-    internal volatile IReadOnlyDictionary<int, Cave> SoundResidents = new Dictionary<int, Cave>();
+    readonly Scatterer _scatterer = new(terrain);
+    Dictionary<CharacterId, DigSound.Worker> _workers = [];
+    readonly HashSet<int> _diggers = [];
 
     /// The digs that can be worked on now: ordered, and with the way to them open. Replaced as a whole.
     volatile Dig[] _ready = [];
     readonly Dictionary<CharacterId, string> _targets = []; // the piece each one was sent to
     readonly Dictionary<CharacterId, string> _workplace = []; // which one they are on, so they don't switch halfway
 
-    /// Messages for the game's notice line.
-    public readonly ConcurrentQueue<(string Text, bool Error)> Notices = new();
-
     const string Squat = "squat T";
     const float SecondsPerPlate = 20; // seconds, for someone untrained
     readonly Dictionary<CharacterId, (float Done, TaskBar Bar)> _repairs = [];
 
-    /// Someone of the player's has got a pickaxe.
-    public volatile bool HasDigger;
-
-    /// Copy for the screen, replaced as a whole at every change.
-    public volatile Dig[] Visible = [];
-
-    /// The generated caves, also replaced as a whole.
-    public volatile Cave[] Caves = [];
-
-    /// The map squares where it is already settled whether there is a cave.
-    public volatile HashSet<int> Cells = [];
+    internal Cave[] Caves { get; private set; } = [];
+    readonly HashSet<int> _cells = [];
+    string? _loadNotice;
+    bool _readDigs;
 
     public void Register(ChooserRegistry chooser) => chooser.Jobs(DigTask, this);
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        if (_cuts.Count > 0)
+        {
+            ApplyTerrain(world, _cuts);
+            _cuts.Clear();
+        }
+        Migrate(world);
         (_pace, _hunger, _wear) = (settings.Speed, settings.Hunger, settings.Wear);
         bool changed = false;
+        int plans = 0;
         foreach (var command in commands)
+        {
+            if (command is not (PlanDig or CancelDig or GiveUpDig or OrderDig) || Seat(world, command) is not { } seat) continue;
+            int faction = seat.Faction.Index;
             switch (command)
             {
-                case PlanDig m when !_digs.Exists(o => o.Id == m.Dig.Id): _digs.Add(m.Dig); break;
-                case SeedCell s when !Cells.Contains(s.Cell):
-                    Cells = [.. Cells, s.Cell];
-                    if (s.Cave is not { } fresh || Occupied(world, fresh)) break;
-                    Caves = [.. Caves, fresh];
-                    world.Defer(new SetTerrainPatch(s.Trench!.WithId(mod + "/" + s.Trench.Id)) { Tick = world.Tick + 1 });
+                case PlanDig plan when ++plans <= 16:
+                    changed |= ApplyPlan(world, seat, plan);
                     break;
-                case CancelDig c: _digs.RemoveAll(o => o.Id == c.Id); break;
-                case GiveUpDig e when _digs.Find(o => o.Id == e.Id) is { } dig:
+                case CancelDig:
+                    changed |= Undo(world, seat);
+                    break;
+                case GiveUpDig giveUp when Net.ValidId(giveUp.Id):
+                    if (_digs.Find(o => o.Id == giveUp.Id && o.Owner == faction && !o.Finished) is not { } dig)
+                    {
+                        Notice(world, faction, "You can only cancel an unfinished dig of your faction");
+                        break;
+                    }
                     (dig.People, dig.Pace) = (0, 0);
                     if (dig.Started) dig.GiveUp();
                     else _digs.Remove(dig);
+                    Notice(world, faction, dig.Started ? $"{dig.Name} canceled, what was dug stays" : $"{dig.Name} canceled");
                     changed = true;
                     break;
-                case OrderDig e:
+                case OrderDig order when Net.Valid(order) && CanOrder(world, order):
+                    if (!Order(faction, order.Target))
+                    {
+                        Notice(world, faction, "There are no matching digs of your faction to order");
+                        break;
+                    }
                     changed = true;
-                    Order(e.Target);
-                    _warned.ExceptWith(e.Who);
-                    foreach (var id in e.Who)
-                        if (world.Characters.TryResolveNext(id, out int slot) && world.Characters.Cold(slot) is { IsPlayer: true } cold)
-                        {
-                            if (!cold.Jobs.Exists(j => j.Type == DigTask)) cold.Jobs.Add(PermaJob.Untargeted(DigTask));
-                            cold.Orders |= CharacterOrders.Jobs;
-                            _noPath.Remove(id);
-                            _workplace.Remove(id);
-                            if (e.Target is { } target) _targets[id] = target;
-                            else _targets.Remove(id);
-                            if (!HasPickaxe(cold)) Warn(cold, id, "has no pickaxe to dig with");
-                            else if (Starving(cold)) Warn(cold, id, "is too hungry to dig");
-                            DecisionSystem.Request(world, slot);
-                        }
+                    _warned.ExceptWith(order.Who);
+                    foreach (var id in order.Who.Distinct())
+                    {
+                        int slot = id.Slot;
+                        var cold = world.Characters.Cold(slot)!;
+                        if (!cold.Jobs.Exists(j => j.Type == DigTask)) cold.Jobs.Add(PermaJob.Untargeted(DigTask));
+                        cold.Orders |= CharacterOrders.Jobs;
+                        _noPath.Remove(id);
+                        _workplace.Remove(id);
+                        if (order.Target is { } target) _targets[id] = target;
+                        else _targets.Remove(id);
+                        if (!HasPickaxe(cold)) Warn(world, cold, id, "has no pickaxe to dig with");
+                        else if (Starving(cold)) Warn(world, cold, id, "is too hungry to dig");
+                        DecisionSystem.Request(world, slot);
+                    }
+                    Notice(world, faction, order.Target is null ? "Digs ordered for your faction" : "Digger orders accepted");
                     break;
-                default: continue;
             }
-        if (!changed && Visible.Length == _digs.Count) return;
-        Visible = [.. _digs];
-        UpdateReady();
-    }
-
-    bool IsOpen(Vector2 p, Dig except) => _digs.Exists(o => o != except && o.IsOpenAt(p));
-
-    /// The piece still to be dug that this one depends on.
-    Dig? Previous(Dig o) => _digs.Find(n => n != o && !n.Finished && n.Covers(o.Plan.Access, 0));
-
-    /// Orders the piece and the way to it, or everything.
-    void Order(string? target)
-    {
-        if (target is null) _digs.ForEach(o => o.Ordered = true);
-        var o = target is null ? null : _digs.Find(o => o.Id == target);
-        for (int n = 0; o is not null && n < 50; n++)
+        }
+        if (changed || _readDigs)
         {
-            o.Ordered = true;
-            o = o.Plan.Link == 0 || IsOpen(o.Plan.Access, o) ? null : Previous(o);
+            UpdateReady(world);
+            _activityChanged = true;
+            _readDigs = false;
+        }
+        if (_loadNotice is { } notice && world.Players.Seat(0) is { Faction.Exists: true } host)
+        {
+            Notice(world, host.Faction.Index, notice);
+            _loadNotice = null;
         }
     }
 
+    static void ApplyTerrain(World world, IReadOnlyList<SimCommand> changes)
+    {
+        var before = world.Terrain.Patches;
+        world.Terrain.Take(changes);
+        world.Terrain.MoveStanding(world.Characters, before);
+    }
+
+    bool IsOpen(World world, Vector2 p, Dig except) => _digs.Exists(o => o != except && Share(world, o.Owner, except.Owner) && o.IsOpenAt(p));
+
+    /// The piece still to be dug that this one depends on.
+    Dig? Previous(Dig o) => _digs.Find(n => n != o && n.Owner == o.Owner && !n.Finished && n.Covers(o.Plan.Access, 0));
+
+    /// Orders the faction's piece and the way to it, or the faction's whole plan.
+    bool Order(int faction, string? target)
+    {
+        if (target is null)
+        {
+            bool found = false;
+            foreach (var pending in _digs.Where(o => o.Owner == faction && !o.Finished))
+                pending.Ordered = found = true;
+            return found;
+        }
+        var o = _digs.Find(o => o.Id == target && o.Owner == faction && !o.Finished);
+        if (o is null) return false;
+        for (int n = 0; o is not null && n < 50; n++)
+        {
+            o.Ordered = true;
+            o = o.Plan.Link == 0 ? null : Previous(o);
+        }
+        return true;
+    }
+
     /// Redoes what is inherited from neighbors and the list of what can already be dug.
-    void UpdateReady()
+    void UpdateReady(World world)
     {
         foreach (var o in _digs)
-            if (!o.Finished) o.Inherit([.. _digs.Where(v => v != o && v.Started && !v.Downward && !v.IsRamp && MathF.Abs(v.Floor - o.Floor) < 1)]);
-        _ready = [.. _digs.Where(o => o.Ordered && !o.Finished && (o.Plan.Link == 0 || o.Started || Reachable(o)))];
+            if (!o.Finished) o.Inherit([.. _digs.Where(v => v != o && Share(world, v.Owner, o.Owner) && v.Started && !v.Downward && !v.IsRamp && MathF.Abs(v.Floor - o.Floor) < 1)]);
+        _ready = [.. _digs.Where(o => o.Ordered && !o.Finished && (o.Plan.Link == 0 || o.Started || Reachable(world, o)))];
     }
 
     /// Has the neighbor opened this piece's door, all of its width? Otherwise the diggers would have nowhere to stand.
-    bool Reachable(Dig o)
+    bool Reachable(World world, Dig o)
     {
-        if (!IsOpen(o.Plan.Access, o)) return false;
+        if (!IsOpen(world, o.Plan.Access, o)) return false;
         if (Previous(o) is not { } neighbor) return true;
         float half = o.Plan.Shape.HalfWidthAt(o.Plan.Threshold) + 9.5f; // the entrance takes one more point on each side
         for (float x = -12; x >= -48; x -= 18)
@@ -177,18 +199,12 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
         Caves = [.. Caves.Where(o => o != c)];
         world.Defer(new RemoveTerrainPatch(mod + "/" + c.Id) { Tick = world.Tick + 1 });
         int square = Scatterer.SquareOf(c.Mouth);
-        if (Cells.Contains(square) && (_redone[square] = _redone.GetValueOrDefault(square) + 1) <= 4)
-        {
-            Redo = [.. Redo, square];
-            Cells = [.. Cells.Where(q => q != square)];
-        }
+        if (_cells.Contains(square) && (_redone[square] = _redone.GetValueOrDefault(square) + 1) <= 4)
+            _cells.Remove(square);
         return true;
     }
 
     readonly Dictionary<int, int> _redone = [];
-
-    /// Squares that lost their cave to a rock: there the next one does not depend on luck.
-    public volatile HashSet<int> Redo = [];
 
     /// Has the player built on, or is standing on, the place where the cave would open?
     bool Occupied(World world, Cave c, float clearance = 150)
@@ -210,7 +226,7 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
         string? blocker = Pickaxe.Blocker(cold);
         if (blocker is not null)
         {
-            Notices.Enqueue(($"{cold.Name} {blocker}", true));
+            Notice(use.World, cold.Faction, $"{cold.Name} {blocker}");
             return true;
         }
         TaskStart.End(use.World, slot, TaskEnd.Stopped);
@@ -234,8 +250,8 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
             {
                 if (cold.ModTaskBar == bar) cold.ModTaskBar = null;
                 _repairs.Remove(id);
-                if (end.Length > 0 && end != "has no worn pickaxe") Notices.Enqueue(($"{cold.Name} {end}", true));
-                else if (end.Length > 0) Notices.Enqueue(($"{cold.Name} repaired the pickaxe", false));
+                if (end.Length > 0 && end != "has no worn pickaxe") Notice(world, cold.Faction, $"{cold.Name} {end}");
+                else if (end.Length > 0) Notice(world, cold.Faction, $"{cold.Name} repaired the pickaxe");
                 continue;
             }
             float smithing = Math.Clamp(cold.Stats?[StatsEnumerated.SmithingWeapon] ?? 0, 0, 100) / 100;
@@ -253,7 +269,7 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
                 {
                     cold.ModTaskBar = null;
                     _repairs.Remove(id);
-                    Notices.Enqueue(($"{cold.Name} repaired the pickaxe", false));
+                    Notice(world, cold.Faction, $"{cold.Name} repaired the pickaxe");
                     continue;
                 }
             }
@@ -273,25 +289,25 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
     /// Digging makes people much hungrier; the character panel shows the same math.
     public float Rate(World world, in NeedRateAsk ask) => ask.Kind == NeedKind.Hunger && _digging.Contains(ask.Character) ? ask.Rate * _hunger : ask.Rate;
 
-    void Warn(CharacterCold cold, CharacterId id, string why)
+    void Warn(World world, CharacterCold cold, CharacterId id, string why)
     {
-        if (_warned.Add(id)) Notices.Enqueue(($"{cold.Name} {why}", true));
+        if (_warned.Add(id)) Notice(world, cold.Faction, $"{cold.Name} {why}");
     }
 
-    bool HasWork => _ready.Length > 0;
+    bool HasWork(int faction) => Array.Exists(_ready, o => o.Owner == faction);
 
     /// Where this person works now: the piece they were sent to, or the missing way to it; otherwise the closest open one with fewer people.
-    Dig Choose(CharacterId id, Vector3 from, Dictionary<Dig, List<int>> teams)
+    Dig Choose(CharacterId id, int faction, Vector3 from, Dictionary<Dig, List<int>> teams)
     {
         if (_targets.TryGetValue(id, out string? target))
         {
-            var o = _digs.Find(o => o.Id == target && !o.Finished);
+            var o = _digs.Find(o => o.Id == target && o.Owner == faction && !o.Finished);
             if (o is null) _targets.Remove(id);
             for (int n = 0; o is not null && n < 50; n++, o = Previous(o))
                 if (_ready.Contains(o)) return o;
         }
-        var chosen = (_workplace.TryGetValue(id, out string? spot) ? Array.Find(_ready, o => o.Id == spot) : null)
-            ?? _ready.MinBy(o => Vector2.Distance(Entrance(o), new(from.X, from.Z)) + 150 * (teams.TryGetValue(o, out var e) ? e.Count : 0))!;
+        var chosen = (_workplace.TryGetValue(id, out string? spot) ? Array.Find(_ready, o => o.Id == spot && o.Owner == faction) : null)
+            ?? _ready.Where(o => o.Owner == faction).MinBy(o => Vector2.Distance(Entrance(o), new(from.X, from.Z)) + 150 * (teams.TryGetValue(o, out var e) ? e.Count : 0))!;
         _workplace[id] = chosen.Id;
         return chosen;
     }
@@ -301,7 +317,7 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
     public DecisionCheck CanRun(World world, int slot, int k)
     {
         var cold = world.Characters.Cold(slot)!;
-        if (!HasWork) return DecisionCheck.No("nothing is marked to dig");
+        if (!cold.IsPlayer || !HasWork(cold.Faction)) return DecisionCheck.No("nothing is marked to dig");
         if (_repairs.ContainsKey(world.Characters.IdOf(slot))) return DecisionCheck.No("repairing the pickaxe");
         if (!HasPickaxe(cold)) return DecisionCheck.No("needs a pickaxe");
         if (_noPath.TryGetValue(world.Characters.IdOf(slot), out long to) && world.Tick < to) return DecisionCheck.No("can't reach the dig");
@@ -321,8 +337,19 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
 
     public void SlowWorld(World world)
     {
-        bool withSound = ObserveSound;
-        Data ??= world.SystemOf<Meitou.Simulation.Population.PopulationSystem>()?._data;
+        Migrate(world);
+        _data ??= world.SystemOf<Meitou.Simulation.Population.PopulationSystem>()?.Data;
+        if (world.Tick % 60 == 0 && _data is { } data && _scatterer.Find(world, data, _cells, _redone, Caves) is { } cell)
+        {
+            _cells.Add(cell.Cell);
+            if (cell.Cave is { } fresh && !Occupied(world, fresh) && world.Terrain.Patches.Count < WorldTerrain.MaxPatches)
+            {
+                Caves = [.. Caves, fresh];
+                var trench = fresh.Trench(terrain.ReadSamples);
+                world.Defer(new SetTerrainPatch(trench.WithId(mod + "/" + trench.Id)) { Tick = world.Tick + 1 });
+            }
+        }
+        if (world.Tick % 60 == 0) UpdateReady(world);
         foreach (var c in Caves)
             if (!c.Accessible)
             {
@@ -333,7 +360,7 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
             else
             {
                 Residents.Update(world, c, mod);
-                if (Data is not null) CaveLife.Update(world, c, Data, mod, settings.Retake, (text, error) => Notices.Enqueue((text, error)));
+                if (_data is not null) CaveLife.Update(world, c, _data, mod, settings.Retake, (faction, line) => Notice(world, faction, line));
             }
         DoRepairs(world);
 
@@ -342,11 +369,11 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
         for (int s = 0; s < characters.HighWater; s++)
         {
             if (!characters.Next[s].Alive || characters.Cold(s) is not { } cold) continue;
-            if (cold.IsPlayer && world.Tick % 32 == 0 && HasPickaxe(cold)) HasDigger = true; // on the way, fixes the ones from old saves
-            bool works = HasWork && cold.Running is { Row: DigTask } && cold.Jobs.Exists(j => j.Type == DigTask) && HasPickaxe(cold) && !_repairs.ContainsKey(characters.IdOf(s));
+            if (cold.IsPlayer && world.Tick % 32 == 0 && HasPickaxe(cold)) _diggers.Add(cold.Faction); // on the way, fixes the ones from old saves
+            bool works = cold.IsPlayer && HasWork(cold.Faction) && cold.Running is { Row: DigTask } && cold.Jobs.Exists(j => j.Type == DigTask) && HasPickaxe(cold) && !_repairs.ContainsKey(characters.IdOf(s));
             if (works && Starving(cold))
             {
-                Warn(cold, characters.IdOf(s), "is too hungry to keep digging");
+                Warn(world, cold, characters.IdOf(s), "is too hungry to keep digging");
                 works = false;
             }
             if (!works)
@@ -355,13 +382,13 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
                 if (cold.Running is { Row: DigTask }) TaskStart.End(world, s, TaskEnd.Stopped);
                 continue;
             }
-            var dig = Choose(characters.IdOf(s), characters.Next[s].Position, teams);
+            var dig = Choose(characters.IdOf(s), cold.Faction, characters.Next[s].Position, teams);
             if (!teams.TryGetValue(dig, out var team)) teams[dig] = team = [];
             team.Add(s);
         }
 
         var digging = new HashSet<CharacterId>();
-        Dictionary<CharacterId, DigSound.Worker>? workers = withSound ? new() : null;
+        var workers = new Dictionary<CharacterId, DigSound.Worker>();
         foreach (var dig in _digs.ToArray())
         {
             if (!teams.TryGetValue(dig, out var team))
@@ -381,7 +408,6 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
                 total += m3;
                 var id = characters.IdOf(team[i]);
                 digging.Add(id);
-                if (workers is not null)
                 {
                     var feet = characters.Next[team[i]].Position;
                     var face = dig.Plan.ToMap(bite.Center);
@@ -393,23 +419,12 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
                 terrain = dig.Strike(bite, m3) ?? terrain;
             }
             (dig.People, dig.Pace) = (people, total / world.Settings.TickSeconds);
-            if (terrain is not null) UpdateReady();
-            if (dig.Finished) Notices.Enqueue(($"{dig.Name} finished", false));
-            if (terrain is not null) world.Defer(new SetTerrainPatch(terrain.WithId(mod + "/" + terrain.Id)) { Tick = world.Tick + 1 });
+            if (terrain is not null) UpdateReady(world);
+            if (dig.Finished) Notice(world, dig.Owner, $"{dig.Name} finished");
+            if (terrain is not null) _cuts.Add(new SetTerrainPatch(terrain.WithId(mod + "/" + terrain.Id)) { Tick = world.Tick + 1 });
         }
         if (!digging.SetEquals(_digging)) _digging = digging;
-        if (workers is not null)
-        {
-            SoundWorkers = workers;
-            if (world.Tick % 16 == 0)
-            {
-                var residents = new Dictionary<int, Cave>();
-                foreach (var cave in Caves)
-                    foreach (var group in cave.Groups)
-                        if (group.Squad >= 0) residents[group.Squad] = cave;
-                SoundResidents = residents;
-            }
-        }
+        _workers = workers;
     }
 
     /// The station closest to the rock that can be stood on: the navigation mesh reads only one terrain point in two (36), and its edge can be well before the wall.
@@ -444,7 +459,7 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
                     while (f.Contains(q)) q += heading * 9;
                     var p = dig.Plan.ToMap(q + heading * far);
                     if ((best is not { } b || Vector2.Distance(p, dig.Plan.ToMap(m.Center)) < Vector2.Distance(b, dig.Plan.ToMap(m.Center)))
-                        && world.Walkability.IsWalkable(p.X, p.Y, HeightAt(dig, p) ?? ground(p.X, p.Y))) best = p;
+                        && world.Walkability.IsWalkable(p.X, p.Y, HeightAt(dig, p) ?? terrain.HeightAt(p.X, p.Y))) best = p;
                 }
             if (best is { } rim) return rim;
         }
@@ -482,7 +497,7 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
             {
                 _noPath[id] = world.Tick + Wait;
                 // Newly opened ground takes a while to become a path: only warns about people who fail several times in a row.
-                if ((_failures[id] = _failures.GetValueOrDefault(id) + 1) >= 4) Warn(cold, id, "can't reach the dig");
+                if ((_failures[id] = _failures.GetValueOrDefault(id) + 1) >= 4) Warn(world, cold, id, "can't reach the dig");
                 cold.WalkEnd = WalkEnd.None;
                 TaskStart.End(world, slot, TaskEnd.Stopped);
                 return 0;
@@ -504,7 +519,7 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
         // m³ per second: 1 untrained, 4 with practice and strength at 100. A tunnel has close to 1500.
         float m3 = (1 + 2 * Level(StatsEnumerated.Labouring) + Level(StatsEnumerated.Strength)) * weakness * _pace * world.Settings.TickSeconds;
         // Practiced hands wear it down to half as much.
-        if (Pickaxe.WearDown(cold, m3 * _wear * (1 - 0.5f * Level(StatsEnumerated.Labouring))) is { } warning) Notices.Enqueue(($"{cold.Name} {warning}", true));
+        if (Pickaxe.WearDown(cold, m3 * _wear * (1 - 0.5f * Level(StatsEnumerated.Labouring))) is { } warning) Notice(world, cold.Faction, $"{cold.Name} {warning}");
         return m3;
     }
 
@@ -519,11 +534,30 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
     {
         h.Add(_digs.Count);
         h.Add(Caves.Length);
+        h.Add(_lastId);
         foreach (var o in _digs)
         {
+            h.Add(Net.Number(o.Id));
+            h.Add(o.Owner);
+            if (o.Planner is { } who) h.Add(Rng.StableHash(who));
+            h.Add(o.Plan.Origin.X);
+            h.Add(o.Plan.Origin.Y);
             h.Add(o.Done);
             h.Add((o.Finished ? 1 : 0) + (o.Ordered ? 2 : 0));
         }
+        foreach (var c in Caves)
+        {
+            h.Add(c.Seed);
+            h.Add(c.Owner);
+            h.Add(c.ClearedFaction);
+            h.Add(c.Waves);
+            foreach (var (faction, name) in c.Known)
+            {
+                h.Add(faction);
+                h.Add(Rng.StableHash(name));
+            }
+        }
+        foreach (int cell in _cells.Order()) h.Add(cell);
     }
 
     public void Write(Stream s)
@@ -534,8 +568,11 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
         foreach (var o in _digs) o.Save(w);
         w.Write(Caves.Length);
         foreach (var c in Caves) c.Save(w);
-        w.Write(Cells.Count);
-        foreach (int c in Cells.Order()) w.Write(c);
+        w.Write(_cells.Count);
+        foreach (int c in _cells.Order()) w.Write(c);
+        w.Write(_lastId);
+        w.Write(_redone.Count);
+        foreach (var (cell, count) in _redone.OrderBy(x => x.Key)) { w.Write(cell); w.Write(count); }
         w.Flush();
     }
 
@@ -545,13 +582,20 @@ public sealed class DigWork(string mod, DigSettings settings, Func<float, float,
         int version = r.ReadInt32();
         if (version is not (>= 1 and <= Format))
         {
-            Notices.Enqueue(("This save was made with a newer Excavation. Update the mod before you save, or its digs are lost", true));
+            _loadNotice = "This save was made with a newer Excavation. Update the mod before you save, or its digs are lost";
             return;
         }
         for (int n = r.ReadInt32(); n > 0; n--) _digs.Add(Dig.Read(r, version));
         if (version >= 2) Caves = [.. Enumerable.Range(0, r.ReadInt32()).Select(_ => Cave.Read(r, version))];
-        if (version >= 3) Cells = [.. Enumerable.Range(0, r.ReadInt32()).Select(_ => r.ReadInt32())];
-        Visible = [.. _digs];
-        UpdateReady();
+        if (version >= 3)
+            for (int n = r.ReadInt32(); n > 0; n--) _cells.Add(r.ReadInt32());
+        if (version >= 7)
+        {
+            _lastId = r.ReadInt32();
+            for (int n = r.ReadInt32(); n > 0; n--) _redone.Add(r.ReadInt32(), r.ReadInt32());
+        }
+        else _migrate = true;
+        _lastId = Math.Max(_lastId, _digs.Select(o => Net.Number(o.Id)).DefaultIfEmpty(0).Max());
+        _readDigs = true;
     }
 }

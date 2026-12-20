@@ -67,7 +67,7 @@ static class Residents
     readonly record struct Crew(string Model, string Faction);
 
     /// Who comes to take an empty cave. FromOutside: appears there and walks in; without it they are already inside. Occupied: the player lives in it.
-    public readonly record struct Wave(Vector2? FromOutside, bool Occupied);
+    public readonly record struct Wave(Vector2? FromOutside, int Owner);
 
     /// What to call a group: the faction, or the name of the animal.
     public static (string Name, bool Animal) Name(PopulationData data, string model, int faction)
@@ -157,6 +157,8 @@ static class Residents
         void Arrive(Wave incoming)
         {
             beasts.RemoveAll(f => f.Faction == AncientMachines || data.Db.Find(f.Model)?.Name.Contains("lone", StringComparison.OrdinalIgnoreCase) == true);
+            if (incoming.Owner >= 0)
+                people.RemoveAll(crew => data.Relations.IsTacticalAlly(data.FactionIndex(crew.Faction), incoming.Owner));
             // A rival, not reinforcements: whoever contests it is always someone else.
             if (cave.Groups.Count > 0)
             {
@@ -175,7 +177,7 @@ static class Residents
                 crew = beasts[r.Next(beasts.Count)];
             }
             bool beast = beasts.Contains(crew), large = cave.Kind == CaveKind.Base;
-            string style = beast || contested || incoming.Occupied ? AttackAll : BehaviorOf(crew);
+            string style = beast || contested || incoming.Owner >= 0 ? AttackAll : BehaviorOf(crew);
             MoveIn(crew, largest, large ? 8 : beast ? r.Next(3, 7) : r.Next(4, 8), style, false);
             MoveIn(crew, largest, r.Next(2, 4), style, true);
             if (large && !beast)

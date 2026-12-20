@@ -1,43 +1,45 @@
 using System.Numerics;
 using Meitou.Data.World;
 using Meitou.Modding;
+using Meitou.Simulation;
 using Meitou.Simulation.Population;
 
 namespace Excavation;
 
-/// Puts caves all over the world: the map is split into squares and two in every five get one, picked when the camera first comes near
+/// Puts caves all over the world: the map is split into squares and two in every five get one, picked when a player first comes near
 /// and kept in the save. It goes where the relief of that biome can hold the cave, away from towns.
-sealed class Scatterer(ModContext c, DigWork digWork, Func<Cave, TerrainPatch> trench)
+sealed class Scatterer(ModTerrain terrain)
 {
     const float Cell = 8000, Reach = 9000, Margin = 900, FromTown = 1500, BetweenLarge = 20000;
     const int Sides = (int)(WorldLayout.WorldSize / Cell) + 1;
 
-    public DigWork DigWork => digWork;
-
-    Task? _search;
-    int _frame;
-
-    public void Frame(Vector3 eye)
+    internal (int Cell, Cave? Cave)? Find(World world, PopulationData data, IReadOnlySet<int> made,
+        IReadOnlyDictionary<int, int> redo, IReadOnlyList<Cave> caves)
     {
-        if (++_frame % 30 != 0 || _search is { IsCompleted: false } || digWork.Data is not { } data) return;
-        var made = digWork.Cells;
-        (int Id, float Far) best = (-1, Reach);
-        int radius = (int)(Reach / Cell) + 1, cx = Index(eye.X), cz = Index(eye.Z);
-        for (int z = cz - radius; z <= cz + radius; z++)
-            for (int x = cx - radius; x <= cx + radius; x++)
-            {
-                if (x < 0 || z < 0 || x >= Sides || z >= Sides || made.Contains(z * Sides + x)) continue;
-                var corner = Corner(x, z);
-                float far = Vector2.Distance(new(eye.X, eye.Z), Vector2.Clamp(new(eye.X, eye.Z), corner, corner + new Vector2(Cell)));
-                if (far < best.Far) best = (z * Sides + x, far);
-            }
-        if (best.Id < 0) return;
-        _search = Task.Run(() =>
+        (int Id, float Far, Vector2 At) best = (-1, Reach, default);
+        if (world.Settings.Server is null && world.ViewPosition is { } view) Consider(view);
+        else if (world.Settings.Server is not null)
+            for (int slot = 0; slot < world.Characters.HighWater; slot++)
+                if (world.Characters.Next[slot].Alive && world.Characters.Cold(slot) is { IsPlayer: true }) Consider(world.Characters.Next[slot].Position);
+
+        if (best.Id < 0) return null;
+        int tries = redo.GetValueOrDefault(best.Id);
+        return (best.Id, Search(data, Corner(best.Id % Sides, best.Id / Sides), best.At, best.Id, tries, caves));
+
+        void Consider(Vector3 at)
         {
-            Cave? cave = null;
-            try { cave = Search(data, Corner(best.Id % Sides, best.Id / Sides), new(eye.X, eye.Z), digWork.Redo.Contains(best.Id)); }
-            finally { c.Enqueue(new SeedCell(best.Id, cave, cave is null ? null : trench(cave)) { Tick = 0 }); }
-        });
+            var eye = new Vector2(at.X, at.Z);
+            int radius = (int)(Reach / Cell) + 1, cx = Index(at.X), cz = Index(at.Z);
+            for (int z = cz - radius; z <= cz + radius; z++)
+                for (int x = cx - radius; x <= cx + radius; x++)
+                {
+                    int id = z * Sides + x;
+                    if (x < 0 || z < 0 || x >= Sides || z >= Sides || made.Contains(id)) continue;
+                    var corner = Corner(x, z);
+                    float far = Vector2.Distance(eye, Vector2.Clamp(eye, corner, corner + new Vector2(Cell)));
+                    if (far < best.Far) best = (id, far, eye);
+                }
+        }
     }
 
     public static int SquareOf(Vector2 p) => Index(p.Y) * Sides + Index(p.X);
@@ -51,11 +53,11 @@ sealed class Scatterer(ModContext c, DigWork digWork, Func<Cave, TerrainPatch> t
         for (int side = -2; side <= 2; side++)
         {
             var heading = Cave.Outward(forward, side * 0.4f);
-            float before = c.Terrain.HeightAt(p.X, p.Y);
+            float before = terrain.HeightAt(p.X, p.Y);
             bool free = true;
             for (float far = 40; far <= 1600 && free; far += 40)
             {
-                float now = c.Terrain.HeightAt(p.X + heading.X * far, p.Y + heading.Y * far);
+                float now = terrain.HeightAt(p.X + heading.X * far, p.Y + heading.Y * far);
                 free = MathF.Abs(now - before) < 26 && now > 105;
                 before = now;
             }
@@ -64,28 +66,28 @@ sealed class Scatterer(ModContext c, DigWork digWork, Func<Cave, TerrainPatch> t
         return false;
     }
 
-    Cave? Search(PopulationData data, Vector2 corner, Vector2 eye, bool guaranteed)
+    Cave? Search(PopulationData data, Vector2 corner, Vector2 eye, int cell, int tries, IReadOnlyList<Cave> caves)
     {
-        var r = new Random();
-        if (!guaranteed && r.Next(5) < 3) return null;
-        int seed = r.Next(1, 1_000_000);
+        var r = new Random(unchecked((cell + 1) * 7919 + tries * 104729));
+        if (tries == 0 && r.Next(5) < 3) return null;
+        int seed = (cell + 1) * 1000000 + tries * 100000 + r.Next(1, 100000);
         var kind = Excavation.PickKind(seed);
         // The last points accept a small cave, which fits almost any relief.
         for (int i = 0; i < 90; i++)
         {
             var p = corner + new Vector2(Margin) + new Vector2(r.NextSingle(), r.NextSingle()) * (Cell - 2 * Margin);
-            if (c.Terrain.HeightAt(p.X, p.Y) < 125 || Vector2.Distance(p, eye) < Margin) continue;
+            if (terrain.HeightAt(p.X, p.Y) < 125 || Vector2.Distance(p, eye) < Margin) continue;
             if (data.Sites.Any(s => Vector2.Distance(new(s.Position.X, s.Position.Z), p) < s.Town.Radius + FromTown)) continue;
             // Facing the steepest climb: a wall, when there is one.
             var forward = Enumerable.Range(0, 12).Select(a => new Vector2(MathF.Cos(a * MathF.PI / 6), MathF.Sin(a * MathF.PI / 6)))
-                .MaxBy(d => c.Terrain.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
+                .MaxBy(d => terrain.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
             if (!Reachable(p, forward)) continue;
             var t = Residents.FitToRegion(data, p, i < 44 ? kind : i < 68 ? CaveKind.Hideout : CaveKind.Empty);
             // Faction camps and ruins are rare: never two in the same area.
-            if (t is CaveKind.Base or CaveKind.Ruin && digWork.Caves.Any(o => o.Kind is CaveKind.Base or CaveKind.Ruin && Vector2.Distance(o.Mouth, p) < BetweenLarge))
+            if (t is CaveKind.Base or CaveKind.Ruin && caves.Any(o => o.Kind is CaveKind.Base or CaveKind.Ruin && Vector2.Distance(o.Mouth, p) < BetweenLarge))
                 t = Residents.FitToRegion(data, p, CaveKind.Den);
             var target = p + forward * 140;
-            if (new Generator(seed, t, c.Terrain.HeightAt).Generate($"cave-{seed}", new(p.X, 0, p.Y), new(target.X, 0, target.Y)) is { } cave) return cave;
+            if (new Generator(seed, t, terrain.HeightAt).Generate($"cave-{seed}", new(p.X, 0, p.Y), new(target.X, 0, target.Y)) is { } cave) return cave;
         }
         return null;
     }

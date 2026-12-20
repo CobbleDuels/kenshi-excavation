@@ -57,8 +57,8 @@ public static class CaveView
     static TerrainHeightmap? _map;
     static FoliageBiomeMap? _biomes;
     static Dictionary<uint, BiomeTerrain>? _textures;
-    static (TerrainPatches? Game, GroundMaps? Maps, Dig[]? Digs, Cave[]? Caves) _seen;
-    static Dig[] _digs = [];
+    static (TerrainPatches? Game, GroundMaps? Maps, DigView[]? Digs, Cave[]? Caves) _seen;
+    static DigView[] _digs = [];
     static Cave[] _caves = [];
     static volatile (InteriorVolume Hole, InteriorVolume InsideMask, ICavity Cavity)[] _holes = [];
     static volatile ICavity[] _tunnels = [];
@@ -118,7 +118,6 @@ public static class CaveView
     static void CutHoles(Vector3 eye, float range, List<InteriorVolume> into)
     {
         _eye = eye;
-        Eye = eye;
         foreach (var (hole, insideMask, behind) in _holes)
             if (Vector3.Distance(hole.Node.Translation, eye) < range + 1000) into.Add(behind.Inside(eye) > 0 ? insideMask : hole);
     }
@@ -451,7 +450,6 @@ public static class CaveView
     static int _airFrame;
     static Vector3 _eye;
     /// Where the world was last drawn from; whoever uses it clears it.
-    public static Vector3? Eye;
     const float SeeUpTo = 5000;
 
     /// Low fog in the rooms and flies over the bones, only in nearby caves.
@@ -473,7 +471,7 @@ public static class CaveView
     static float Original(float x, float z) => (_untouched ??= TerrainHeightmap.Open(_c.Terrain._host.PathOf(), new())).HeightAt(x, z);
 
     /// Draws this frame's tunnels and caves.
-    public static void Draw(Dig[] digs, Cave[] caves)
+    public static void Draw(DigView[] digs, Cave[] caves)
     {
         (_digs, _caves) = (digs, caves);
         Publish();

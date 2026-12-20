@@ -14,15 +14,21 @@ static class CaveLife
 {
     const float Nearby = 1500, GiveUpDistance = 3000, TownRange = 25000;
 
-    public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<string, bool> notify)
+    public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify)
     {
         if (world.Tick % 40 != c.Seed % 40) return;
-        var people = Player(world);
-        bool inside = people.Exists(p => Inside(c, p)), near = people.Exists(p => Vector2.Distance(new(p.X, p.Z), c.Mouth) < Nearby);
-        if (world.Tick % 400 < 40) c.PlayerBuilt = HasBuilt(world, c, data);
+        c.Claim(world);
+        var factions = Players(world);
+        var people = factions.Values.SelectMany(p => p).ToList();
+        var close = factions.Where(f => f.Value.Exists(p => Distance(p, c.Mouth) < Nearby || Inside(c, p))).Select(f => f.Key).ToArray();
+        var within = factions.Where(f => f.Value.Exists(p => Inside(c, p))).Select(f => f.Key).ToArray();
+        bool near = close.Length > 0, inside = within.Length > 0;
+        void Witnesses(string line)
+        {
+            foreach (int faction in close) notify(faction, line);
+        }
 
-        SettleFight(world, c, data, mod, near || inside, notify);
-        // In a fight, the cave belongs to whoever is still there.
+        SettleFight(world, c, data, mod, Witnesses);
         bool beaten = true;
         foreach (var g in c.Groups)
             if (!IsBeaten(world, c, g, mod, inside))
@@ -31,31 +37,32 @@ static class CaveLife
                 beaten = false;
             }
 
-        // The map only shows what has been seen: from outside, that there is a cave; from inside, whose it is.
-        if (inside) c.Known = c.Who;
-        else if (c.Known is null && people.Exists(p => Vector2.Distance(new(p.X, p.Z), c.Mouth) < 450))
+        foreach (var (faction, members) in factions)
         {
-            c.Known = "?";
-            notify("Found a cave. It is marked on the map", false);
+            if (within.Contains(faction)) c.Known[faction] = c.Who;
+            else if (members.Exists(p => Distance(p, c.Mouth) < 450) && c.Known.TryAdd(faction, "?"))
+                notify(faction, "Found a cave. It is marked on the map");
         }
 
         bool occupied = c.Groups.Count > 0;
         if (occupied)
         {
             c.EmptyChecks = beaten ? c.EmptyChecks + 1 : 0;
-            // A group the game already took out of the world no longer counts, when there is another left.
             foreach (var g in c.Groups) g.Misses = Platoon(world, g, mod) is null ? g.Misses + 1 : 0;
             if (!beaten) c.Groups.RemoveAll(g => g.Misses >= 4);
-            if (c.EmptyChecks >= 4) MakeEmpty(world, c, data, mod, near || inside, notify);
+            if (c.EmptyChecks >= 4)
+            {
+                int cleared = (inside ? within : close).OrderBy(f => factions[f].Min(p => Distance(p, c.Mouth))).DefaultIfEmpty(-1).First();
+                MakeEmpty(world, c, data, mod, cleared, notify);
+            }
             if (beaten) return;
         }
         if (c.ClearedAt < 0) c.ClearedAt = world.GameHours;
         if (days <= 0) return;
         var r = new Random(unchecked(c.Seed * 31 + c.Waves * 7919));
-        if (world.GameHours - c.ClearedAt < days * (occupied ? 72 : 24) * (0.6 + r.NextDouble())) return; // taking it from someone is rarer
-        if (occupied && !inside && !near)
+        if (world.GameHours - c.ClearedAt < days * (occupied ? 72 : 24) * (0.6 + r.NextDouble())) return;
+        if (occupied && !inside && !near && c.Owner < 0)
         {
-            // Out of sight the fight is already over: half of the time the residents lost.
             if (r.Next(2) == 0 || !c.Groups.TrueForAll(g => Platoon(world, g, mod) is not { State: not PlatoonState.Unloaded }))
             {
                 (c.ClearedAt, c.Waves) = (world.GameHours, c.Waves + 1);
@@ -69,42 +76,47 @@ static class CaveLife
             occupied = false;
         }
 
-        bool yours = c.PlayerBuilt = HasBuilt(world, c, data);
-        if (!yours && !occupied && !inside && r.Next(100) < 35)
+        bool claimed = c.Owner >= 0;
+        if (!claimed && !occupied && !inside && r.Next(100) < 35)
         {
-            // This time nobody wanted it.
             (c.ClearedAt, c.Waves) = (world.GameHours, c.Waves + 1);
             return;
         }
-        Vector2? fromOutside = yours || near || inside ? PointOutside(world, c, people, r) : null;
-        if ((yours || near || inside) && fromOutside is null || !Residents.Settle(world, c, mod, new(fromOutside, yours))) return; // no ground ready: tries again shortly
+        Vector2? fromOutside = claimed || near || inside ? PointOutside(world, c, people, r) : null;
+        if ((claimed || near || inside) && fromOutside is null || !Residents.Settle(world, c, mod, new(fromOutside, c.Owner))) return;
         (c.ClearedAt, c.Waves, c.EmptyChecks) = (world.GameHours, c.Waves + 1, 0);
         if (c.Groups.Count == 0) return;
         if (occupied)
         {
-            notify("Fighting over a cave nearby: rivals are coming for it", false);
+            Witnesses("Fighting over a cave nearby: rivals are coming for it");
+            if (claimed && !close.Contains(c.Owner)) notify(c.Owner, "Rivals are coming for your cave");
             return;
         }
 
         string spot = NearestTown(world, data, c.Mouth) is { } s ? $" near {s.Town.Name}" : "";
-        if (yours || inside) notify($"{c.Who} are {(c.Animal ? "prowling toward" : "coming to take")} {(yours ? "your" : "this")} cave{spot}", true);
-        else if (c.ClearedByPlayer) notify(c.Animal ? $"{c.Who} moved into the cave you cleared{spot}" : $"{c.Who} took over the cave you cleared{spot}", true);
-        else return;
-        c.Known = c.Who;
+        foreach (int faction in within.Append(c.Owner).Append(c.ClearedFaction).Where(f => f >= 0).Distinct())
+        {
+            if (faction == c.Owner || within.Contains(faction))
+                notify(faction, $"{c.Who} are {(c.Animal ? "prowling toward" : "coming to take")} {(faction == c.Owner ? "your" : "this")} cave{spot}");
+            else notify(faction, c.Animal ? $"{c.Who} moved into the cave you cleared{spot}" : $"{c.Who} took over the cave you cleared{spot}");
+            c.Known[faction] = c.Who;
+        }
     }
 
-    static List<Vector3> Player(World world)
+    static SortedDictionary<int, List<Vector3>> Players(World world)
     {
-        var people = new List<Vector3>();
+        var people = new SortedDictionary<int, List<Vector3>>();
         for (int s = 0; s < world.Characters.HighWater; s++)
-            if (world.Characters.Next[s].Alive && world.Characters.Cold(s) is { IsPlayer: true }) people.Add(world.Characters.Next[s].Position);
+            if (world.Characters.Next[s].Alive && world.Characters.Cold(s) is { IsPlayer: true } cold)
+            {
+                if (!people.TryGetValue(cold.Faction, out var members)) people[cold.Faction] = members = [];
+                members.Add(world.Characters.Next[s].Position);
+            }
         return people;
     }
 
+    static float Distance(Vector3 p, Vector2 at) => Vector2.Distance(new(p.X, p.Z), at);
     static bool Inside(Cave c, Vector3 p) => c.InPlan(p.X, p.Z) && MathF.Abs(p.Y - c.FloorAt(p.X, p.Z)) < 25;
-
-    static bool HasBuilt(World world, Cave c, PopulationData data) =>
-        world.Buildings.All.Any(b => data.IsPlayerFaction(world, b.Owner) && c.InPlan(b.Position.X, b.Position.Z));
 
     static Platoon? Platoon(World world, Group g, string mod) => world.Platoons.Find(g.Platoon) ?? world.Platoons.FindByTag(mod, g.Tag);
 
@@ -132,7 +144,7 @@ static class CaveLife
     }
 
     /// Two owners: the faction with nobody standing while the other still has someone loses.
-    static void SettleFight(World world, Cave c, PopulationData data, string mod, bool near, Action<string, bool> notify)
+    static void SettleFight(World world, Cave c, PopulationData data, string mod, Action<string> notify)
     {
         var sides = c.Groups.Select(g => (Group: g, Platoon: Platoon(world, g, mod))).Where(x => x.Platoon is not null).GroupBy(x => x.Platoon!.Faction).ToList();
         if (sides.Count < 2 || !c.Groups.TrueForAll(g => Platoon(world, g, mod) is null or { State: PlatoonState.Loaded })) return;
@@ -141,7 +153,7 @@ static class CaveLife
         var owner = sides.First(l => !fallen.Contains(l)).First().Platoon!;
         foreach (var side in fallen)
         {
-            if (near) notify($"{Residents.Name(data, owner.TemplateId, owner.Faction).Name} beat {Residents.Name(data, side.First().Platoon!.TemplateId, side.Key).Name} and hold the cave", false);
+            notify($"{Residents.Name(data, owner.TemplateId, owner.Faction).Name} beat {Residents.Name(data, side.First().Platoon!.TemplateId, side.Key).Name} and hold the cave");
             foreach (var (g, p) in side)
             {
                 Release(world, p!, mod);
@@ -153,7 +165,7 @@ static class CaveLife
     public static int IsStanding(World world, Platoon p) => world.Squads.Find(p.SquadId)?.Members.Count(id =>
         world.Characters.TryResolveNext(id, out int s) && world.Characters.Next[s].Alive && world.Characters.Cold(s) is { Medical: not { Incapacitated: true }, InSomething: HeldState.None }) ?? 0;
 
-    static void MakeEmpty(World world, Cave c, PopulationData data, string mod, bool player, Action<string, bool> notify)
+    static void MakeEmpty(World world, Cave c, PopulationData data, string mod, int faction, Action<int, string> notify)
     {
         int previous = -1;
         foreach (var g in c.Groups)
@@ -165,21 +177,21 @@ static class CaveLife
         string who = c.Who;
         bool animal = c.Animal;
         c.Groups.Clear();
-        (c.Who, c.Animal, c.ClearedAt, c.EmptyChecks, c.ClearedByPlayer) = ("", false, world.GameHours, 0, player);
-        if (!player) return;
-        c.Known = "";
-        notify(c.PlayerBuilt ? $"Your cave is safe again: {who} beaten" : $"Cave cleared: {who} beaten", false);
+        (c.Who, c.Animal, c.ClearedAt, c.EmptyChecks, c.ClearedFaction) = ("", false, world.GameHours, 0, faction);
+        if (faction < 0) return;
+        c.Known[faction] = "";
+        notify(faction, c.Owner == faction ? $"Your cave is safe again: {who} beaten" : $"Cave cleared: {who} beaten");
 
         // One cave less to rob caravans: the closest town hears about it.
         if (NearestTown(world, data, c.Mouth) is not { } town) return;
-        int holder = data.FactionOfSite(town.Index), self = data.PlayerFactionOf(world);
+        int holder = data.FactionOfSite(town.Index), self = faction;
         if (previous < 0) previous = data.FactionIndex(Residents.FactionOf(data, who));
         var relations = data.Relations;
         if (holder == previous || previous >= 0 && !animal && relations.Get(holder, previous) > 0) return;
         float amount = animal ? 2 : c.Kind == CaveKind.Base ? 8 : 4;
         if (relations.Get(holder, self) >= 50) return;
         PlayerRelations.Add(world, relations, holder, self, amount, new(RelationCauseType.Deed), "a cave cleared");
-        notify($"{town.Town.Name} is safer now: {data.Db.Find(data.FactionId(holder) ?? "")?.Name} relations +{amount:0}", false);
+        notify(faction, $"{town.Town.Name} is safer now: {data.Db.Find(data.FactionId(holder) ?? "")?.Name} relations +{amount:0}");
     }
 
     /// The closest inhabited town.
@@ -211,20 +223,24 @@ static class CaveLife
 }
 
 /// The caves the player has already found, on the game's world map.
-sealed class CaveMap(Func<DigWork?> digWork) : IUiExtension
+sealed class CaveMap : IUiExtension
 {
     static readonly Vector4 Red = new(0.95f, 0.45f, 0.35f, 1), Green = new(0.55f, 0.9f, 0.5f, 1), Grey = new(0.75f, 0.75f, 0.7f, 1), Yellow = new(0.95f, 0.85f, 0.45f, 1);
 
     public string Id => "excavation-map";
 
-    public void Register(UiRegistration registration) => registration.AddMapMarkers(_ => Markers());
+    public void Register(UiRegistration registration) => registration.AddMapMarkers(m => Markers(m.Snapshot));
 
-    IEnumerable<UiMapMarker> Markers()
+    static IEnumerable<UiMapMarker> Markers(WorldSnapshot snapshot)
     {
-        foreach (var c in digWork()?.Caves ?? [])
+        if (snapshot.Extra<DigOptions>() is not { } options || snapshot.Extra<DigLayouts>() is not { } layout) yield break;
+        int faction = snapshot.Viewer.Faction;
+        for (int i = 0; i < layout.Caves.Length; i++)
         {
-            if (c.Known is not { } known) continue;
-            var (group, color, row) = c.PlayerBuilt ? ("Outpost", Green, "Yours") : known switch
+            var c = layout.Caves[i];
+            if (i >= options.Survey.Length || options.Survey[i] is not { } survey || survey.Id != c.Id
+                || !survey.Known.TryGetValue(faction, out string? known)) continue;
+            var (group, color, row) = survey.Owner == faction ? ("Outpost", Green, "Yours") : known switch
             {
                 "" => ("SmallPlace", Grey, "Empty"), "?" => ("SmallPlace", Yellow, "Unexplored"), _ => ("Nest", Red, known),
             };
