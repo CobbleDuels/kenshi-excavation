@@ -74,8 +74,9 @@ public sealed partial class DigWork
             return Refuse("That ground belongs to another faction");
         foreach (var cave in Caves)
         {
+            if (!Meets(fresh.Plan, cave)) continue;
             cave.Claim(world);
-            if (cave.Owner >= 0 && !Share(world, owner, cave.Owner) && Meets(fresh.Plan, cave))
+            if (cave.Owner >= 0 && !Share(world, owner, cave.Owner))
                 return Refuse("That ground belongs to another faction");
         }
 

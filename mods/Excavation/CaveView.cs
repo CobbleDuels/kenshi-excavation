@@ -162,20 +162,30 @@ public static class CaveView
     /// In the tunnel and under the rock: the entrance is open to the sky.
     static bool Covered(Vector3 p) => InTunnel(p) && p.Y < Height(p.X, p.Z);
 
-    static bool InTunnel(Vector3 p) => TunnelAt(p) is not null;
-
-    static ICavity? TunnelAt(Vector3 p)
+    static bool InTunnel(Vector3 p)
     {
         foreach (var t in _tunnels)
-            if (t.Inside(p) > 0) return t;
-        return null;
+            if (t.Inside(p) > 0) return true;
+        return false;
+    }
+
+    /// Where pieces join, one narrows down to nothing in the middle of the other: the roomiest one counts, or the camera would meet a wall there.
+    static ICavity? TunnelAt(Vector3 p)
+    {
+        ICavity? best = null;
+        float room = 0;
+        foreach (var t in _tunnels)
+            if (t.Inside(p) is var inside && inside > room) (best, room) = (t, inside);
+        return best;
     }
 
     static ICavity? Under(float x, float z)
     {
+        ICavity? best = null;
+        float room = float.NegativeInfinity;
         foreach (var t in _tunnels)
-            if (t.InPlan(x, z)) return t;
-        return null;
+            if (t.InPlan(x, z) && t.Inside(new(x, t.FloorAt(x, z) + 4, z)) is var inside && inside > room) (best, room) = (t, inside);
+        return best;
     }
 
     /// Is there rock at this point?

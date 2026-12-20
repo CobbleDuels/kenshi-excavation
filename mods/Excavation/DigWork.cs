@@ -54,7 +54,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal Cave[] Caves { get; private set; } = [];
     readonly HashSet<int> _cells = [];
     string? _loadNotice;
-    bool _readDigs;
+    bool _readDigs, _checkTerrain;
 
     public void Register(ChooserRegistry chooser) => chooser.Jobs(DigTask, this);
 
@@ -64,6 +64,14 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         {
             ApplyTerrain(world, _cuts);
             _cuts.Clear();
+        }
+        if (_checkTerrain)
+        {
+            // A save made right after a bite can miss its cut: the terrain only takes it on the next tick.
+            foreach (var dig in _digs.Where(o => o.Started))
+                if (dig.Terrain() is var cut && !(world.Terrain.Patches.Find(mod + "/" + dig.Id) is { } made && made.Raw.SequenceEqual(cut.Raw)))
+                    _cuts.Add(new SetTerrainPatch(cut.WithId(mod + "/" + dig.Id)) { Tick = world.Tick + 1 });
+            _checkTerrain = false;
         }
         Migrate(world);
         (_pace, _hunger, _wear) = (settings.Speed, settings.Hunger, settings.Wear);
@@ -339,7 +347,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     {
         Migrate(world);
         _data ??= world.SystemOf<Meitou.Simulation.Population.PopulationSystem>()?.Data;
-        if (world.Tick % 60 == 0 && _data is { } data && _scatterer.Find(world, data, _cells, _redone, Caves) is { } cell)
+        if (_data is { } data && _scatterer.Find(world, data, _cells, _redone, Caves) is { } cell)
         {
             _cells.Add(cell.Cell);
             if (cell.Cave is { } fresh && !Occupied(world, fresh) && world.Terrain.Patches.Count < WorldTerrain.MaxPatches)
@@ -571,6 +579,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         w.Write(_cells.Count);
         foreach (int c in _cells.Order()) w.Write(c);
         w.Write(_lastId);
+        w.Write(_scatterer.Salt);
         w.Write(_redone.Count);
         foreach (var (cell, count) in _redone.OrderBy(x => x.Key)) { w.Write(cell); w.Write(count); }
         w.Flush();
@@ -592,6 +601,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (version >= 7)
         {
             _lastId = r.ReadInt32();
+            _scatterer.Salt = r.ReadInt32();
+            _checkTerrain = true;
             for (int n = r.ReadInt32(); n > 0; n--) _redone.Add(r.ReadInt32(), r.ReadInt32());
         }
         else _migrate = true;

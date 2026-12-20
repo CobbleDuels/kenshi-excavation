@@ -199,7 +199,7 @@ public sealed class Dig
         return FloorAt(Plan.ToShape((float)x, (float)z).X);
     }
 
-    TerrainPatch Terrain()
+    internal TerrainPatch Terrain()
     {
         var samples = (ushort[])_ground.Clone();
         var changed = new bool[samples.Length];

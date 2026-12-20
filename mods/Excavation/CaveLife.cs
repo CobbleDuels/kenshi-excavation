@@ -17,7 +17,7 @@ static class CaveLife
     public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify)
     {
         if (world.Tick % 40 != c.Seed % 40) return;
-        c.Claim(world);
+        if (world.Tick % 400 < 40) c.Claim(world);
         var factions = Players(world);
         var people = factions.Values.SelectMany(p => p).ToList();
         var close = factions.Where(f => f.Value.Exists(p => Distance(p, c.Mouth) < Nearby || Inside(c, p))).Select(f => f.Key).ToArray();

@@ -445,17 +445,19 @@ public sealed class Cave : ICavity
         (_oldKnown, _oldCleared, _oldBuilt) = (null, false, false);
     }
 
+    /// The cave belongs to the first faction of players that builds in it, for as long as something of theirs stands there.
     internal void Claim(World world)
     {
-        if (Owner >= 0) return;
+        int heir = -1;
         foreach (var site in world.Buildings.All)
         {
             var p = site.Position;
-            if (site.TownBuilt || site.Stowed || site.Carried is not null || world.Players.Of(site.Owner) is null
-                || !InPlan(p.X, p.Z) || MathF.Abs(p.Y - FloorAt(p.X, p.Z)) >= 25) continue;
-            Owner = site.Owner;
-            Known.TryAdd(Owner, "?");
-            return;
+            if (site.TownBuilt || site.Stowed || site.Carried is not null || !InPlan(p.X, p.Z) || MathF.Abs(p.Y - FloorAt(p.X, p.Z)) >= 25
+                || world.Players.Of(site.Owner) is null) continue;
+            if (site.Owner == Owner) return;
+            if (heir < 0) heir = site.Owner;
         }
+        Owner = heir;
+        if (Owner >= 0) Known.TryAdd(Owner, "?");
     }
 }
