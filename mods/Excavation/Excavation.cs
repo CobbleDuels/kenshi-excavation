@@ -295,7 +295,7 @@ public sealed class Excavation : IMod, IModDataPhase
         return true;
     }
 
-    static string Reached(Dig? way) => way is null ? "" : Levels.Degrees(way.Plan.Shape.End) is var steep && steep > 25
+    static string Reached(Dig? way) => way is null ? "" : Levels.IsFlight(way.Plan.Shape)
         ? $", {(way.Rise < 0 ? "down" : "up")} the stairs" : $", {(way.Rise < 0 ? "down" : "up")} a ramp";
 
     /// What digging that much costs in pickaxes, in untrained hands.

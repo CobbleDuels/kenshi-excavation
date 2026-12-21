@@ -19,4 +19,38 @@ static class Levels
         Math.Clamp(MathF.Round((distance - (room.End - room.Start) / 2) / 18) * 18, Shortest, Longest);
 
     internal static float Degrees(float length) => MathF.Atan(Height / (length - Top - Landing)) * 180 / MathF.PI;
+
+    internal static bool IsFlight(Shape shape) => shape.IsStairs && Degrees(shape.End) > 25;
+
+    /// Draw stone treads inside the tunnel while preserving the continuous walkable slope.
+    internal static Mesh Treads(Tunnel tunnel)
+    {
+        var mesh = new Mesh();
+        if (!IsFlight(tunnel.Plan.Shape) || tunnel.Ramp is not { } ramp) return mesh;
+        const int count = 18;
+        float run = (tunnel.Plan.Shape.End - Landing - Top) / count;
+        float rise = (ramp.Floor - tunnel.Floor) / count;
+        bool up = rise > 0;
+        var forward = new Vector3(tunnel.Plan.Forward.X, 0, tunnel.Plan.Forward.Y);
+        var side = new Vector3(-forward.Z, 0, forward.X);
+        var face = up ? -forward : forward;
+        const float half = 32;
+        for (int i = 0; i < count; i++)
+        {
+            float start = Top + i * run, end = start + run;
+            // Leave the working face clear until this whole tread has been dug.
+            if (end > tunnel.End - 24) break;
+            float high = rise * (up ? i + 1 : i) + 0.35f;
+            float low = high - MathF.Abs(rise) - 0.35f;
+            float edge = up ? start : end;
+            mesh.Quad(Point(start, high, -half, Vector3.UnitY), Point(start, high, half, Vector3.UnitY),
+                Point(end, high, half, Vector3.UnitY), Point(end, high, -half, Vector3.UnitY));
+            mesh.Quad(Point(edge, low, -half, face), Point(edge, low, half, face),
+                Point(edge, high, half, face), Point(edge, high, -half, face));
+        }
+        return mesh;
+
+        Mesh.Vertex Point(float x, float y, float z, Vector3 normal) =>
+            new(forward * x + Vector3.UnitY * y + side * z, normal, side, new(z / 36, (normal.Y > 0 ? x : y) / 36));
+    }
 }

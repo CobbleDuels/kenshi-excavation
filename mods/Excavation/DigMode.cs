@@ -15,7 +15,7 @@ public enum Tool { Enter, Down, Ramp, Reinforce }
 public static class DigMode
 {
     const string Panel = "dig-bar";
-    internal const float Width = 660, Height = 158;
+    internal const float Width = 660, Height = 190;
 
     public static bool Active { get; private set; }
     public static Tool Tool { get; internal set; }
@@ -26,8 +26,14 @@ public static class DigMode
     public static int Turn { get; private set; }
     static int _level;
     /// One floor down, the same floor or one floor up.
-    internal static int Level => Tool == Tool.Enter ? _level : 0;
-    internal static void ChangeLevel(int steps) => _level = Math.Clamp(_level + steps, -1, 1);
+    internal static bool CanChangeLevel => Tool == Tool.Enter;
+    internal static int Level => CanChangeLevel ? _level : 0;
+    internal static string LevelText => Level switch { -1 => "Level below", 1 => "Level above", _ => "Same level" };
+    internal const string BelowTooltip = "Plan one floor lower [Alt + wheel down]", AboveTooltip = "Plan one floor higher [Alt + wheel up]";
+    internal static void ChangeLevel(int steps)
+    {
+        if (CanChangeLevel) _level = Math.Clamp(_level + steps, -1, 1);
+    }
     public static Shape Shape => Shape.All[Index].Scaled(Scale, Tool == Tool.Enter ? Shape.Roofs[Roof] : 1);
 
     /// What the player asked for since the last frame; whoever handles it reads and clears it.
@@ -116,7 +122,7 @@ public static class DigMode
         else if (key == Key.X) Cancel = true;
         else if (key == Key.F) Send = true;
         else if (key == Key.R) Rotate();
-        else if (key == Key.L) _level = _level switch { 0 => -1, < 0 => 1, _ => 0 };
+        else if (key == Key.L && CanChangeLevel) _level = _level switch { 0 => -1, < 0 => 1, _ => 0 };
         else if (key == Key.H) Roof = (Roof + 1) % Shape.Roofs.Length;
         else if (key is Key.Equal or Key.KeypadAdd) Resize(ScaleStep);
         else if (key is Key.Minus or Key.KeypadSubtract) Resize(-ScaleStep);
@@ -128,10 +134,11 @@ public static class DigMode
 
     static bool OnWheel(PlayerInterface __instance, float steps, ref bool __result)
     {
-        if (!Active || !__instance.UiVisible || __instance.ModalOpen || __instance.HeldModifiers is var held
-            && !held.HasFlag(KeyModifiers.Shift) && !held.HasFlag(KeyModifiers.Alt)) return true;
-        if (__instance.HeldModifiers.HasFlag(KeyModifiers.Alt)) ChangeLevel(Math.Sign(steps));
-        else Resize(steps > 0 ? ScaleStep : -ScaleStep);
+        if (!Active || !__instance.UiVisible || __instance.UiEditing || __instance.ModalOpen || __instance.Build.Active || steps == 0) return true;
+        var held = __instance.HeldModifiers;
+        if (held.HasFlag(KeyModifiers.Alt) && CanChangeLevel) ChangeLevel(Math.Sign(steps));
+        else if (held.HasFlag(KeyModifiers.Shift)) Resize(steps > 0 ? ScaleStep : -ScaleStep);
+        else return true;
         __result = true;
         return false;
     }
@@ -235,17 +242,20 @@ public static class DigMode
         if (ui.Button("lower", R(498, 76, 30, 30), "-", disabled: !CanRaise || Roof == 0, tooltip: LowerTooltip)) Raise(-1);
         canvas.DrawCenteredText(RoofText, R(528, 76, 90, 30), 12 * s, CanRaise ? colors.PaperLight : colors.Main);
         if (ui.Button("higher", R(618, 76, 30, 30), "+", disabled: !CanRaise || Roof == Shape.Roofs.Length - 1, tooltip: RaiseTooltip)) Raise(1);
+        if (ui.Button("level-below", R(498, 112, 30, 26), "-", disabled: !CanChangeLevel || Level == -1, tooltip: BelowTooltip)) ChangeLevel(-1);
+        canvas.DrawCenteredText(LevelText, R(528, 112, 90, 26), 12 * s, CanChangeLevel ? colors.PaperLight : colors.Main);
+        if (ui.Button("level-above", R(618, 112, 30, 26), "+", disabled: !CanChangeLevel || Level == 1, tooltip: AboveTooltip)) ChangeLevel(1);
 
         string text = canvas.Renderer.FitText(Aim.Text, 636 * s, 12 * s);
-        ui.Text(text, b.X + 12 * s, b.Y + 112 * s, 12, Aim.Error ? colors.BadBright : colors.PaperLight);
+        ui.Text(text, b.X + 12 * s, b.Y + 144 * s, 12, Aim.Error ? colors.BadBright : colors.PaperLight);
         if (OffersCleanup)
         {
-            ui.Text(CleanupText, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
-            if (ui.Button("cleanup", R(CleanupLeft, 130, 648 - CleanupLeft, 22), CleanupLabel, _confirmCleanup)) PressCleanup();
+            ui.Text(CleanupText, b.X + 12 * s, b.Y + 165 * s, 11, colors.Main);
+            if (ui.Button("cleanup", R(CleanupLeft, 162, 648 - CleanupLeft, 22), CleanupLabel, _confirmCleanup)) PressCleanup();
             return;
         }
-        ui.Text(Status, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
-        if (Digs is [var dig, ..]) ui.ProgressBar("work", R(400, 136, 248, 10), dig.Progress);
+        ui.Text(Status, b.X + 12 * s, b.Y + 165 * s, 11, colors.Main);
+        if (Digs is [var dig, ..]) ui.ProgressBar("work", R(400, 168, 248, 10), dig.Progress);
     }
 
     /// Game hours, short.

@@ -743,6 +743,7 @@ public static class CaveView
         var rockTint = CliffTint(biome, colour);
         var exterior = cavity is Cave ? Tones(colour ?? new(0.7f), biome) : default;
         Save(rock, cliff, true);
+        if (cavity is Tunnel { Plan.Shape.IsStairs: true } stairs) Save(Levels.Treads(stairs), cliff, true);
         if (cavity is Cave cave)
         {
             foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius)))
