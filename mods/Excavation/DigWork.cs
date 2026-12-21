@@ -522,6 +522,17 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 var p = dig.Station(m, index, behind, side);
                 if (Stands(world, dig, p)) return p;
             }
+        // On a mountain the ground in front of the mouth may be too steep, or under rocks that only leave with the first of the soil: the entrance is
+        // struck from the closest footing.
+        if (!dig.Downward && !dig.IsRamp && dig.Plan.Link == 0 && m.Center.X < dig.Plan.Shape.Start + 36)
+            for (float far = 18; far <= 108; far += 9)
+                for (int side = 0; side < 16; side++)
+                {
+                    var (sin, cos) = MathF.SinCos((side + index) * MathF.PI / 8);
+                    var p = dig.Plan.ToMap(m.Center + new Vector2(cos, sin) * far);
+                    float height = HeightAt(dig, p) ?? terrain.HeightAt(p.X, p.Y);
+                    if (MathF.Abs(height - dig.Floor) < FloorTolerance && world.Walkability.IsWalkable(p.X, p.Y, height)) return p;
+                }
         // In the open, people can strike from any side.
         if (dig.Downward || dig.IsRamp)
             for (float far = 18; far <= 72; far += 9)

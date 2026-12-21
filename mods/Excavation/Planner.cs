@@ -1,6 +1,7 @@
 using System.Numerics;
 using Meitou.Data.World;
 using Meitou.Modding;
+using Meitou.Simulation.Navigation;
 
 namespace Excavation;
 
@@ -8,7 +9,7 @@ namespace Excavation;
 sealed record Target(Plan Plan, float Floor, Dig? Dig, string? Reason, float Rise = 0, DigView? Neighbor = null, Dig? Way = null, Tunnel? Stairs = null);
 
 /// Builds a dig from the current terrain, both for the preview and on the server.
-sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPatches? visible = null)
+sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPatches? visible = null, NavWorld? paths = null)
 {
     const float Layer = 30; // 3 m; a pick hit goes down half of it
     internal const float MaxReach = 1500; // 150 m from the character
@@ -118,7 +119,75 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
         Target Refuse(string reason) => new(plan, floor, null, reason);
         if (floor < LowestFloor) return Refuse("Too deep: water would flood it");
         if (Check(plan, floor, down) is { } reason) return Refuse(reason);
-        return Dig.Create("", plan, floor, down, Read) is { } dig ? new(plan, floor, dig, null) : Refuse("Nothing left to dig here");
+        if (Dig.Create("", plan, floor, down, Read) is not { } dig) return Refuse("Nothing left to dig here");
+        if (!down && !Leads(dig)) return Refuse("Too steep in front: people can't walk up to this spot");
+        return Cuts(dig) ? Refuse(CutsOff) : new(plan, floor, dig, null);
+    }
+
+    const string CutsOff = "This would cut the only way to part of the land";
+    bool Cuts(Dig dig) => paths is not null && Route.Cuts(paths, dig, digs);
+
+    /// Can people walk from the mouth to open ground? The game makes paths from one terrain point in two, cut into triangles, and only over the edges
+    /// between two of them that are not too steep. On a mountain the ground in front may be a cliff: the dig would open onto nothing.
+    bool Leads(Dig dig)
+    {
+        const int step = 2, cells = 48, side = cells + 1; // 86 m to each side of the mouth
+        float flat = MathF.Cos(40 * MathF.PI / 180);
+        var plan = dig.Plan;
+        var mouth = plan.ToMap(new(plan.Shape.Start, 0));
+        var (c, r) = WorldLayout.ToSample(mouth.X, mouth.Y);
+        int First(double middle) => Math.Clamp((int)middle - cells, 0, WorldLayout.HeightmapSize - 1 - cells * step) / step * step;
+        int column = First(c), row = First(r);
+        var ground = Read(column, row, cells * step + 1, cells * step + 1);
+        var points = new Vector3[side * side];
+        for (int i = 0; i < points.Length; i++)
+        {
+            int dx = i % side * step, dz = i / side * step;
+            var (x, z) = WorldLayout.FromSample(column + dx, row + dz);
+            Vector2 p = new((float)x, (float)z);
+            float height = WorldLayout.RawToHeight(ground[dz * (cells * step + 1) + dx]);
+            points[i] = new(p.X, dig.Digs(p) ? MathF.Min(height, dig.FloorAt(p)) : height, p.Y);
+        }
+
+        // Triangles 2n and 2n + 1 share the diagonal of cell n.
+        (int A, int B, int C) Corners(int t)
+        {
+            int a = t / 2 / cells * side + t / 2 % cells;
+            return t % 2 == 0 ? (a, a + side, a + side + 1) : (a, a + side + 1, a + 1);
+        }
+        bool Walkable(int t)
+        {
+            var (a, b, d) = Corners(t);
+            return MathF.Abs(Vector3.Normalize(Vector3.Cross(points[b] - points[a], points[d] - points[a])).Y) >= flat;
+        }
+        Vector2 Ahead(int t)
+        {
+            var (a, b, d) = Corners(t);
+            var middle = (points[a] + points[b] + points[d]) / 3;
+            return plan.ToShape(middle.X, middle.Z);
+        }
+
+        var seen = new bool[cells * cells * 2];
+        var queue = new Queue<int>();
+        float doorstep = plan.Shape.Start + plan.Shape.Outward + 36;
+        void Enter(int t)
+        {
+            // Not through the dig itself: it may come out on the other side of the mountain.
+            if (seen[t] || !Walkable(t) || Ahead(t) is var p && p.X > doorstep && plan.Shape.Contains(p, 9)) return;
+            seen[t] = true;
+            queue.Enqueue(t);
+        }
+        for (int t = 0; t < seen.Length; t++)
+            if (Ahead(t) is var p && p.X <= doorstep && p.X > -plan.Setback + plan.Shape.Start - 9 && MathF.Abs(p.Y) <= plan.Shape.HalfWidthAt(MathF.Max(p.X, plan.Shape.Start)) + 9) Enter(t);
+        while (queue.TryDequeue(out int t))
+        {
+            int n = t / 2, i = n % cells, j = n / cells;
+            if (i == 0 || j == 0 || i == cells - 1 || j == cells - 1) return true;
+            Enter(t ^ 1);
+            Enter(t % 2 == 0 ? 2 * (n + cells) + 1 : 2 * (n - cells));
+            Enter(t % 2 == 0 ? 2 * (n - 1) + 1 : 2 * (n + 1));
+        }
+        return false;
     }
 
     /// Why the plan does not work there; null when it does.
@@ -145,6 +214,8 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
                     repeated++;
                 }
             if (repeated > points * 0.7f) return "This spot is already part of your base";
+            var slope = Levels.Slope(plan, floor, rise);
+            if (Stones.Blocks(plan, x => slope?.At(x, floor) ?? floor)) return "One of the map's huge rocks is in the way";
         }
         return null;
     }
@@ -180,6 +251,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
         float floor = neighbor.JoinFloor;
         string? blocker = neighbor.Finished && !neighbor.IsOpenAt(plan.Access) ? "That part was never dug" : Check(plan, floor, down);
         var dig = blocker is null ? Dig.Create("", plan, floor, down, Read) : null;
+        if (dig is not null && Cuts(dig)) (dig, blocker) = (null, CutsOff);
         return new(plan, floor, dig, dig is null ? blocker ?? "Nothing left to dig here" : null, 0, neighbor);
     }
 
@@ -200,6 +272,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
             ?? (Roofed(way, floor, rise) && Roofed(plan, to) ? null : "The mountain is too low here for another level");
         var passage = blocker is null ? Dig.Create("", way, floor, false, Read, rise) : null;
         var dig = passage is null ? null : Dig.Create("", plan, to, false, Read);
+        if (dig is not null && (Cuts(passage!) || Cuts(dig))) (dig, blocker) = (null, CutsOff);
         return new(plan, to, dig, dig is null ? blocker ?? "Nothing left to dig here" : null, 0, neighbor, dig is null ? null : passage, stairs);
     }
 }

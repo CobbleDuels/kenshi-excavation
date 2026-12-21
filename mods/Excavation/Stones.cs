@@ -1,5 +1,7 @@
 using System.Numerics;
 using Meitou.Content;
+using Meitou.Data;
+using Meitou.Data.Fcs;
 using Meitou.Data.World;
 using Meitou.Modding;
 using Meitou.Simulation.Navigation;
@@ -16,10 +18,13 @@ static class Stones
     const float Body = 9;
     static Func<DigView[]> _digs = null!;
     static CollisionCache? _shapes;
+    static GameDatabase? _data;
+    static Func<GameInstall?> _install = null!;
+    static MapFeatureFile? _features;
 
     public static void Install(ModContext c, Func<DigView[]> digs)
     {
-        _digs = digs;
+        (_digs, _data, _install) = (digs, c.Data, () => c.Terrain._host.Install);
         Hooks.Patch(c, typeof(ZoneGeometryGatherer), "AddFoliageObstacle", prefix: new(typeof(Stones), nameof(Stays)));
     }
 
@@ -58,6 +63,78 @@ static class Stones
         return min.Y < high + 25 && max.Y > low && dig.IsOpenInBox(a, b);
 
         float Level(Vector2 corner) => dig.Floor + dig.Rise * Math.Clamp(dig.Plan.ToShape(corner.X, corner.Y).X, 0, dig.Plan.Shape.End);
+    }
+
+    /// Is one of the map's huge rocks (cliffs, stacks, statues) in the way of a dig? They are placed one by one, not scattered like the loose ones,
+    /// and stand far beyond the dig, so they can't leave with the soil: their inside stays closed to people.
+    internal static bool Blocks(Plan plan, Func<float, float> floorAt)
+    {
+        const float head = 18; // what people need above the floor
+        const float step = 9;
+        if (_data is not { } data || _install() is not { } install) return false;
+        var shapes = _shapes ??= new(install);
+        var middle = plan.ToMap(new((plan.Shape.Start + plan.Shape.End) / 2, 0));
+        var features = _features ??= MapFeatureFile.Open(install);
+        var zone = WorldLayout.ZoneOf(middle.X, middle.Y);
+        Vector2 a = plan.ToMap(new(plan.Shape.Start, -plan.Shape.Reach)), b = plan.ToMap(new(plan.Shape.End, plan.Shape.Reach));
+        Vector2 low = Vector2.Min(a, b), high = Vector2.Max(a, b);
+        var near = new List<Vector3[]>();
+        for (int z = zone.Y - 1; z <= zone.Y + 1; z++)
+            for (int x = zone.X - 1; x <= zone.X + 1; x++)
+            {
+                int index = z * WorldLayout.ZoneCount + x;
+                if (x < 0 || z < 0 || x >= WorldLayout.ZoneCount || z >= WorldLayout.ZoneCount || index >= features.Zones.Count) continue;
+                foreach (var feature in features.Zones[index])
+                {
+                    if (data.Find(feature.StringId) is not { Type: FcsRecordType.MapFeatures } record
+                        || record.GetPath("collision") is not { Length: > 0 } path || shapes.Get(path) is not { } rock) continue;
+                    var place = WorldObjectLayout.InstanceTransform(feature.Position, feature.Rotation, feature.Scale);
+                    foreach (var chunk in rock.Shapes)
+                    {
+                        var points = Array.ConvertAll(chunk.Vertices, v => Vector3.Transform(v, place));
+                        if (points.Length == 0 || points.Max(p => p.X) < low.X || points.Min(p => p.X) > high.X
+                            || points.Max(p => p.Z) < low.Y || points.Min(p => p.Z) > high.Y) continue;
+                        near.Add([.. chunk.Indices.Select(i => points[i])]);
+                    }
+                }
+            }
+        if (near.Count == 0) return false;
+
+        int free = 0, closed = 0;
+        for (float x = plan.Shape.Start - 36; x <= plan.Shape.End; x += step)
+        {
+            float half = MathF.Max(plan.Shape.HalfWidthAt(MathF.Max(x, plan.Shape.Start)) - 9, 0), floor = floorAt(x);
+            int open = 0;
+            for (float y = -half; y <= half; y += step)
+            {
+                var at = plan.ToMap(new(x, y));
+                if (near.Exists(rock => Closed(rock, at, floor))) closed++;
+                else open++;
+            }
+            free += open;
+            if (open < 2 && half >= step) return true; // no way past it
+        }
+        return closed > free;
+
+        // Straight up from the floor: under its top means inside it.
+        static bool Closed(Vector3[] rock, Vector2 at, float floor)
+        {
+            float nearest = float.MaxValue;
+            bool top = false;
+            for (int i = 0; i + 2 < rock.Length; i += 3)
+            {
+                Vector3 a = rock[i], b = rock[i + 1], c = rock[i + 2];
+                float area = (b.X - a.X) * (c.Z - a.Z) - (b.Z - a.Z) * (c.X - a.X);
+                if (MathF.Abs(area) < 1e-6f) continue;
+                float u = ((b.X - at.X) * (c.Z - at.Y) - (b.Z - at.Y) * (c.X - at.X)) / area;
+                float v = ((c.X - at.X) * (a.Z - at.Y) - (c.Z - at.Y) * (a.X - at.X)) / area;
+                float w = 1 - u - v;
+                if (u < 0 || v < 0 || w < 0) continue;
+                float y = u * a.Y + v * b.Y + w * c.Y;
+                if (y > floor + 1 && y < nearest) (nearest, top) = (y, area < 0);
+            }
+            return nearest < float.MaxValue && (top || nearest < floor + head);
+        }
     }
 
     /// The zone's rocks and trees without those a ramp or a pit took away.

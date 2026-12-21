@@ -12,6 +12,10 @@ static class NavigationSync
     static readonly ConditionalWeakTable<NavSystem, Pending> Worlds = new();
     static ModContext _context = null!;
     static string _prefix = "";
+    static volatile NavSystem? _nav;
+
+    /// The paths of the game in progress; null before there are any.
+    internal static NavWorld? Paths => _nav?.Walkability.World;
 
     internal static void Install(ModContext context)
     {
@@ -22,8 +26,11 @@ static class NavigationSync
             postfix: new HarmonyMethod(typeof(NavigationSync), nameof(Check)));
     }
 
-    static void Before(NavSystem __instance) =>
+    static void Before(NavSystem __instance)
+    {
+        _nav = __instance;
         Worlds.GetValue(__instance, static nav => new(nav.Runtime.Terrain.Current));
+    }
 
     static void Check(NavSystem __instance)
     {

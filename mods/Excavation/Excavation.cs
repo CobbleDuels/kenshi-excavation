@@ -263,7 +263,7 @@ public sealed class Excavation : IMod, IModDataPhase
         // What an enemy dug is drawn like any other hole, but the preview must not tell where it runs inside the rock.
         var hidden = Digs.Where(d => Hidden(d.Owner)).Select(d => d.Id).Concat(CaveOwners.Where(c => Hidden(c.Owner)).Select(c => c.Id));
         var planner = new Planner(_c.Terrain, [.. Digs.Where(d => !Hidden(d.Owner))],
-            BreachTerrain.Without(TerrainEditLayer.Shared.Current, _c.Id, hidden));
+            BreachTerrain.Without(TerrainEditLayer.Shared.Current, _c.Id, hidden), NavigationSync.Paths);
         _target = neighbor is null ? planner.AimAt(from, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Turn)
             : DigMode.Level != 0 ? planner.SnapLevel(neighbor, point, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Level)
             : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof]);

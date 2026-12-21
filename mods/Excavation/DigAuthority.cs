@@ -65,7 +65,7 @@ public sealed partial class DigWork
         bool Hidden(int other) => MayPlanBreach(world, owner, other);
         var planner = new Planner(terrain, [.. views.Where(d => !Hidden(d.Owner))],
             BreachTerrain.Without(world.Terrain.Patches, mod, views.Where(d => Hidden(d.Owner)).Select(d => d.Id)
-                .Concat(Caves.Where(c => Hidden(c.Owner)).Select(c => c.Id))));
+                .Concat(Caves.Where(c => Hidden(c.Owner)).Select(c => c.Id))), Route.Of(world.Walkability));
 
         Target? target = command.Level != 0 && neighbor is not null
             ? planner.SnapLevel(neighbor, command.Point, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof], command.Level)

@@ -251,6 +251,14 @@ public sealed partial class Dig
         bits[n / 8] |= (byte)(1 << (n % 8));
     }
 
+    /// Will the closest terrain point come out?
+    internal bool Digs(Vector2 map)
+    {
+        var (c, l) = WorldLayout.ToSample(map.X, map.Y);
+        int column = (int)Math.Round(c) - _column, row = (int)Math.Round(l) - _row;
+        return column >= 0 && row >= 0 && column < _columns && row < _rows && Array.Exists(_bites, m => m.Samples.Contains(row * _columns + column));
+    }
+
     Vector2 SamplePoint(int index)
     {
         var (x, z) = WorldLayout.FromSample(_column + index % _columns, _row + index / _columns);
