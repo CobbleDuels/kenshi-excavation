@@ -91,6 +91,8 @@ public static class CaveView
             parameters: [typeof(Vector3), typeof(WorldObjectRenderer.InteriorMemo).MakeByRefType()]);
         Hooks.Patch(c, typeof(WorldObjectRenderer), "AppearWeight", postfix: new(typeof(CaveView), nameof(NoFade)));
         Hooks.Patch(c, typeof(CharacterRenderer), "CollectLamps", postfix: new(typeof(CaveView), nameof(LightLanterns)));
+        Hooks.Patch(c, typeof(WorldLamps), "ConsiderCandidate", prefix: new(typeof(CaveView), nameof(LightLamp)));
+        Hooks.Patch(c, typeof(WorldLamps), nameof(WorldLamps.EmissiveDark), postfix: new(typeof(CaveView), nameof(GlowLamp)));
         Hooks.Patch(c, "IkGround.Sample", () => AccessTools.GetDeclaredMethods(typeof(IkGround))
             .SingleOrDefault(m => m.Name == nameof(IkGround.Sample) && m.GetParameters().Length == 8), postfix: new(typeof(CaveView), nameof(FeetOnFloor)));
         Hooks.Patch(c, "PlayerInterface constructor", () => AccessTools.GetDeclaredConstructors(typeof(PlayerInterface), searchForStatic: false)
@@ -118,7 +120,7 @@ public static class CaveView
         catch (ArgumentException) { return false; }
     }
 
-    /// Interior furniture goes under the rock as it does under a roof. The game still counts it as standing outdoors.
+    /// Interior furniture goes under the rock as it does under a roof. Indoors makes the game count it as indoors where that matters.
     static bool FurnishRock(PlacementAsk ask, PlacementFailure failure) =>
         failure == PlacementFailure.MustBeInside && Covered(ask.Position + new Vector3(0, 4, 0));
 
@@ -173,6 +175,19 @@ public static class CaveView
     {
         for (int i = 0; i < into.Count; i++)
             if (into[i].Rule == WorldLightRule.Night && Covered(into[i].Position)) into[i] = into[i] with { Rule = WorldLightRule.WhenBuildingOn };
+    }
+
+    /// The same for lamps built inside, which the game would switch off by day.
+    static void LightLamp(ref WorldLight l)
+    {
+        if (l.Rule == WorldLightRule.Night && Covered(l.Position)) l = l with { Rule = WorldLightRule.WhenBuildingOn };
+    }
+
+    static void GlowLamp(WorldLamps __instance, string placement, ref bool __result)
+    {
+        if (!__result || _tunnels.Length == 0) return;
+        foreach (int i in __instance._byPlacement[placement])
+            if (__instance.PowerFactor(i) > 0 && Covered(__instance._lamps![i].Position)) __result = false;
     }
 
     /// In the tunnel and under the rock: the entrance is open to the sky.

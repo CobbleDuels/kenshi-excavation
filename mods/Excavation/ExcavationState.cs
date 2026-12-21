@@ -68,6 +68,7 @@ public sealed partial class DigWork
 
     internal DigView[] PublishedDigs => _layouts?.Digs ?? [];
     internal Cave[] PublishedCaves => _layouts?.Caves ?? [];
+    internal float BaseHeight(float x, float z) => terrain.BaseHeightAt(x, z);
 
     public object Publish(World world)
     {

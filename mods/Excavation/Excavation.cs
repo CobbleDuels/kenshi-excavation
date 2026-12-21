@@ -67,6 +67,7 @@ public sealed class Excavation : IMod, IModDataPhase
         Pickaxe.Install(c);
         c.AddItemUse(Pickaxe.Item, use => _digWork?.Repair(use) ?? false);
         Shelter.Install(c, () => _digWork);
+        Indoors.Install(c);
         c.AddUi(new CaveMap());
         c.AddUi(new BreachMap());
         CaveView.Install(c);
