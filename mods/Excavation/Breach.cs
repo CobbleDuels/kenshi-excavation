@@ -50,6 +50,7 @@ public sealed partial class DigWork
     const float Clearance = 18; // room a person needs above a floor
     const float FloorTolerance = 25; // how far above or below the floor a worker still counts as standing on it
     const string HardRock = "The rock is too hard here";
+    const string NoWayIn = "No way in from here. Dig a tunnel or a room in from another side";
     readonly HashSet<string> _reinforced = [];
     readonly Dictionary<string, (string Defense, float Row, float Done)> _wallHits = [];
     readonly Dictionary<string, SealJob> _seals = [];
@@ -143,14 +144,25 @@ public sealed partial class DigWork
         }
         if (dig.Plan.Shape.IsStairs)
         {
-            StopAtWall(world, dig); // it slopes to its own room and can't meet the defender's floor: only a tunnel or a room breaks in
+            StopAtWall(world, dig, NoWayIn); // it slopes to its own room and can't meet the defender's floor: only a tunnel or a room breaks in
             return;
         }
         var hit = _wallHits.GetValueOrDefault(dig.Id);
-        float done = hit.Defense == defense.Id && hit.Row == bite.Center.X ? hit.Done + work : work;
+        bool started = hit.Defense == defense.Id && hit.Row == bite.Center.X;
+        if (!started && Opening(world, dig, bite, defense, NearDefenses(world, dig)) is null)
+        {
+            StopAtWall(world, dig, NoWayIn); // said before the work, not after it
+            return;
+        }
+        float done = started ? hit.Done + work : work;
         _wallHits[dig.Id] = (defense.Id, bite.Center.X, done);
         if (done >= WallEffort(dig, bite, defense.Id)) _pendingBreaches.Add(dig.Id);
     }
+
+    /// How the wall opens; null when it can't from here.
+    Breakthrough? Opening(World world, Dig dig, Bite bite, Defense defense, Defense[] defenses) =>
+        TryBreach(dig, bite, defense.Id, defense.Owner, defense.Floor, defense.At, p => FloorIsProtected(world, dig, p)) is { } opening
+            && !ProtectedClanAtJoint(world, dig, opening, defenses) ? opening : null;
 
     internal static Breakthrough? TryBreach(Dig dig, Bite bite, string defense, int owner,
         Func<Vector2, float?> defendedFloor, Func<Vector2, bool> defendedGround, Func<Vector2, bool> protectedGround)
@@ -205,11 +217,11 @@ public sealed partial class DigWork
     }
 
     /// The breach can never open here: the dig ends where it is.
-    void StopAtWall(World world, Dig dig)
+    void StopAtWall(World world, Dig dig, string why)
     {
         _wallHits.Remove(dig.Id);
         dig.GiveUp();
-        Notice(world, dig.Owner, HardRock);
+        Notice(world, dig.Owner, why);
     }
 
     internal static bool Valid(WorkWall command) => command.Work is WallWork.Reinforce or WallWork.Seal
@@ -322,11 +334,9 @@ public sealed partial class DigWork
                 PauseAtWall(world, dig);
                 continue;
             }
-            if (TryBreach(dig, bite, defense.Id, defense.Owner, defense.Floor, defense.At,
-                    p => FloorIsProtected(world, dig, p)) is not { } opening
-                || ProtectedClanAtJoint(world, dig, opening, defenses))
+            if (Opening(world, dig, bite, defense, defenses) is not { } opening)
             {
-                StopAtWall(world, dig);
+                StopAtWall(world, dig, NoWayIn);
                 continue;
             }
             dig.OpenWall(opening);
