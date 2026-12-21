@@ -93,7 +93,7 @@ public sealed partial class DigWork
 
     Defense[] NearDefenses(World world, Dig dig)
     {
-        if (world.Settings.Server is null || dig.Plan.Shape.IsStairs) return [];
+        if (world.Settings.Server is null) return [];
         bool Near(Vector2 p, float reach) =>
             Vector2.DistanceSquared(p, dig.Plan.Origin) <= MathF.Pow(reach + dig.Plan.Shape.Reach + 128, 2);
         var foreign = new List<Defense>();
@@ -141,6 +141,11 @@ public sealed partial class DigWork
             PauseAtWall(world, dig);
             return;
         }
+        if (dig.Plan.Shape.IsStairs)
+        {
+            StopAtWall(world, dig); // it slopes to its own room and can't meet the defender's floor: only a tunnel or a room breaks in
+            return;
+        }
         var hit = _wallHits.GetValueOrDefault(dig.Id);
         float done = hit.Defense == defense.Id && hit.Row == bite.Center.X ? hit.Done + work : work;
         _wallHits[dig.Id] = (defense.Id, bite.Center.X, done);
@@ -150,7 +155,7 @@ public sealed partial class DigWork
     internal static Breakthrough? TryBreach(Dig dig, Bite bite, string defense, int owner,
         Func<Vector2, float?> defendedFloor, Func<Vector2, bool> defendedGround, Func<Vector2, bool> protectedGround)
     {
-        if (dig.Downward || dig.IsRamp || dig.Tunnel is null) return null;
+        if (dig.Downward || dig.IsRamp || dig.Plan.Shape.IsStairs || dig.Tunnel is null) return null;
         var plan = dig.Plan;
         float join = MathF.Max(plan.Threshold + 36, bite.Center.X - 27);
         float limit = MathF.Min(plan.Shape.End - 24, bite.Center.X + 72);
