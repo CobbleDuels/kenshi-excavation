@@ -106,29 +106,29 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
             Add(shape);
         }
 
-        Add(Button("dig-smaller", At(498, 40, 30, 30), "-", () => DigMode.Resize(-DigMode.ScaleStep), "Smaller [-] or [Shift + wheel]", enabled: DigMode.CanShrink));
-        Add(Text("dig-scale", At(528, 47, 90, 16), $"Size {DigMode.Scale * 100:0}%", _centered));
-        Add(Button("dig-bigger", At(618, 40, 30, 30), "+", () => DigMode.Resize(DigMode.ScaleStep), "Bigger [=] or [Shift + wheel]", enabled: DigMode.CanGrow));
-        Add(Button("dig-lower", At(498, 76, 30, 30), "-", () => DigMode.Raise(-1), DigMode.LowerTooltip, enabled: DigMode.CanRaise && DigMode.Roof > 0));
-        Add(Text("dig-roof", At(528, 83, 90, 16), DigMode.RoofText, _centered, DigMode.CanRaise ? null : Dim));
-        Add(Button("dig-higher", At(618, 76, 30, 30), "+", () => DigMode.Raise(1), DigMode.RaiseTooltip, enabled: DigMode.CanRaise && DigMode.Roof < Shape.Roofs.Length - 1));
-        Add(Button("dig-level-below", At(498, 112, 30, 26), "-", () => DigMode.ChangeLevel(-1), DigMode.BelowTooltip, enabled: DigMode.CanChangeLevel && DigMode.Level > -1));
-        Add(Text("dig-level", At(528, 117, 90, 16), DigMode.LevelText, _centered, DigMode.CanChangeLevel ? null : Dim));
-        Add(Button("dig-level-above", At(618, 112, 30, 26), "+", () => DigMode.ChangeLevel(1), DigMode.AboveTooltip, enabled: DigMode.CanChangeLevel && DigMode.Level < 1));
+        Add(Button("dig-smaller", At(498, 40, 30, 20), "-", () => DigMode.Resize(-DigMode.ScaleStep), "Smaller [-] or [Shift + wheel]", enabled: DigMode.CanShrink));
+        Add(Text("dig-scale", At(528, 42, 90, 16), $"Size {DigMode.Scale * 100:0}%", _centered));
+        Add(Button("dig-bigger", At(618, 40, 30, 20), "+", () => DigMode.Resize(DigMode.ScaleStep), "Bigger [=] or [Shift + wheel]", enabled: DigMode.CanGrow));
+        Add(Button("dig-lower", At(498, 63, 30, 20), "-", () => DigMode.Raise(-1), DigMode.LowerTooltip, enabled: DigMode.CanRaise && DigMode.Roof > 0));
+        Add(Text("dig-roof", At(528, 65, 90, 16), DigMode.RoofText, _centered, DigMode.CanRaise ? null : Dim));
+        Add(Button("dig-higher", At(618, 63, 30, 20), "+", () => DigMode.Raise(1), DigMode.RaiseTooltip, enabled: DigMode.CanRaise && DigMode.Roof < Shape.Roofs.Length - 1));
+        Add(Button("dig-level-below", At(498, 86, 30, 20), "-", () => DigMode.ChangeLevel(-1), DigMode.BelowTooltip, enabled: DigMode.CanChangeLevel && DigMode.Level > -1));
+        Add(Text("dig-level", At(528, 88, 90, 16), DigMode.LevelText, _centered, DigMode.CanChangeLevel ? null : Dim));
+        Add(Button("dig-level-above", At(618, 86, 30, 20), "+", () => DigMode.ChangeLevel(1), DigMode.AboveTooltip, enabled: DigMode.CanChangeLevel && DigMode.Level < 1));
 
-        Add(Text("dig-aim", At(12, 143, 636, 18), DigMode.Aim.Text, _label, DigMode.Aim.Error ? Bad : null));
+        Add(Text("dig-aim", At(12, 111, 636, 18), DigMode.Aim.Text, _label, DigMode.Aim.Error ? Bad : null));
         if (DigMode.OffersCleanup)
         {
-            Add(Text("dig-cleanup-text", At(12, 163, DigMode.CleanupLeft - 16, 18), DigMode.CleanupText, _label, Dim));
-            Add(Button("dig-cleanup", At(DigMode.CleanupLeft, 161, 648 - DigMode.CleanupLeft, 24), DigMode.CleanupLabel, DigMode.PressCleanup, ""));
+            Add(Text("dig-cleanup-text", At(12, 131, DigMode.CleanupLeft - 16, 18), DigMode.CleanupText, _label, Dim));
+            Add(Button("dig-cleanup", At(DigMode.CleanupLeft, 129, 648 - DigMode.CleanupLeft, 24), DigMode.CleanupLabel, DigMode.PressCleanup, ""));
             return panel;
         }
         bool digging = DigMode.Digs.Length > 0;
-        Add(Text("dig-status", At(12, 163, digging ? 380 : 636, 18), DigMode.Status, _label, Dim));
+        Add(Text("dig-status", At(12, 131, digging ? 380 : 636, 18), DigMode.Status, _label, Dim));
         if (digging)
             Add(new("dig-work")
             {
-                Placement = At(400, 167, 248, 11), Style = _empty, Pickable = false,
+                Placement = At(400, 135, 248, 11), Style = _empty, Pickable = false,
                 Children = { new("dig-done") { Placement = new(UiLength.Percent(Math.Clamp(DigMode.Digs[0].Progress, 0, 1) * 100), UiLength.Fill), Style = _filled, Pickable = false } },
             });
         return panel;

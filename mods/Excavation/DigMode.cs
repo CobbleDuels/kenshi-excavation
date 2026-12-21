@@ -15,7 +15,7 @@ public enum Tool { Enter, Down, Ramp, Reinforce }
 public static class DigMode
 {
     const string Panel = "dig-bar";
-    internal const float Width = 660, Height = 190;
+    internal const float Width = 660, Height = 158;
 
     public static bool Active { get; private set; }
     public static Tool Tool { get; internal set; }
@@ -236,26 +236,26 @@ public static class DigMode
             canvas.Renderer.DrawText((i + 1).ToString(), r.X + 6 * s, r.Y + 4 * s, 10.5f * s, colors.Main with { W = 0.8f });
         }
 
-        if (ui.Button("smaller", R(498, 40, 30, 30), "-", disabled: !CanShrink, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-ScaleStep);
-        canvas.DrawCenteredText($"Size {Scale * 100:0}%", R(528, 40, 90, 30), 12 * s, colors.PaperLight);
-        if (ui.Button("bigger", R(618, 40, 30, 30), "+", disabled: !CanGrow, tooltip: "Bigger [=] or [Shift + wheel]")) Resize(ScaleStep);
-        if (ui.Button("lower", R(498, 76, 30, 30), "-", disabled: !CanRaise || Roof == 0, tooltip: LowerTooltip)) Raise(-1);
-        canvas.DrawCenteredText(RoofText, R(528, 76, 90, 30), 12 * s, CanRaise ? colors.PaperLight : colors.Main);
-        if (ui.Button("higher", R(618, 76, 30, 30), "+", disabled: !CanRaise || Roof == Shape.Roofs.Length - 1, tooltip: RaiseTooltip)) Raise(1);
-        if (ui.Button("level-below", R(498, 112, 30, 26), "-", disabled: !CanChangeLevel || Level == -1, tooltip: BelowTooltip)) ChangeLevel(-1);
-        canvas.DrawCenteredText(LevelText, R(528, 112, 90, 26), 12 * s, CanChangeLevel ? colors.PaperLight : colors.Main);
-        if (ui.Button("level-above", R(618, 112, 30, 26), "+", disabled: !CanChangeLevel || Level == 1, tooltip: AboveTooltip)) ChangeLevel(1);
+        if (ui.Button("smaller", R(498, 40, 30, 20), "-", disabled: !CanShrink, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-ScaleStep);
+        canvas.DrawCenteredText($"Size {Scale * 100:0}%", R(528, 40, 90, 20), 12 * s, colors.PaperLight);
+        if (ui.Button("bigger", R(618, 40, 30, 20), "+", disabled: !CanGrow, tooltip: "Bigger [=] or [Shift + wheel]")) Resize(ScaleStep);
+        if (ui.Button("lower", R(498, 63, 30, 20), "-", disabled: !CanRaise || Roof == 0, tooltip: LowerTooltip)) Raise(-1);
+        canvas.DrawCenteredText(RoofText, R(528, 63, 90, 20), 12 * s, CanRaise ? colors.PaperLight : colors.Main);
+        if (ui.Button("higher", R(618, 63, 30, 20), "+", disabled: !CanRaise || Roof == Shape.Roofs.Length - 1, tooltip: RaiseTooltip)) Raise(1);
+        if (ui.Button("level-below", R(498, 86, 30, 20), "-", disabled: !CanChangeLevel || Level == -1, tooltip: BelowTooltip)) ChangeLevel(-1);
+        canvas.DrawCenteredText(LevelText, R(528, 86, 90, 20), 12 * s, CanChangeLevel ? colors.PaperLight : colors.Main);
+        if (ui.Button("level-above", R(618, 86, 30, 20), "+", disabled: !CanChangeLevel || Level == 1, tooltip: AboveTooltip)) ChangeLevel(1);
 
         string text = canvas.Renderer.FitText(Aim.Text, 636 * s, 12 * s);
-        ui.Text(text, b.X + 12 * s, b.Y + 144 * s, 12, Aim.Error ? colors.BadBright : colors.PaperLight);
+        ui.Text(text, b.X + 12 * s, b.Y + 112 * s, 12, Aim.Error ? colors.BadBright : colors.PaperLight);
         if (OffersCleanup)
         {
-            ui.Text(CleanupText, b.X + 12 * s, b.Y + 165 * s, 11, colors.Main);
-            if (ui.Button("cleanup", R(CleanupLeft, 162, 648 - CleanupLeft, 22), CleanupLabel, _confirmCleanup)) PressCleanup();
+            ui.Text(CleanupText, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+            if (ui.Button("cleanup", R(CleanupLeft, 130, 648 - CleanupLeft, 22), CleanupLabel, _confirmCleanup)) PressCleanup();
             return;
         }
-        ui.Text(Status, b.X + 12 * s, b.Y + 165 * s, 11, colors.Main);
-        if (Digs is [var dig, ..]) ui.ProgressBar("work", R(400, 168, 248, 10), dig.Progress);
+        ui.Text(Status, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+        if (Digs is [var dig, ..]) ui.ProgressBar("work", R(400, 136, 248, 10), dig.Progress);
     }
 
     /// Game hours, short.
