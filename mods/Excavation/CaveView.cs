@@ -40,14 +40,11 @@ public static class CaveView
         public Rendered? Current, Next;
         public int Wait;
         public string? Requested; // the signature of the last one requested
-        public volatile Tuple<Vector3, Vector3>? Tones;
         public Task<Rendered>? Making;
     }
 
     /// What one cavity gets in one go: the meshes of each tone, the two masks and the files of all that.
-    sealed record Rendered((string Key, Tone Tone, ModMesh[] Meshes)[] Parts, string[] Files, InteriorVolume Hole, InteriorVolume InsideMask);
-
-    enum Tone { Inside, Stone, Decoration }
+    sealed record Rendered((string Key, Vector3? Tint, ModMesh[] Meshes)[] Parts, string[] Files, InteriorVolume Hole, InteriorVolume InsideMask);
 
     static readonly Dictionary<string, Drawing> Drawings = [];
 
@@ -446,20 +443,28 @@ public static class CaveView
         return _map.HeightAt(x, z);
     }
 
-    /// The terrain tints the cliff texture with the color map of that place; the stones outside match it.
-    static Vector3 ToneAt(float x, float z)
+    // Meshing is serial. The last colour tile is usually shared by nearby caves and successive digs.
+    static ((int X, int Z) Tile, RgbaImage? Image)? _colourTile;
+
+    static Vector3? ToneAt(float x, float z)
     {
         const int side = TerrainMaps.OverlayTiles;
         float u = (x / (float)WorldLayout.WorldSize + 0.5f) * side, v = (z / (float)WorldLayout.WorldSize + 0.5f) * side;
         var leaf = (Math.Clamp((int)u, 0, side - 1), Math.Clamp((int)v, 0, side - 1));
-        string file = TerrainMaps.OverlayTile(_c.Terrain._host.Install!, "colour", leaf.Item1, leaf.Item2);
-        var map = File.Exists(file) ? TextureLoader.LoadImage(File.ReadAllBytes(file)) : null;
-        if (map is null) return new(0.7f);
+        if (_colourTile is not { } cached || cached.Tile != leaf)
+        {
+            string file = TerrainMaps.OverlayTile(_c.Terrain._host.Install!, "colour", leaf.Item1, leaf.Item2);
+            _colourTile = (leaf, File.Exists(file) ? TextureLoader.LoadImage(File.ReadAllBytes(file)) : null);
+        }
+        if (_colourTile.Value.Image is not { } map) return null;
         int i = Math.Clamp((int)((u - leaf.Item1) * map.Width), 0, map.Width - 1), j = Math.Clamp((int)((v - leaf.Item2) * map.Height), 0, map.Height - 1);
         int p = (j * map.Width + i) * 4;
-        var color = new Vector3(map.Pixels[p], map.Pixels[p + 1], map.Pixels[p + 2]) / 255;
-        return color;
+        return new Vector3(map.Pixels[p], map.Pixels[p + 1], map.Pixels[p + 2]) / 255;
     }
+
+    /// The terrain shader tints the cliff from the local colour map and applies the biome's brightness.
+    static Vector3? CliffTint(BiomeTerrain? biome, Vector3? colour) => biome is null ? null
+        : Vector3.Lerp(Vector3.One, colour is { } map ? map * 1.2f : Vector3.One, biome.OverlayMult.X) * biome.BrightnessFix;
 
     static readonly Dictionary<string, Vector3?> Averages = [];
 
@@ -476,14 +481,13 @@ public static class CaveView
     }
 
     /// The tone of the stone and that of the other decorations in the open: the stone sits between the cliff's color and the ground's, so the entrance does not stand out.
-    static Tuple<Vector3, Vector3> Tones(Vector2 mouth, Vector3 origin)
+    static (Vector3 Stone, Vector3 Decoration) Tones(Vector3 map, BiomeTerrain? biome)
     {
-        var map = ToneAt(mouth.X, mouth.Y);
-        if (!_textures!.TryGetValue(_biomes!.At(origin.X, origin.Z), out var b) || Average(b.Diffuse[(int)TerrainLayer.Cliff]) is not { } stone
-            || Average(b.Diffuse[(int)TerrainLayer.Base]) is not { } ground) return new(map, map);
+        if (biome is null || Average(biome.Diffuse[(int)TerrainLayer.Cliff]) is not { } stone
+            || Average(biome.Diffuse[(int)TerrainLayer.Base]) is not { } ground) return (map, map);
         var target = Vector3.Lerp(stone, ground, 0.5f) * 0.9f;
         var tone = Vector3.Clamp(target / Vector3.Max(stone, new(0.02f)), new(0.5f), new(2.2f)) * map;
-        return new(tone, map);
+        return (tone, map);
     }
 
     const string Fog = "48446-Newwworld.mod", Flies = "55393-Newwworld.mod";
@@ -533,7 +537,7 @@ public static class CaveView
             if (d.Next is null && d.Making is null && d.Requested != signature)
             {
                 d.Requested = signature;
-                _queue = d.Making = _queue.ContinueWith(_ => Make(id, cavity, neighbors, group, d), TaskScheduler.Default);
+                _queue = d.Making = _queue.ContinueWith(_ => Make(id, cavity, neighbors, group), TaskScheduler.Default);
             }
             if (d.Making is { IsCompleted: true } finished)
             {
@@ -547,18 +551,18 @@ public static class CaveView
                 (d.Current, d.Next) = (fresh, null);
             }
 
-            Show(d.Current, d);
-            Show(d.Next, d);
+            Show(d.Current);
+            Show(d.Next);
             if (d.Current is { } current) holes.Add((current.Hole, current.InsideMask, cavity));
         }
         _holes = [.. holes];
         Air(caves);
         _tunnels = [.. openCavities.Select(t => t.Cavity)];
 
-        static void Show(Rendered? rendered, Drawing d)
+        static void Show(Rendered? rendered)
         {
-            foreach (var (key, tone, meshes) in rendered?.Parts ?? [])
-                _c.Meshes.Draw(key, meshes, tone switch { Tone.Stone => d.Tones?.Item1, Tone.Decoration => d.Tones?.Item2, _ => null });
+            foreach (var (key, tint, meshes) in rendered?.Parts ?? [])
+                _c.Meshes.Draw(key, meshes, tint);
         }
     }
 
@@ -663,7 +667,7 @@ public static class CaveView
         if (inst.Placed.MeshPath.StartsWith(Folder, StringComparison.Ordinal)) __result = 1;
     }
 
-    static Rendered Make(string id, ICavity cavity, ICavity[] neighbors, ICavity[] group, Drawing drawing)
+    static Rendered Make(string id, ICavity cavity, ICavity[] neighbors, ICavity[] group)
     {
         var origin = cavity.Origin;
         float roofStart = cavity is Tunnel tunnel ? tunnel.RoofStart(Height) : float.PositiveInfinity;
@@ -703,14 +707,18 @@ public static class CaveView
         string name = $"{id}-{++_made}";
         string holeFile = Path.Combine(Folder, $"excavation-{name}-hole.mesh"),
             insideFile = Path.Combine(Folder, $"excavation-{name}-inside.mesh");
-        var meshes = new List<string>();
+        var meshes = new List<(string File, Vector3? Tint)>();
         // One base, one stone: that of the cave it comes out of, or that of the entrance.
         var holder = cavity is Cave ? cavity : group.FirstOrDefault(v => v is Cave) ?? group.FirstOrDefault(v => v.Entrance is not null) ?? cavity;
-        string cliff = Material(holder.Origin.X, holder.Origin.Z);
+        var biome = BiomeAt(holder.Origin.X, holder.Origin.Z);
+        string cliff = Material(biome);
+        var mouth = holder is Cave natural ? natural.Mouth : holder.Entrance?.Point ?? new(holder.Origin.X, holder.Origin.Z);
+        var colour = ToneAt(mouth.X, mouth.Y);
+        var rockTint = CliffTint(biome, colour);
+        var exterior = cavity is Cave ? Tones(colour ?? new(0.7f), biome) : default;
         Save(rock, cliff, true);
         if (cavity is Cave cave)
         {
-            drawing.Tones ??= Tones(cave.Mouth, origin);
             foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius)))
                 Save(mesh, material.StartsWith(Prefix, StringComparison.Ordinal) ? material : Prefix + material, inside);
         }
@@ -720,15 +728,19 @@ public static class CaveView
         float a = cavity.Reach;
         Vector2 o = new(origin.X, origin.Z);
         var place = Matrix4x4.CreateTranslation(origin);
-        var parts = meshes.GroupBy(m => !m.EndsWith(OpenSky, StringComparison.Ordinal) ? Tone.Inside : m.EndsWith(OutsideStone, StringComparison.Ordinal) ? Tone.Stone : Tone.Decoration)
-            .Select(g => (Path.GetFileName(g.First()), g.Key, g.Select(m => new ModMesh(m, place)).ToArray()));
-        return new([.. parts], [.. meshes, holeFile, insideFile], Volume(holeFile), Volume(insideFile));
+        var parts = meshes.GroupBy(m => m.Tint)
+            .Select(g => (Path.GetFileName(g.First().File), g.Key, g.Select(m => new ModMesh(m.File, place)).ToArray()));
+        return new([.. parts], [.. meshes.Select(m => m.File), holeFile, insideFile], Volume(holeFile), Volume(insideFile));
 
         void Save(Mesh mesh, string material, bool inside)
         {
             if (mesh.Empty) return;
-            meshes.Add(Path.Combine(Folder, $"excavation-{name}-{meshes.Count}{(inside ? ".mesh" : material == cliff ? OutsideStone : OpenSky)}"));
-            mesh.Save(meshes[^1], material);
+            bool stone = material == cliff;
+            string suffix = inside ? ".mesh" : stone ? OutsideStone : OpenSky;
+            string file = Path.Combine(Folder, $"excavation-{name}-{meshes.Count}{suffix}");
+            Vector3? tint = inside ? (stone ? rockTint : null) : (stone ? exterior.Stone : exterior.Decoration);
+            meshes.Add((file, tint));
+            mesh.Save(file, material);
         }
 
         InteriorVolume Volume(string mask) =>
@@ -738,14 +750,19 @@ public static class CaveView
             };
     }
 
-    /// The cliff texture of the biome, the same the terrain uses on the wall.
-    static string Material(float x, float z)
+    static BiomeTerrain? BiomeAt(float x, float z)
     {
         _biomes ??= FoliageBiomeMap.Open(_c.Terrain._host.Install!);
         _textures ??= BiomeTerrain.ByIndex(_c.Data);
-        const int cliff = 2;
-        if (!_textures.TryGetValue(_biomes.At(x, z), out var b) || b.Diffuse[cliff] is not { } color) return Prefix + "Cliffs01.dds|Cliffs01_n.dds";
-        return $"{Prefix}{FileOnly(color)}|{FileOnly(b.Normal[cliff] ?? "")}";
+        return _textures.GetValueOrDefault(_biomes.At(x, z));
+    }
+
+    /// The cliff texture of the biome, the same the terrain uses on the wall.
+    static string Material(BiomeTerrain? biome)
+    {
+        const int cliff = (int)TerrainLayer.Cliff;
+        if (biome?.Diffuse[cliff] is not { } color) return Prefix + "Cliffs01.dds|Cliffs01_n.dds";
+        return $"{Prefix}{FileOnly(color)}|{FileOnly(biome.Normal[cliff] ?? "")}";
 
         static string FileOnly(string path) => Path.GetFileName(path.Replace('\\', '/'));
     }
