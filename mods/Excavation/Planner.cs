@@ -14,7 +14,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
     internal const float MaxReach = 1500; // 150 m from the character
     internal const float MaxSlope = 35; // the game only walks slopes up to 40 degrees
     const float LowestFloor = 110; // water sits at 100
-    const float Step = 18;
+    const float Step = WorldLayout.SampleSpacing;
 
     internal static bool InWorld(Vector2 p) => MathF.Abs(p.X) < WorldLayout.WorldSize / 2 - Step
         && MathF.Abs(p.Y) < WorldLayout.WorldSize / 2 - Step;
@@ -87,8 +87,13 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
             p = foot;
             floor = Ground(p);
             for (int i = 0; i < 5 && Ground(p + forward * Step) - floor < 5; i++) p += forward * Step;
-            float ownFloor = Ground(new(from.X, from.Z));
-            if (MathF.Abs(floor - ownFloor) <= 8) floor = ownFloor; // lines up with the digger's own floor
+            if (shape.CircleRadius == 0)
+                floor = Ground(p - forward * Step); // the center of the mouth is one terrain sample before the plan
+            else
+            {
+                float ownFloor = Ground(new(from.X, from.Z));
+                if (MathF.Abs(floor - ownFloor) <= 8) floor = ownFloor;
+            }
             p += forward * MathF.Round(shape.CircleRadius * 0.6f / Step) * Step;
         }
 
