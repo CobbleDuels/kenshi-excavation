@@ -75,6 +75,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddUi(new CaveMap());
         c.AddUi(new BreachMap());
         CaveView.Install(c);
+        NavigationSync.Install(c);
         Hologram.Install(c);
         Stones.Install(c, () => _digWork?.PublishedDigs ?? _layout?.Digs ?? []);
         c.AddFrame(Frame);
