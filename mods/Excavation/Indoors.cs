@@ -37,7 +37,7 @@ static class Indoors
         Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Update), prefix: new(typeof(Indoors), nameof(Refresh)), postfix: new(typeof(Indoors), nameof(Darken)));
         Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Sees), prefix: new(typeof(Indoors), nameof(ShortSight)), postfix: new(typeof(Indoors), nameof(RockHides)));
         Hooks.Patch(c, typeof(CombatSystem), "IndoorsMod", postfix: new(typeof(Indoors), nameof(CloseQuarters)));
-        Hooks.Patch(c, typeof(ProductionSystem), "JoinGrid", postfix: new(typeof(Indoors), nameof(KeepDry)));
+        Hooks.Patch(c, typeof(ProductionSystem), "JoinGrids", postfix: new(typeof(Indoors), nameof(KeepDry)));
     }
 
     #region Map
@@ -245,11 +245,16 @@ static class Indoors
     }
 
     /// Lamps work by day, no rain falls on crops and collectors, and no wind turns a generator.
-    static void KeepDry(World world, Machine m, BuildSite? resolved)
+    static void KeepDry(World world)
     {
-        if (resolved is not { Parent: null } || !Under(world, resolved.Position + new Vector3(0, 4, 0))) return;
-        (m.Indoors, m.Rain) = (true, 0);
-        if (m.Data.IsLight) m.Active = true;
-        if (m.Data.IsWind) m.Wind = 0;
+        if (!Maps.TryGetValue(world.Sight, out var map) || map.Spots.Count == 0) return;
+        foreach (var m in world.Machines.All)
+        {
+            if (world.Buildings.Find(m.Site) is not { Parent: null } site || !Under(map, site.Position + new Vector3(0, 4, 0), out _)
+                || world.Offline.FrozenSite(world, m.Site)) continue;
+            (m.Indoors, m.Rain) = (true, 0);
+            if (m.Data.IsLight) m.Active = true;
+            if (m.Data.IsWind) m.Wind = 0;
+        }
     }
 }
