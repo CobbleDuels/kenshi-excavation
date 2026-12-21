@@ -55,7 +55,7 @@ public sealed partial class DigWork
     readonly Dictionary<string, (string Defense, float Row, float Done)> _wallHits = [];
     readonly Dictionary<string, SealJob> _seals = [];
     readonly HashSet<string> _pendingBreaches = [];
-    readonly HashSet<string> _oldStairs = []; // from 1.4.0, which let them open straight into an enemy base: closed once nobody and nothing is in there
+    readonly HashSet<string> _oldStairs = []; // from 1.4.0, which let them open straight into an enemy base: closed once nobody is in there and nothing is built there
     WallMarks? _wallMarks;
     bool _wallMarksDirty = true;
 
@@ -288,7 +288,7 @@ public sealed partial class DigWork
     static bool Obstructed(World world, Dig tunnel, Breakthrough b)
     {
         for (int slot = 0; slot < world.Characters.HighWater; slot++)
-            if (world.Characters.Next[slot].Alive && BlocksSeal(tunnel, b, world.Characters.Next[slot].Position)) return true;
+            if (IsThere(world, slot) && BlocksSeal(tunnel, b, world.Characters.Next[slot].Position)) return true;
         return world.Buildings.All.Any(site => !site.Stowed && site.Carried is null && BlocksSeal(tunnel, b, site.Position));
     }
 
@@ -302,6 +302,12 @@ public sealed partial class DigWork
             && MathF.Abs(p.Y - b.Ramp.At(q.X, tunnel.Floor)) < height;
     }
 
+    /// Also whoever is out of the world while their player is offline: they come back at the same spot, which must not be rock by then.
+    static bool IsThere(World world, int slot) => world.Characters.Next[slot].Alive || world.Characters.Cold(slot) is not null;
+
+    static bool AnyoneAt(World world, Func<Vector3, bool> at) =>
+        Enumerable.Range(0, world.Characters.HighWater).Any(s => IsThere(world, s) && at(world.Characters.Next[s].Position));
+
     void CloseOldStairs(World world)
     {
         foreach (var id in _oldStairs.Order(StringComparer.Ordinal).ToArray())
@@ -314,9 +320,13 @@ public sealed partial class DigWork
             var (row, defense) = found;
             bool In(Vector3 p) => dig.IsOpenAt(new(p.X, p.Z)) && dig.Plan.ToShape(p.X, p.Z).X > row - 27
                 && MathF.Abs(p.Y - dig.FloorAt(new Vector2(p.X, p.Z))) < 65;
-            if (Enumerable.Range(0, world.Characters.HighWater).Any(s => world.Characters.Next[s].Alive && In(world.Characters.Next[s].Position))
-                || world.Buildings.All.Any(b => !b.Stowed && b.Carried is null && In(b.Position))
-                || world.GroundItems.All.Any(i => i.Slot is null && In(i.Position))) continue;
+            if (AnyoneAt(world, In)
+                || world.Buildings.All.Any(b => !b.Stowed && b.Carried is null && In(b.Position))) continue;
+            // What lies there, at least the stone of the dig itself, goes to the part that stays open.
+            var kept = dig.Plan.ToMap(new(row - 36, 0));
+            var at = new Vector3(kept.X, dig.FloorAt(kept), kept.Y);
+            foreach (var item in world.GroundItems.All.Where(i => i.Slot is null && In(i.Position)).ToArray())
+                world.GroundItems.Move(item.Id, at, item.Rotation);
             _oldStairs.Remove(id);
             dig.CloseFrom(row);
             QueueCut(world, dig.Terrain(), id);

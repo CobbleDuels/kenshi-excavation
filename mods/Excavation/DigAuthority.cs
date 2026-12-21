@@ -213,8 +213,8 @@ public sealed partial class DigWork
             Notice(world, owner, $"It is the way into another dig: fill that one in first ({beyond.Name})");
             return false;
         }
-        bool Inside(int s) => world.Characters.Next[s].Position is var p && dig.IsOpenAt(new(p.X, p.Z)) && p.Y < dig.FloorAt(new Vector2(p.X, p.Z)) + 30;
-        if (dig.Finished && !dig.Downward && !dig.IsRamp && Enumerable.Range(0, world.Characters.HighWater).Any(s => world.Characters.Next[s].Alive && Inside(s)))
+        bool Inside(Vector3 p) => dig.IsOpenAt(new(p.X, p.Z)) && p.Y < dig.FloorAt(new Vector2(p.X, p.Z)) + 30;
+        if (dig.Finished && !dig.Downward && !dig.IsRamp && AnyoneAt(world, Inside))
         {
             Notice(world, owner, $"Someone is still inside ({dig.Name})");
             return false;
