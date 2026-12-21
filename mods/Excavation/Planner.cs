@@ -157,8 +157,15 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
         float High(float x, float z) => Ground(new(x, z));
         for (float x = whole.RoofStart(High); x <= plan.Shape.End; x += Step)
         {
-            var m = plan.ToMap(new(x, 0));
-            if (whole.Section(x).Height > 18 && terrain.BaseHeightAt(m.X, m.Y) < whole.Ceiling(m.X, m.Y) + crust) return false;
+            var (wide, high) = whole.Section(x);
+            if (high <= 18) continue;
+            float middle = whole.Ceiling(plan.ToMap(new(x, 0)).X, plan.ToMap(new(x, 0)).Y) - high;
+            // On a slope the side of the roof comes out before the middle does.
+            foreach (float side in (float[])[-0.9f, -0.6f, -0.3f, 0, 0.3f, 0.6f, 0.9f])
+            {
+                var m = plan.ToMap(new(x, side * wide));
+                if (terrain.BaseHeightAt(m.X, m.Y) < middle + high * MathF.Sqrt(1 - side * side) + crust) return false;
+            }
         }
         return whole.RoofStart(High) < plan.Shape.End;
     }

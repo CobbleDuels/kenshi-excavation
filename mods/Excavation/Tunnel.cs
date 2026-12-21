@@ -80,7 +80,7 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
     /// How high the roof gets in the middle, above the floor.
     public static float RoofOf(Shape shape)
     {
-        var whole = new Tunnel(new(shape, default, new(1, 0)), 0, 0);
+        var whole = new Tunnel(new(shape, default, new(1, 0)), 0, shape.End + Tip);
         float high = 0;
         for (float x = shape.Start; x <= shape.End; x += 18) high = MathF.Max(high, whole.Section(x).Height);
         return CenterHeight(high) + high;
