@@ -267,6 +267,9 @@ public sealed class Excavation : IMod, IModDataPhase
         _target = neighbor is null ? planner.AimAt(from, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Turn)
             : DigMode.Level != 0 ? planner.SnapLevel(neighbor, point, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Level)
             : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof]);
+        if (_target is { Way: { } passage } level && _layout!.Caves.Any(o => !CaveOwners.Any(c => c.Id == o.Id && Hidden(c.Owner))
+            && (DigWork.Meets(level.Plan, o) || DigWork.Meets(passage.Plan, o))))
+            _target = level with { Dig = null, Way = null, Reason = DigWork.CaveInTheWay };
         _aimOwners = _target is { } found
             ? [.. Digs.Where(d => DigWork.Meets(found.Plan, d.Plan) || found.Way is { } way && DigWork.Meets(way.Plan, d.Plan)).Select(d => d.Owner)
                 .Concat(CaveOwners.Where(c => _layout!.Caves.Any(o => o.Id == c.Id && DigWork.Meets(found.Plan, o))).Select(c => c.Owner)).Distinct()] : [];

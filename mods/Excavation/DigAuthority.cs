@@ -10,7 +10,7 @@ namespace Excavation;
 
 public sealed partial class DigWork
 {
-    internal const string Foreign = "That ground belongs to another faction";
+    internal const string Foreign = "That ground belongs to another faction", CaveInTheWay = "There is a cave in the way";
 
     int _lastId;
     bool _migrate;
@@ -80,8 +80,8 @@ public sealed partial class DigWork
         foreach (var cave in Caves)
         {
             if (!Meets(fresh.Plan, cave) && !(target.Way is { } passage && Meets(passage.Plan, cave))) continue;
-            if (target.Way is not null) return Refuse("There is a cave in the way");
             cave.Claim(world);
+            if (target.Way is not null && !Hidden(cave.Owner)) return Refuse(CaveInTheWay);
             if (cave.Owner >= 0 && !Share(world, owner, cave.Owner) && !Hidden(cave.Owner))
                 return Refuse(Foreign);
         }
@@ -180,17 +180,29 @@ public sealed partial class DigWork
             return false;
         }
 
-        bool Buried(BuildSite b)
+        if (_digs.Exists(o => o.Breakthrough is { Sealed: false } b && b.Defense == dig.Id))
         {
-            Vector2 p = new(b.Position.X, b.Position.Z);
-            return !b.TownBuilt && !b.Stowed && b.Carried is null && dig.IsOpenAt(p)
-                && (dig.Downward || dig.IsRamp || b.Position.Y < dig.FloorAt(p) + 30)
+            Notice(world, owner, $"Seal the breach in it first ({dig.Name})");
+            return false;
+        }
+
+        // On ground that only this dig opened.
+        bool Buried(Vector3 at)
+        {
+            Vector2 p = new(at.X, at.Z);
+            return dig.IsOpenAt(p) && (dig.Downward || dig.IsRamp || at.Y < dig.FloorAt(p) + 30)
                 && !_digs.Exists(o => o != dig && o.IsOpenAt(p)) && !Caves.Any(c => c.InPlan(p.X, p.Y));
         }
 
-        if (dig.Started && world.Buildings.All.Any(Buried))
+        if (dig.Started && world.Buildings.All.Any(b => !b.TownBuilt && !b.Stowed && b.Carried is null && Buried(b.Position)))
         {
             Notice(world, owner, $"Dismantle what is built in it first ({dig.Name})");
+            return false;
+        }
+        var lying = dig.Started ? world.GroundItems.All.Where(i => i.Slot is null && i.Camp is null && Buried(i.Position)).ToArray() : [];
+        if (Array.Exists(lying, i => i.Item.Record != RawStone))
+        {
+            Notice(world, owner, $"Pick up what is on the floor first ({dig.Name})");
             return false;
         }
 
@@ -208,6 +220,7 @@ public sealed partial class DigWork
             return false;
         }
 
+        foreach (var stone in lying) world.GroundItems.Take(stone.Id); // back into the rock
         _digs.Remove(dig);
         _reinforced.Remove(dig.Id);
         _wallHits.Remove(dig.Id);
