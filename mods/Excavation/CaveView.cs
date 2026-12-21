@@ -44,7 +44,9 @@ public static class CaveView
     }
 
     /// What one cavity gets in one go: the meshes of each tone, the two masks and the files of all that.
-    sealed record Rendered((string Key, Vector3? Tint, ModMesh[] Meshes)[] Parts, string[] Files, InteriorVolume Hole, InteriorVolume InsideMask);
+    /// Screen is the part of the wall that stands in the open air, drawn only for an eye inside.
+    sealed record Rendered((string Key, Vector3? Tint, ModMesh[] Meshes)[] Parts, string[] Files, InteriorVolume Hole, InteriorVolume InsideMask,
+        (string Key, Vector3? Tint, ModMesh Mesh)? Screen);
 
     static readonly Dictionary<string, Drawing> Drawings = [];
 
@@ -551,18 +553,22 @@ public static class CaveView
                 (d.Current, d.Next) = (fresh, null);
             }
 
-            Show(d.Current);
-            Show(d.Next);
+            bool within = cavity is Tunnel && Array.Exists(group, c => c.Inside(_eye) > 0);
+            Show(d.Current, within);
+            Show(d.Next, within);
             if (d.Current is { } current) holes.Add((current.Hole, current.InsideMask, cavity));
         }
         _holes = [.. holes];
         Air(caves);
         _tunnels = [.. openCavities.Select(t => t.Cavity)];
 
-        static void Show(Rendered? rendered)
+        static void Show(Rendered? rendered, bool within)
         {
             foreach (var (key, tint, meshes) in rendered?.Parts ?? [])
                 _c.Meshes.Draw(key, meshes, tint);
+            // Out of sight it waits far below instead of being unloaded, so it is there the moment the eye goes in.
+            if (rendered?.Screen is { } screen)
+                _c.Meshes.Draw(screen.Key, [within ? screen.Mesh : screen.Mesh with { Transform = screen.Mesh.Transform * Matrix4x4.CreateTranslation(0, -5000, 0) }], screen.Tint);
         }
     }
 
@@ -672,9 +678,13 @@ public static class CaveView
         var origin = cavity.Origin;
         float roofStart = cavity is Tunnel tunnel ? tunnel.RoofStart(Height) : float.PositiveInfinity;
         // The terrain shapes the entrance, and the rock does not cross another tunnel.
-        var rock = cavity.Rock(neighbors).Clip(p =>
+        var whole = cavity.Rock(neighbors);
+        var rock = whole.Clip(p => MathF.Min(Sheltered(p + origin), Apart(p + origin)));
+        // From inside, the wide cut would show the sky wherever the wall is missing: there the tunnel is closed up to its mouth.
+        var screen = cavity is Tunnel ? whole.Clip(p => MathF.Min(-Sheltered(p + origin), Apart(p + origin))) : new();
+
+        float Sheltered(Vector3 m)
         {
-            var m = p + origin;
             float f = float.MaxValue;
             if (cavity.NearMouth(m))
             {
@@ -698,11 +708,11 @@ public static class CaveView
                 if (cavity is Cave) high = MathF.Max(high, Original(m.X, m.Z));
                 f = MathF.Max(high - m.Y + (m.Y < cavity.FloorAt(m.X, m.Z) + 0.5f ? 12 : 1), pastRoofStart);
             }
-            // Between tunnels the rock already comes out shared; with caves, each one loses what falls well inside the other.
-            foreach (var v in neighbors)
-                if (cavity is not Tunnel || v is not Tunnel) f = MathF.Min(f, 2 - v.Field(m));
             return f;
-        });
+        }
+
+        // Between tunnels the rock already comes out shared; with caves, each one loses what falls well inside the other.
+        float Apart(Vector3 m) => neighbors.Where(v => cavity is not Tunnel || v is not Tunnel).Select(v => 2 - v.Field(m)).DefaultIfEmpty(float.MaxValue).Min();
 
         string name = $"{id}-{++_made}";
         string holeFile = Path.Combine(Folder, $"excavation-{name}-hole.mesh"),
@@ -730,7 +740,10 @@ public static class CaveView
         var place = Matrix4x4.CreateTranslation(origin);
         var parts = meshes.GroupBy(m => m.Tint)
             .Select(g => (Path.GetFileName(g.First().File), g.Key, g.Select(m => new ModMesh(m.File, place)).ToArray()));
-        return new([.. parts], [.. meshes.Select(m => m.File), holeFile, insideFile], Volume(holeFile), Volume(insideFile));
+        string screenFile = Path.Combine(Folder, $"excavation-{name}-screen.mesh");
+        if (!screen.Empty) screen.Save(screenFile, cliff);
+        return new([.. parts], [.. meshes.Select(m => m.File), holeFile, insideFile, .. screen.Empty ? Array.Empty<string>() : [screenFile]], Volume(holeFile), Volume(insideFile),
+            screen.Empty ? null : (Path.GetFileName(screenFile), rockTint, new ModMesh(screenFile, place)));
 
         void Save(Mesh mesh, string material, bool inside)
         {

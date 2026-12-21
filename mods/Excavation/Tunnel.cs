@@ -104,17 +104,18 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
 
     const float Cell = 6, BeforeMouth = 12;
 
-    /// Once the entrance reaches a covered section, dips in the surface make no new mouths.
+    /// Where the ground has already covered the roof for a while. From there on, dips in the surface make no new mouths.
     internal float RoofStart(Func<float, float, float> height)
     {
+        const float enough = 24;
         if (Attached) return Start;
-        bool covered = false;
+        float since = float.PositiveInfinity;
         for (float x = Start; x <= End - Tip; x += Cell)
         {
             var p = Plan.ToMap(new(x, 0));
-            bool here = height(p.X, p.Y) >= Ceiling(p.X, p.Y);
-            if (covered && here) return x - Cell;
-            covered = here;
+            bool covered = height(p.X, p.Y) >= Ceiling(p.X, p.Y);
+            if (!covered) since = float.PositiveInfinity;
+            else if (x - (since = MathF.Min(since, x)) >= enough) return x;
         }
         return float.PositiveInfinity;
     }
@@ -151,13 +152,16 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
     /// Closed volume that cuts the terrain.
     public Mesh Mask() => Sculpt([this], true);
 
-    /// The same, but beside the floor it leaves out ground as low as the floor: the game also cuts what is right below a mask,
-    /// and there the rock has no floor to show in its place.
+    /// The same, but it leaves out ground that lies under the curve of the wall: the game also cuts what is right below a mask,
+    /// and next to the mouth there is no rock behind that ground to show in its place.
     public Mesh Mask(Func<float, float, float> height) => Sculpt([this], true, (x, z) =>
     {
+        const float gap = 4;
         var f = Plan.ToShape(x, z);
+        var (l, a) = Section(f.X);
         float above = height(x, z) - FloorAlong(f.X);
-        return Section(f.X).Width * MathF.Cos(MathF.Asin(FloorCut)) - MathF.Abs(f.Y) + 3 * MathF.Max(0, above);
+        float h = a < 1 ? 0 : (Math.Clamp(above, 0, CenterHeight(a)) - CenterHeight(a)) / a;
+        return l * MathF.Sqrt(1 - h * h) - gap - MathF.Abs(f.Y) + MathF.Max(0, above - 2 * gap);
     });
 
     /// The rock seen from inside. Pieces that touch are a single space: each draws the part of the wall where it is the deepest,
