@@ -695,6 +695,12 @@ public static class CaveView
         float roofStart = cavity is Tunnel tunnel ? tunnel.RoofStart(Height) : float.PositiveInfinity;
         // The terrain shapes the entrance, and the rock does not cross another tunnel.
         var whole = cavity.Rock(neighbors);
+        // The first of the floor goes under the ground it comes out of, except for its edge, which hides the cut from those inside.
+        if (cavity is Tunnel { Entrance: not null } ramp) whole.Move(p =>
+        {
+            float ground = Height(p.X + origin.X, p.Z + origin.Z) - origin.Y;
+            return p.Y > 0.5f || p.Y + 1.2f < ground || ramp.Plan.ToShape(p.X + origin.X, p.Z + origin.Z).X < ramp.Start + 1 ? p : p with { Y = MathF.Min(p.Y, ground - 0.5f) };
+        });
         var rock = whole.Clip(p => MathF.Min(Sheltered(p + origin), Apart(p + origin)));
         // From inside, the wide cut would show the sky wherever the wall is missing: there the tunnel is closed up to its mouth.
         var screen = cavity is Tunnel ? whole.Clip(p => MathF.Min(-Sheltered(p + origin), Apart(p + origin))) : new();
@@ -719,12 +725,21 @@ public static class CaveView
                     // On a steep wall the drawn terrain strays further; an unfinished end runs almost flush with it.
                     high += 0.5f * (high - low) + (t.End < t.Plan.Shape.End && x > t.End - 36 ? 8 : 0);
                     pastRoofStart = x - roofStart;
+                    if (pastRoofStart < 0 && t.Entrance is not null) return MathF.Min(Beyond(t, m.X, m.Z, 0.5f), high - m.Y + (m.Y < cavity.FloorAt(m.X, m.Z) + 0.5f ? 12 : 1));
                 }
                 // The drawn ramp goes past the mouth; there the rock closes the sides, up to the height the ground used to have.
                 if (cavity is Cave) high = MathF.Max(high, Original(m.X, m.Z));
                 f = MathF.Max(high - m.Y + (m.Y < cavity.FloorAt(m.X, m.Z) + 0.5f ? 12 : 1), pastRoofStart);
             }
             return f;
+        }
+
+        // In front of the hill the ground goes on up to the foot of the slope, at the height people walk on, so the entrance has no edge of its own.
+        float Beyond(Tunnel t, float x, float z, float step)
+        {
+            float high = Height(x, z);
+            if (step < 1) foreach (var l in Sides) high = MathF.Max(high, Height(x + l.X, z + l.Y));
+            return Math.Clamp(high - t.FloorAt(x, z) - step, -6, 6);
         }
 
         // Tunnels share a mesh grid. Where a tunnel meets a cave's coarser grid, keep more of the tunnel wall inside the cave
@@ -751,7 +766,7 @@ public static class CaveView
             foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius)))
                 Save(mesh, material.StartsWith(Prefix, StringComparison.Ordinal) ? material : Prefix + material, inside);
         }
-        (cavity is Tunnel dug ? dug.Mask(Height) : cavity.Mask()).Save(holeFile, "");
+        (cavity is Tunnel dug ? dug.Mask(Height, (x, z) => dug.Entrance is null || dug.Plan.ToShape(x, z).X >= roofStart ? float.MaxValue : Beyond(dug, x, z, 1.2f)) : cavity.Mask()).Save(holeFile, "");
         cavity.MaskFromInside(group).Save(insideFile, "");
 
         float a = cavity.Reach;

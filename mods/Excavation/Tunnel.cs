@@ -163,14 +163,15 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
 
     /// The same, but it leaves out ground that lies under the curve of the wall: the game also cuts what is right below a mask,
     /// and next to the mouth there is no rock behind that ground to show in its place.
-    public Mesh Mask(Func<float, float, float> height) => Sculpt([this], true, (x, z) =>
+    /// "within" is positive where the hill stands over the plan: before that there is nothing to cut.
+    public Mesh Mask(Func<float, float, float> height, Func<float, float, float> within) => Sculpt([this], true, (x, z) =>
     {
         const float gap = 4;
         var f = Plan.ToShape(x, z);
         var (l, a) = Section(f.X);
         float above = height(x, z) - FloorAlong(f.X);
         float h = a < 1 ? 0 : (Math.Clamp(above, 0, CenterHeight(a)) - CenterHeight(a)) / a;
-        return l * MathF.Sqrt(1 - h * h) - gap - MathF.Abs(f.Y) + MathF.Max(0, above - 2 * gap);
+        return MathF.Min(within(x, z), l * MathF.Sqrt(1 - h * h) - gap - MathF.Abs(f.Y) + MathF.Max(0, above - 2 * gap));
     });
 
     /// The rock seen from inside. Pieces that touch are a single space: each draws the part of the wall where it is the deepest,

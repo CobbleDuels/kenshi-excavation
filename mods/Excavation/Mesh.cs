@@ -91,6 +91,11 @@ public sealed class Mesh
                 Vector3.Normalize(Vector3.TransformNormal(p.Tangent, place)), p.Uv * uv));
     }
 
+    public void Move(Func<Vector3, Vector3> to)
+    {
+        for (int i = 0; i < _vertices.Count; i++) _vertices[i] = _vertices[i] with { P = to(_vertices[i].P) };
+    }
+
     /// Only what lies where "inside" is positive, cut at the boundary.
     public Mesh Clip(Func<Vector3, float> inside)
     {
