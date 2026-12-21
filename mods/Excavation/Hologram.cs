@@ -24,7 +24,7 @@ public static class Hologram
 
     public const int Slots = 12;
     const int Columns = 64;
-    const float MaxWidth = 256, MaxHeight = 64;
+    const float MaxWidth = 256, MaxHeight = 128;
 
     /// What to draw; replaced as a whole every frame.
     public static volatile Figure[] Figures = [];
@@ -127,7 +127,7 @@ public static class Hologram
         vec2 section(float x)
         {
             float u = (0.5 + 63.0 * clamp((x - C.x) / max(C.y - C.x, 1.0), 0.0, 1.0)) / 64.0;
-            return max(textureLod(uProfiles, vec2(u, (float(slot) + 0.5) / float(SLOTS)), 0.0).rg * vec2(256.0, 64.0), vec2(0.5));
+            return max(textureLod(uProfiles, vec2(u, (float(slot) + 0.5) / float(SLOTS)), 0.0).rg * vec2(256.0, 128.0), vec2(0.5));
         }
 
         // Approximate distance, positive inside, not counting the floor.

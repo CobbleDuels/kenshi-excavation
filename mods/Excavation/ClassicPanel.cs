@@ -106,10 +106,12 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
             Add(shape);
         }
 
-        Add(Text("dig-size", At(498, 40, 150, 16), "Size", _centered));
-        Add(Button("dig-smaller", At(498, 60, 34, 30), "-", () => DigMode.Resize(-DigMode.ScaleStep), "Smaller [-] or [Shift + wheel]", enabled: DigMode.CanShrink));
-        Add(Text("dig-scale", At(532, 60, 82, 30), $"{DigMode.Scale * 100:0}%", _centered));
-        Add(Button("dig-bigger", At(614, 60, 34, 30), "+", () => DigMode.Resize(DigMode.ScaleStep), "Bigger [=] or [Shift + wheel]", enabled: DigMode.CanGrow));
+        Add(Button("dig-smaller", At(498, 40, 30, 30), "-", () => DigMode.Resize(-DigMode.ScaleStep), "Smaller [-] or [Shift + wheel]", enabled: DigMode.CanShrink));
+        Add(Text("dig-scale", At(528, 47, 90, 16), $"Size {DigMode.Scale * 100:0}%", _centered));
+        Add(Button("dig-bigger", At(618, 40, 30, 30), "+", () => DigMode.Resize(DigMode.ScaleStep), "Bigger [=] or [Shift + wheel]", enabled: DigMode.CanGrow));
+        Add(Button("dig-lower", At(498, 76, 30, 30), "-", () => DigMode.Raise(-1), DigMode.LowerTooltip, enabled: DigMode.CanRaise && DigMode.Roof > 0));
+        Add(Text("dig-roof", At(528, 83, 90, 16), DigMode.RoofText, _centered, DigMode.CanRaise ? null : Dim));
+        Add(Button("dig-higher", At(618, 76, 30, 30), "+", () => DigMode.Raise(1), DigMode.RaiseTooltip, enabled: DigMode.CanRaise && DigMode.Roof < Shape.Roofs.Length - 1));
 
         Add(Text("dig-aim", At(12, 111, 636, 18), DigMode.Aim.Text, _label, DigMode.Aim.Error ? Bad : null));
         if (DigMode.OffersCleanup)

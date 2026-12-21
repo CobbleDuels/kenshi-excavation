@@ -66,18 +66,20 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
         return false;
     }
 
-    internal Target AimAt(Vector3 from, Vector2 point, Tool tool, int index, float scale)
+    static Vector2 Turned(Vector2 forward, int quarters) => quarters == 0 ? forward : Turned(new(-forward.Y, forward.X), quarters - 1);
+
+    internal Target AimAt(Vector3 from, Vector2 point, Tool tool, int index, float scale, float tallness = 1, int turn = 0)
     {
         Vector3 at = new(point.X, 0, point.Y);
         if (tool == Tool.Ramp) return AimRamp(from, at);
-        var shape = Shape.All[index].Scaled(scale);
+        var shape = Shape.All[index].Scaled(scale, tool == Tool.Enter ? tallness : 1);
         var p = ToGrid(point);
         bool down = tool == Tool.Down;
         float floor;
         Vector2 forward;
         if (down)
         {
-            forward = Plan.ForwardTo(from, at);
+            forward = Turned(Plan.ForwardTo(from, at), turn);
             floor = Ground(p) - (index == 0 ? Layer / 2 : Layer);
         }
         else
@@ -88,6 +90,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
             if (gaze.LengthSquared() > 1) gaze = Vector2.Normalize(gaze);
             var heading = gaze * 0.5f + (rise.Length() > Step ? Vector2.Normalize(rise) : Vector2.Zero);
             forward = Plan.ForwardTo(default, new(heading.X, 0, heading.Y));
+            forward = Turned(forward, turn);
 
             // The mouth starts at the foot of the wall, not under the point aimed at: otherwise the dig would start buried.
             Vector2? Foot(float ledge)
@@ -128,6 +131,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
             float high = 0;
             for (float x = MathF.Max(f.Start, 0); x <= f.End; x += Step) high = MathF.Max(high, Ground(plan.ToMap(new(x, 0))));
             if (high < floor + 40) return plan.Link > 0 ? "Not enough rock on this side" : "No rock wall here: point at one, or press Tab to dig down";
+            if (f.Tallness > 1 && !Roofed(plan, floor)) return "The mountain is too low here for that roof";
             int points = 0, repeated = 0;
             var tunnels = digs.Where(o => !o.Downward && !o.IsRamp).ToArray();
             for (float x = f.Start; x <= f.End; x += Step)
@@ -145,12 +149,26 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
         return null;
     }
 
-    internal Target? Snap(DigView neighbor, Vector2 point, Tool tool, int index, float scale)
+    /// A taller roof needs mountain over it all the way from where it starts: a low hill would open holes in it.
+    bool Roofed(Plan plan, float floor)
+    {
+        const float crust = 10;
+        var whole = new Tunnel(plan, floor, plan.Shape.End + 4);
+        float High(float x, float z) => Ground(new(x, z));
+        for (float x = whole.RoofStart(High); x <= plan.Shape.End; x += Step)
+        {
+            var m = plan.ToMap(new(x, 0));
+            if (whole.Section(x).Height > 18 && terrain.BaseHeightAt(m.X, m.Y) < whole.Ceiling(m.X, m.Y) + crust) return false;
+        }
+        return whole.RoofStart(High) < plan.Shape.End;
+    }
+
+    internal Target? Snap(DigView neighbor, Vector2 point, Tool tool, int index, float scale, float tallness = 1)
     {
         bool down = tool == Tool.Down;
         if (tool == Tool.Ramp || neighbor.IsRamp || down && !neighbor.Downward
             || Vector2.Distance(point, neighbor.Plan.Origin) > neighbor.Plan.Shape.Reach + Snapping.Range
-            || Snapping.Find(neighbor, point, Shape.All[index].Scaled(scale), ToGrid) is not { } found) return null;
+            || Snapping.Find(neighbor, point, Shape.All[index].Scaled(scale, down ? 1 : tallness), ToGrid) is not { } found) return null;
         var plan = down ? found.Plan with { Link = 0 } : found.Plan;
         float floor = neighbor.Floor;
         string? blocker = neighbor.Finished && !neighbor.IsOpenAt(plan.Access) ? "That part was never dug" : Check(plan, floor, down);

@@ -21,7 +21,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 9; // of what goes into the save
+    const int Format = 10; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
     const int MaxOrdersPerTick = 16; // dig plans and wall orders, each
     internal const string CavePrefix = "cave-"; // ids of the natural caves
@@ -71,11 +71,12 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         {
             ApplyTerrain(world, _cuts);
             _cuts.Clear();
+            SettleStones(world);
         }
         if (_checkTerrain) CheckTerrain(world);
         Migrate(world);
         RestoreJobs(world);
-        (_pace, _hunger, _wear) = (settings.Speed, settings.Hunger, settings.Wear);
+        (_pace, _hunger, _wear, _stone) = (settings.Speed, settings.Hunger, settings.Wear, settings.Stone);
         bool changed = FinishWalls(world);
         int plans = 0, walls = 0;
         foreach (var command in commands)
@@ -139,14 +140,15 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         _checkTerrain = false;
     }
 
-    /// Cancels an unfinished dig: what was dug stays, a dig not started yet goes away.
+    /// Cancels an unfinished dig: what was dug stays, a dig not started yet goes away. A finished one is filled in.
     bool GiveUp(World world, int faction, string id)
     {
-        if (_digs.Find(o => o.Id == id && o.Owner == faction && !o.Finished) is not { } dig)
+        if (_digs.Find(o => o.Id == id && o.Owner == faction) is not { } dig)
         {
-            Notice(world, faction, "You can only cancel an unfinished dig of your faction");
+            Notice(world, faction, "You can only cancel or fill in a dig of your faction");
             return false;
         }
+        if (dig.Finished) return Fill(world, faction, dig, "filled in");
         (dig.People, dig.Pace) = (0, 0);
         if (dig.Started) dig.GiveUp();
         else _digs.Remove(dig);
@@ -343,7 +345,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     /// Below 1 the game already counts it as real hunger: nobody digs like that.
     static bool Starving(CharacterCold cold) => cold.Medical is { Hunger: < 1 };
 
-    float _pace = 1, _hunger = 1, _wear = 1; // from the settings, copied in the serial step
+    float _pace = 1, _hunger = 1, _wear = 1, _stone = 1; // from the settings, copied in the serial step
 
     /// Digging makes people much hungrier; the character panel shows the same math.
     public float Rate(World world, in NeedRateAsk ask) => ask.Kind == NeedKind.Hunger && _digging.Contains(ask.Character) ? ask.Rate * _hunger : ask.Rate;
@@ -418,7 +420,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             if (!c.Accessible)
             {
                 if (c.Populated) Residents.Update(world, c, mod);
-                if (c.Passage.Check(world, c) is { } passes) c.Accessible = passes || !CloseCave(world, c);
+                if (c.Passage.Check(world, c) is { } passes)
+                {
+                    c.Claim(world);
+                    c.Accessible = passes || c.Owner >= 0 || !CloseCave(world, c); // someone lives in it: it is their gate that is in the way
+                }
             }
             else if (!c.Populated) c.Populated = Residents.Settle(world, c, mod);
             else
@@ -489,7 +495,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 // Place the impact near the face, on the side the pickaxe swings from.
                 var offset = toward * MathF.Min(0.4f, 12 / MathF.Max(toward.Length(), 1));
                 workers[id] = new(dig.Id, feet + new Vector3(offset.X, 12, offset.Y), lastWall);
-                if (wall is null) terrain = dig.Strike(bite, m3) ?? terrain;
+                if (wall is null)
+                {
+                    terrain = dig.Strike(bite, m3) ?? terrain;
+                    if (_stone > 0 && dig.Quarry(m3 * _stone, RockPerStone)) DropStone(world, feet);
+                }
                 else StrikeWall(world, dig, bite, wall, m3);
                 if (dig.Finished || !dig.Ordered || _pendingBreaches.Contains(dig.Id)) break;
             }
@@ -604,6 +614,35 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         // Practiced hands wear it down to half as much.
         if (Pickaxe.WearDown(cold, m3 * _wear * (1 - 0.5f * Level(StatsEnumerated.Labouring))) is { } warning) Notice(world, cold.Faction, $"{cold.Name} {warning}");
         return m3;
+    }
+
+    internal const float RockPerStone = 100; // m³: a tunnel leaves about 15
+    const string RawStone = "1515-gamedata.base";
+
+    const int LooseStones = 200;
+
+    /// It falls at the feet of whoever cut it, for someone to carry away. The game keeps only so many dropped items and forgets the oldest:
+    /// stone nobody picks up must not push out somebody's loot.
+    void DropStone(World world, Vector3 at)
+    {
+        var lying = world.GroundItems;
+        int dropped = lying.All.Count(i => i.Item.Saved is null && i.Slot is null && i.Camp is null);
+        if (dropped >= lying.Limit || lying.All.Count(i => i.Item.Record == RawStone) >= Math.Min(LooseStones, lying.Limit / 2)) return;
+        if (_data?.Items.Create(RawStone, 1) is { } stone) lying.Drop(stone, at, world.Tick % 360 * MathF.PI / 180);
+    }
+
+    /// In a pit the ground goes down under what already fell.
+    void SettleStones(World world)
+    {
+        var lying = world.GroundItems;
+        for (int i = 0; i < lying.All.Count; i++)
+        {
+            var stone = lying.All[i];
+            Vector2 p = new(stone.Position.X, stone.Position.Z);
+            if (stone.Item.Record != RawStone || !_digs.Exists(o => (o.Downward || o.IsRamp) && o.IsOpenAt(p))) continue;
+            float ground = terrain.HeightAt(p.X, p.Y);
+            if (stone.Position.Y > ground + 1) lying.Move(stone.Id, stone.Position with { Y = ground }, stone.Rotation);
+        }
     }
 
     void PutDown(CharacterCold cold, CharacterId id)

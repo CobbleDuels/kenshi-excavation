@@ -149,7 +149,7 @@ public sealed partial class Dig
         if (newPlan && Downward && top - _floor > MaxNewPitDepth) return;
 
         // In a tunnel only the cavity comes out, not the mountain above it.
-        float Cavity(Vector2 p) => Downward || IsRamp ? float.MaxValue : 1.3f * MathF.Min(MathF.Max(Plan.Shape.HalfWidthAt(MathF.Max(p.X, Plan.Shape.Start)), 18), 54);
+        float Cavity(Vector2 p) => Downward || IsRamp ? float.MaxValue : 1.3f * MathF.Min(MathF.Max(Plan.Shape.HalfWidthAt(MathF.Max(p.X, Plan.Shape.Start)), 18), 54) * Plan.Shape.Tallness;
 
         int layers = Downward ? Math.Max(1, (int)MathF.Ceiling((top - _floor) / LayerHeight)) : 1;
         var all = new Dictionary<(int, int, int), Bite>();
@@ -182,6 +182,17 @@ public sealed partial class Dig
         var forward = _bites[first];
         var available = _bites.Where(m => !m.Open && m.Level == forward.Level && m.Center.X == forward.Center.X).ToArray();
         return available[index % available.Length];
+    }
+
+    float _stone; // m³ dug since the last good stone
+
+    /// Most of the rock comes out as rubble. true when a stone worth keeping came out whole.
+    public bool Quarry(float m3, float perStone)
+    {
+        _stone += m3;
+        if (_stone < perStone) return false;
+        _stone -= perStone;
+        return true;
     }
 
     /// Adds work; returns the new terrain when the bite comes out.
@@ -329,6 +340,7 @@ public sealed partial class Dig
         w.Write(Id);
         w.Write(Array.FindIndex(Shape.All, f => f.Name == Plan.Shape.Name));
         w.Write(IsRamp ? Plan.Shape.End : Plan.Shape.Scale);
+        w.Write(Plan.Shape.Tallness);
         w.Write(Plan.Origin.X); w.Write(Plan.Origin.Y); w.Write(Plan.Forward.X); w.Write(Plan.Forward.Y);
         w.Write(Downward); w.Write(_floor);
         if (IsRamp) w.Write(_rise);
@@ -340,6 +352,7 @@ public sealed partial class Dig
         w.Write(_givenUp);
         w.Write(Owner);
         w.Write(Planner ?? "");
+        w.Write(_stone);
     }
 
     public static Dig Read(BinaryReader r, int version)
@@ -347,7 +360,8 @@ public sealed partial class Dig
         string id = r.ReadString();
         int pick = r.ReadInt32(); // -1: ramp, and the size is its length
         float size = r.ReadSingle();
-        var shape = pick < 0 ? Shape.Ramp(size) : Shape.All[pick].Scaled(size);
+        float tallness = version >= 10 ? r.ReadSingle() : 1;
+        var shape = pick < 0 ? Shape.Ramp(size) : Shape.All[pick].Scaled(size, tallness);
         var plan = new Plan(shape, new(r.ReadSingle(), r.ReadSingle()), new(r.ReadSingle(), r.ReadSingle()));
         var o = new Dig { Id = id, Plan = plan, Downward = r.ReadBoolean() };
         o._floor = r.ReadSingle();
@@ -374,6 +388,7 @@ public sealed partial class Dig
             string planner = r.ReadString();
             o.Planner = planner.Length == 0 ? null : planner;
         }
+        if (version >= 10) o._stone = r.ReadSingle();
         return o;
     }
 }

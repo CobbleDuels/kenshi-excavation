@@ -24,7 +24,8 @@ public sealed class Sculpture(Vector3 start, int nx, int ny, int nz, float cell)
             }
     }
 
-    /// "belongs" picks the faces by the middle of the edge they cross, when the surface is shared between meshes.
+    /// "belongs" picks the faces by the inner end of the edge they cross, when the surface is shared between meshes: the piece that holds that point
+    /// always reaches it. The middle of the edge can be closer to a neighbor whose grid ends before it, and then nobody would draw the face.
     /// "inward" turns the faces to the positive side, like the walls of a cave; otherwise outward, like a stone.
     public Mesh Mesh(Vector3 origin, bool inward, Func<Vector3, Vector3, Vector3> normal, Func<Vector3, bool>? belongs = null)
     {
@@ -60,7 +61,7 @@ public sealed class Sculpture(Vector3 start, int nx, int ny, int nz, float cell)
                 for (int i = 1; i < nx - 1; i++)
                 {
                     bool here = Field[I(i, j, k)] > 0;
-                    bool IsMine(Vector3 axis) => belongs is null || belongs(At(i, j, k) + axis * cell / 2);
+                    bool IsMine(Vector3 axis) => belongs is null || belongs(here ? At(i, j, k) : At(i, j, k) + axis * cell);
                     if (here != Field[I(i + 1, j, k)] > 0 && IsMine(Vector3.UnitX)) Face(I(i, j, k), I(i, j - 1, k), I(i, j - 1, k - 1), I(i, j, k - 1), Vector3.UnitX * (here ? -side : side));
                     if (here != Field[I(i, j + 1, k)] > 0 && IsMine(Vector3.UnitY)) Face(I(i, j, k), I(i - 1, j, k), I(i - 1, j, k - 1), I(i, j, k - 1), Vector3.UnitY * (here ? -side : side));
                     if (here != Field[I(i, j, k + 1)] > 0 && IsMine(Vector3.UnitZ)) Face(I(i, j, k), I(i - 1, j, k), I(i - 1, j - 1, k), I(i, j - 1, k), Vector3.UnitZ * (here ? -side : side));

@@ -7,7 +7,8 @@ using Meitou.Simulation.Network;
 
 namespace Excavation;
 
-public sealed record PlanDig(Tool Tool, byte Shape, byte Scale, Vector2 Point, CharacterId From, string? Neighbor = null) : SimCommand, IPausedCommand;
+public sealed record PlanDig(Tool Tool, byte Shape, byte Scale, Vector2 Point, CharacterId From, string? Neighbor = null,
+    byte Roof = 0, byte Turn = 0) : SimCommand, IPausedCommand;
 public sealed record OrderDig(IReadOnlyList<CharacterId> Who, string? Target = null) : SimCommand, IPausedCommand;
 public sealed record GiveUpDig(string Id) : SimCommand, IPausedCommand;
 public sealed record CancelDig : SimCommand, IPausedCommand;
@@ -35,7 +36,7 @@ static class Net
     }
 
     internal static bool Valid(PlanDig order) => order.Tool is Tool.Enter or Tool.Down or Tool.Ramp
-        && order.Shape < Shape.All.Length && order.Scale is >= 2 and <= 10 && Planner.InWorld(order.Point)
+        && order.Shape < Shape.All.Length && order.Scale is >= 2 and <= 10 && order.Roof < Shape.Roofs.Length && order.Turn < 4 && Planner.InWorld(order.Point)
         && (order.Neighbor is null || order.Tool != Tool.Ramp && ValidId(order.Neighbor))
         && (order.From == CharacterId.None || ValidCharacter(order.From));
 
@@ -49,10 +50,12 @@ static class Net
 
     internal static readonly ICommandCodec<PlanDig> PlanCodec = new Command<PlanDig>((w, c) =>
     {
-        w.Write((byte)c.Tool); w.Write(c.Shape); w.Write(c.Scale); Vector(w, c.Point); Character(w, c.From); w.Write(c.Neighbor ?? "");
+        w.Write((byte)c.Tool); w.Write(c.Shape); w.Write(c.Scale); Vector(w, c.Point); Character(w, c.From); w.Write(c.Roof); w.Write(c.Turn); w.Write(c.Neighbor ?? "");
     }, (r, tick) =>
     {
-        var order = new PlanDig((Tool)r.ReadByte(), r.ReadByte(), r.ReadByte(), Vector(r), Character(r), OptionalId(r)) { Tick = tick };
+        var (tool, shape, scale, point, from) = ((Tool)r.ReadByte(), r.ReadByte(), r.ReadByte(), Vector(r), Character(r));
+        var (roof, turn) = (r.ReadByte(), r.ReadByte());
+        var order = new PlanDig(tool, shape, scale, point, from, OptionalId(r), roof, turn) { Tick = tick };
         return Valid(order) ? order : throw new InvalidDataException("Invalid excavation plan");
     });
 
@@ -157,7 +160,7 @@ static class Net
 
     internal static readonly ISnapshotExtraCodec<DigOptions> OptionsCodec = new Extra<DigOptions>((w, value) =>
     {
-        w.Write(value.Speed); w.Write(value.Hunger); w.Write(value.Wear); w.Write(value.Retake); w.Write(value.Sound); w.Write(value.Breaching);
+        w.Write(value.Speed); w.Write(value.Hunger); w.Write(value.Wear); w.Write(value.Retake); w.Write(value.Sound); w.Write(value.Stone); w.Write(value.Breaching);
         w.Write((ushort)value.Survey.Length);
         foreach (var cave in value.Survey)
         {
@@ -167,7 +170,7 @@ static class Net
         }
     }, r =>
     {
-        float speed = r.ReadSingle(), hunger = r.ReadSingle(), wear = r.ReadSingle(), retake = r.ReadSingle(), sound = r.ReadSingle();
+        float speed = r.ReadSingle(), hunger = r.ReadSingle(), wear = r.ReadSingle(), retake = r.ReadSingle(), sound = r.ReadSingle(), stone = r.ReadSingle();
         bool breaching = r.ReadBoolean();
         var survey = new CaveKnowledge[Count(r, MaxCaves)];
         for (int i = 0; i < survey.Length; i++)
@@ -178,7 +181,7 @@ static class Net
             for (int n = Count(r, MaxFactions); n > 0; n--) known.Add(r.ReadInt32(), r.ReadString());
             survey[i] = new(id, owner, known);
         }
-        return new(speed, hunger, wear, retake, sound, breaching, survey);
+        return new(speed, hunger, wear, retake, sound, stone, breaching, survey);
     });
 
     internal static readonly ISnapshotExtraCodec<WallMarks> WallMarksCodec = new Extra<WallMarks>((w, value) =>
@@ -202,6 +205,7 @@ static class Net
         var p = d.Plan;
         w.Write((sbyte)Array.FindIndex(Shape.All, f => f.Name == p.Shape.Name));
         w.Write(d.IsRamp ? p.Shape.End : p.Shape.Scale);
+        w.Write(p.Shape.Tallness);
         Vector(w, p.Origin); Vector(w, p.Forward);
         w.Write(p.Setback); w.Write(p.Link); w.Write(d.Floor); w.Write(d.Rise); w.Write(d.Top); w.Write(d.Advance);
         w.Write((byte)((d.Downward ? LayoutFlags.Downward : 0) | (d.Started ? LayoutFlags.Started : 0) | (d.Finished ? LayoutFlags.Finished : 0)
@@ -219,7 +223,8 @@ static class Net
         string planner = r.ReadString();
         int index = r.ReadSByte();
         float size = r.ReadSingle();
-        var shape = index == -1 ? Shape.Ramp(size) : Shape.All[index].Scaled(size);
+        float tallness = r.ReadSingle();
+        var shape = index == -1 ? Shape.Ramp(size) : Shape.All[index].Scaled(size, tallness);
         var plan = new Plan(shape, Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle());
         float floor = r.ReadSingle(), rise = r.ReadSingle(), top = r.ReadSingle(), advance = r.ReadSingle();
         var flags = (LayoutFlags)r.ReadByte();

@@ -69,13 +69,22 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
         float width = MathF.Max(Plan.Shape.CircleRadius > 0 ? half : (Walkable(half) + 3) / MathF.Cos(MathF.Asin(FloorCut)), 4);
         float missing = Math.Clamp((End - x) / Tip, 0, 1);
         float tip = MathF.Sqrt(MathF.Max(0, 1 - (1 - missing) * (1 - missing)));
-        return (width * tip, MathF.Min(width, MaxHeight) * tip);
+        return (width * tip, MathF.Min(width, MaxHeight) * Plan.Shape.Tallness * tip);
     }
 
     static float CenterHeight(float height) => FloorCut * height; // height of the center above the floor: the floor cuts the circle
 
     /// How far people can walk sideways: the terrain has a point every 18, and navigation stops one point before the end of the trench.
     public static float Walkable(float halfWidth) => MathF.Floor((halfWidth + 9.5f) / 18) * 18 - 18;
+
+    /// How high the roof gets in the middle, above the floor.
+    public static float RoofOf(Shape shape)
+    {
+        var whole = new Tunnel(new(shape, default, new(1, 0)), 0, 0);
+        float high = 0;
+        for (float x = shape.Start; x <= shape.End; x += 18) high = MathF.Max(high, whole.Section(x).Height);
+        return CenterHeight(high) + high;
+    }
 
     /// Is it over the plan of what was already dug?
     public bool InPlan(float x, float z)

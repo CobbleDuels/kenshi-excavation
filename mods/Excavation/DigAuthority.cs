@@ -68,8 +68,8 @@ public sealed partial class DigWork
                 .Concat(Caves.Where(c => Hidden(c.Owner)).Select(c => c.Id))));
 
         Target? target = neighbor is not null
-            ? planner.Snap(neighbor, command.Point, command.Tool, command.Shape, command.Scale / 4f)
-            : planner.AimAt(from.Value, command.Point, command.Tool, command.Shape, command.Scale / 4f);
+            ? planner.Snap(neighbor, command.Point, command.Tool, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof])
+            : planner.AimAt(from.Value, command.Point, command.Tool, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof], command.Turn);
         if (target is null) return Refuse("Point at a wall to join it");
         if (Vector2.Distance(new(from.Value.X, from.Value.Z), target.Plan.Origin) > Planner.MaxReach)
             return Refuse("Too far from the selected person");
@@ -162,6 +162,12 @@ public sealed partial class DigWork
             Notice(world, owner, "You have no dig to undo");
             return false;
         }
+        return Fill(world, owner, dig, "undone");
+    }
+
+    /// Puts the rock back, as long as nothing would be left behind in it.
+    bool Fill(World world, int owner, Dig dig, string done)
+    {
         if (dig.Breakthrough is not null)
         {
             Notice(world, owner, "This passage can only be closed by sealing the breach");
@@ -178,7 +184,21 @@ public sealed partial class DigWork
 
         if (dig.Started && world.Buildings.All.Any(Buried))
         {
-            Notice(world, owner, $"Dismantle what is built in the last dig first ({dig.Name})");
+            Notice(world, owner, $"Dismantle what is built in it first ({dig.Name})");
+            return false;
+        }
+
+        bool Leads(Dig o) => o != dig && o.Started && !o.Downward && o.Plan.Link > 0 && dig.Covers(o.Plan.Access, 0)
+            && !_digs.Exists(n => n != dig && n != o && n.IsOpenAt(o.Plan.Access)) && !Caves.Any(c => c.InPlan(o.Plan.Access.X, o.Plan.Access.Y));
+        if (dig.Started && _digs.Find(Leads) is { } beyond)
+        {
+            Notice(world, owner, $"It is the way into another dig: fill that one in first ({beyond.Name})");
+            return false;
+        }
+        bool Inside(int s) => world.Characters.Next[s].Position is var p && dig.IsOpenAt(new(p.X, p.Z)) && p.Y < dig.Floor + 30;
+        if (dig.Finished && !dig.Downward && !dig.IsRamp && Enumerable.Range(0, world.Characters.HighWater).Any(s => world.Characters.Next[s].Alive && Inside(s)))
+        {
+            Notice(world, owner, $"Someone is still inside ({dig.Name})");
             return false;
         }
 
@@ -187,7 +207,7 @@ public sealed partial class DigWork
         _wallHits.Remove(dig.Id);
         if (dig.Started || world.Terrain.Patches.Find(PatchId(dig.Id)) is not null)
             ApplyTerrain(world, [new RemoveTerrainPatch(PatchId(dig.Id)) { Tick = world.Tick }]);
-        Notice(world, owner, $"{dig.Name} undone");
+        Notice(world, owner, $"{dig.Name} {done}");
         return true;
     }
 }

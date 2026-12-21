@@ -10,7 +10,7 @@ namespace Excavation;
 
 public enum Tool { Enter, Down, Ramp, Reinforce }
 
-/// Digging mode: one key turns it on and off. While on, a click places the shape on the plan, and 1-5, Tab, F, Z, X, -, =, Esc and Shift+wheel belong to the mod;
+/// Digging mode: one key turns it on and off. While on, a click places the shape on the plan, and 1-5, Tab, F, Z, X, R, H, -, =, Esc and Shift+wheel belong to the mod;
 /// while off, everything belongs to the game.
 public static class DigMode
 {
@@ -21,7 +21,10 @@ public static class DigMode
     public static Tool Tool { get; internal set; }
     public static int Index { get; private set; } = 1;
     public static float Scale { get; private set; } = 1;
-    public static Shape Shape => Shape.All[Index].Scaled(Scale);
+    /// Which of Shape.Roofs, and how many quarter turns away from where the mod would face the shape.
+    public static int Roof { get; private set; }
+    public static int Turn { get; private set; }
+    public static Shape Shape => Shape.All[Index].Scaled(Scale, Tool == Tool.Enter ? Shape.Roofs[Roof] : 1);
 
     /// What the player asked for since the last frame; whoever handles it reads and clears it.
     public static bool Clicked, Undo, Cancel, Send, CloseCaves;
@@ -85,6 +88,11 @@ public static class DigMode
 
     internal static void Resize(float amount) => Scale = Math.Clamp(MathF.Round((Scale + amount) / ScaleStep) * ScaleStep, MinScale, MaxScale);
 
+    internal static bool CanRaise => Tool == Tool.Enter;
+    internal static string RoofText => FormattableString.Invariant($"Roof {Tunnel.RoofOf(Shape.All[Index].Scaled(Scale, Shape.Roofs[Roof])) / 10:0} m");
+    internal static void Raise(int steps) => Roof = Math.Clamp(Roof + steps, 0, Shape.Roofs.Length - 1);
+    internal static void Rotate() => Turn = (Turn + 1) % 4;
+
     #region Hooks into the game's input
 
     /// The left click on the world, after the interface passed on it.
@@ -103,6 +111,8 @@ public static class DigMode
         else if (key == Key.Z) Undo = true;
         else if (key == Key.X) Cancel = true;
         else if (key == Key.F) Send = true;
+        else if (key == Key.R) Rotate();
+        else if (key == Key.H) Roof = (Roof + 1) % Shape.Roofs.Length;
         else if (key is Key.Equal or Key.KeypadAdd) Resize(ScaleStep);
         else if (key is Key.Minus or Key.KeypadSubtract) Resize(-ScaleStep);
         else if (key == Key.Escape) { if (!Guide.Close()) SetActive(false); }
@@ -140,6 +150,8 @@ public static class DigMode
         new("exit", 540, 78, $"Exit [{KeyName}]", "Back to exploring [Esc]", () => SetActive(false)),
         new("help", 624, 24, "?", "Keys and how digging works", Guide.ToggleKeys),
     ];
+
+    internal const string LowerTooltip = "Lower roof [H]", RaiseTooltip = "Higher roof: more rock to dig out, and it needs a tall mountain [H]";
 
     internal const string ButtonTooltip = "Dig bases, tunnels and pits into the land";
 
@@ -209,10 +221,12 @@ public static class DigMode
             canvas.Renderer.DrawText((i + 1).ToString(), r.X + 6 * s, r.Y + 4 * s, 10.5f * s, colors.Main with { W = 0.8f });
         }
 
-        canvas.DrawCenteredText("Size", R(498, 40, 150, 16), 10.5f * s, colors.Main);
-        if (ui.Button("smaller", R(498, 60, 34, 30), "-", disabled: !CanShrink, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-ScaleStep);
-        canvas.DrawCenteredText($"{Scale * 100:0}%", R(532, 60, 82, 30), 15 * s, colors.PaperLight);
-        if (ui.Button("bigger", R(614, 60, 34, 30), "+", disabled: !CanGrow, tooltip: "Bigger [=] or [Shift + wheel]")) Resize(ScaleStep);
+        if (ui.Button("smaller", R(498, 40, 30, 30), "-", disabled: !CanShrink, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-ScaleStep);
+        canvas.DrawCenteredText($"Size {Scale * 100:0}%", R(528, 40, 90, 30), 12 * s, colors.PaperLight);
+        if (ui.Button("bigger", R(618, 40, 30, 30), "+", disabled: !CanGrow, tooltip: "Bigger [=] or [Shift + wheel]")) Resize(ScaleStep);
+        if (ui.Button("lower", R(498, 76, 30, 30), "-", disabled: !CanRaise || Roof == 0, tooltip: LowerTooltip)) Raise(-1);
+        canvas.DrawCenteredText(RoofText, R(528, 76, 90, 30), 12 * s, CanRaise ? colors.PaperLight : colors.Main);
+        if (ui.Button("higher", R(618, 76, 30, 30), "+", disabled: !CanRaise || Roof == Shape.Roofs.Length - 1, tooltip: RaiseTooltip)) Raise(1);
 
         string text = canvas.Renderer.FitText(Aim.Text, 636 * s, 12 * s);
         ui.Text(text, b.X + 12 * s, b.Y + 112 * s, 12, Aim.Error ? colors.BadBright : colors.PaperLight);

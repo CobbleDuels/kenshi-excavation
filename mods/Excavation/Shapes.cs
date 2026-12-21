@@ -6,8 +6,11 @@ namespace Excavation;
 public readonly record struct Box(float X0, float X1, float HalfWidth);
 
 /// A shape is a union of boxes, or a circle when it has a radius. Sizes are multiples of 18, the terrain step.
-public sealed record Shape(string Name, Box[] Boxes, float CircleRadius = 0, float Scale = 1)
+public sealed record Shape(string Name, Box[] Boxes, float CircleRadius = 0, float Scale = 1, float Tallness = 1)
 {
+    /// How much taller than usual the roof can be.
+    public static readonly float[] Roofs = [1, 1.5f, 2];
+
     public static readonly Shape[] All =
     [
         new("Pick hit", [], 36), // 7 m: one swing, where pointed
@@ -23,8 +26,8 @@ public sealed record Shape(string Name, Box[] Boxes, float CircleRadius = 0, flo
 
     const float Passage = 27; // smallest half width people can walk in
 
-    public Shape Scaled(float e) => new(Name, [.. Boxes.Select(c => new Box(c.X0 * e, c.X1 * e, MathF.Max(c.HalfWidth * e, Passage)))],
-        CircleRadius == 0 ? 0 : MathF.Max(CircleRadius * e, Passage), e);
+    public Shape Scaled(float e, float tallness = 1) => new(Name, [.. Boxes.Select(c => new Box(c.X0 * e, c.X1 * e, MathF.Max(c.HalfWidth * e, Passage)))],
+        CircleRadius == 0 ? 0 : MathF.Max(CircleRadius * e, Passage), e, tallness);
 
     // Small clearance: points exactly on the edge count on both sides, and the shape comes out symmetric.
     const float Clearance = 0.5f;

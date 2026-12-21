@@ -106,11 +106,11 @@ static class Residents
     /// Bandits don't say thanks for a cleared cave.
     public static bool PrefersTown(string faction) => Towns.Contains(faction);
 
-    /// false while the cave floor can't be walked on yet.
+    /// false while the cave floor can't be walked on yet. Those who walk in from outside don't need it: a bed in the middle of a room must not keep them away.
     public static bool Settle(World world, Cave cave, string mod, Wave? wave = null)
     {
         var rooms = cave.Rooms;
-        if (!Array.TrueForAll(rooms, s => world.Walkability.IsWalkable(s.X, s.Z, s.Y))) return false;
+        if (wave is not { FromOutside: not null } && !Array.TrueForAll(rooms, s => world.Walkability.IsWalkable(s.X, s.Z, s.Y))) return false;
         if (world.SystemOf<PopulationSystem>() is not { } population || world.SystemOf<ConstructionSystem>() is not { } digs) return true;
 
         var data = population.Data;

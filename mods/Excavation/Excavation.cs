@@ -17,6 +17,9 @@ public sealed class DigSettings
     [Setting("Pickaxe wear", Hint = "At 1 a new pickaxe lasts about two tunnels in untrained hands. 0: it never breaks.", Min = 0, Max = 5, Step = 0.25)]
     public float Wear { get; set; } = 1;
 
+    [Setting("Stone from digging", Hint = "At 1 a tunnel leaves about 15 Raw Stone on the floor. 0: only rubble.", Min = 0, Max = 5, Step = 0.25)]
+    public float Stone { get; set; } = 1;
+
     [Setting("Digging sounds", Hint = "Volume of pickaxe strikes and cave residents. 0: off.", Min = 0, Max = 1, Step = 0.05)]
     public float Sound { get; set; } = 1;
 
@@ -46,6 +49,7 @@ public sealed class Excavation : IMod, IModDataPhase
     DigActivity? _residentActivity;
     DigLayouts? _residentLayout;
     string? _pointed;
+    string? _filling; // the finished dig X was pressed on once
     readonly HashSet<int> _enemies = []; // factions at war with the player's
 
     public void EditData(ModDataContext data) => Pickaxe.StockShops(data);
@@ -140,8 +144,11 @@ public sealed class Excavation : IMod, IModDataPhase
         }
         if (cancel)
         {
-            if (under is null) frame.Notify("Point at a marked dig of your faction to cancel it", error: true);
+            under ??= Dug(ray, at);
+            if (under is null) frame.Notify("Point at a dig of your faction to cancel it or fill it in", error: true);
+            else if (under.Finished && _filling != under.Id) frame.Notify($"{under.Name}: press X again to fill it in for good");
             else _c.Enqueue(new GiveUpDig(under.Id) { Tick = 0 });
+            _filling = under is { Finished: true } && _filling != under.Id ? under.Id : null;
             (under, _target, _aimed) = (null, null, null);
         }
 
@@ -188,7 +195,7 @@ public sealed class Excavation : IMod, IModDataPhase
         {
             float hours = dig.Volume / ((_options?.Speed ?? 1) * Math.Max(people, 1)) * HoursPerSecond;
             string dimensions = dig.IsRamp ? FormattableString.Invariant($"{dig.Plan.Shape.End / 10:0} m long, {MathF.Atan(MathF.Abs(dig.Rise)) * 180 / MathF.PI:0}°") : dig.Plan.Shape.Dimensions;
-            DigMode.Aim = (FormattableString.Invariant($"{dig.Name}, {dimensions}{(aim.Neighbor is { } v ? $", joined to {v.Name}" : "")}: {dig.Volume:#,0} m³, up to {DigMode.Hours(hours)} for {PeopleCount(Math.Max(people, 1))}"), false);
+            DigMode.Aim = (FormattableString.Invariant($"{dig.Name}, {dimensions}{(aim.Neighbor is { } v ? $", joined to {v.Name}" : "")}: {dig.Volume:#,0} m³, up to {DigMode.Hours(hours)} for {PeopleCount(Math.Max(people, 1))}{Wears(dig.Volume)}"), false);
         }
         else DigMode.Aim = (aim.Reason!, true);
 
@@ -203,7 +210,8 @@ public sealed class Excavation : IMod, IModDataPhase
             return;
         }
         _c.Enqueue(new PlanDig(DigMode.Tool, (byte)DigMode.Index, (byte)(DigMode.Scale * 4), point,
-            character?.Id ?? CharacterId.None, neighbor?.Id) { Tick = 0 });
+            character?.Id ?? CharacterId.None, neighbor?.Id,
+            DigMode.CanRaise ? (byte)DigMode.Roof : (byte)0, (byte)DigMode.Turn) { Tick = 0 });
         (_target, _aimed) = (null, null);
     }
 
@@ -240,15 +248,15 @@ public sealed class Excavation : IMod, IModDataPhase
     Target? UpdateTarget(WorldSnapshot snapshot, Vector3 from, Vector2 point, DigView? neighbor)
     {
         static Vector2 Near(Vector2 p) => new(MathF.Round(p.X / 6), MathF.Round(p.Y / 6));
-        object now = (Near(new(from.X, from.Z)), Near(point), DigMode.Tool, DigMode.Index, DigMode.Scale,
+        object now = (Near(new(from.X, from.Z)), Near(point), DigMode.Tool, DigMode.Index, DigMode.Scale, DigMode.Roof, DigMode.Turn,
             neighbor?.Id, snapshot.TerrainPatchesRevision, _layout, snapshot.Treaties, snapshot.Coalitions, _options);
         if (_target is not null && now.Equals(_aimed)) return _target;
         // What an enemy dug is drawn like any other hole, but the preview must not tell where it runs inside the rock.
         var hidden = Digs.Where(d => Hidden(d.Owner)).Select(d => d.Id).Concat(CaveOwners.Where(c => Hidden(c.Owner)).Select(c => c.Id));
         var planner = new Planner(_c.Terrain, [.. Digs.Where(d => !Hidden(d.Owner))],
             BreachTerrain.Without(TerrainEditLayer.Shared.Current, _c.Id, hidden));
-        _target = neighbor is null ? planner.AimAt(from, point, DigMode.Tool, DigMode.Index, DigMode.Scale)
-            : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale);
+        _target = neighbor is null ? planner.AimAt(from, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Turn)
+            : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof]);
         _aimOwners = _target is { } found
             ? [.. Digs.Where(d => DigWork.Meets(found.Plan, d.Plan)).Select(d => d.Owner)
                 .Concat(CaveOwners.Where(c => _layout!.Caves.Any(o => o.Id == c.Id && DigWork.Meets(found.Plan, o))).Select(c => c.Owner)).Distinct()] : [];
@@ -276,6 +284,18 @@ public sealed class Excavation : IMod, IModDataPhase
         if (missing is not null) frame.Notify(missing, error: true);
         else _c.Enqueue(new WorkWall(breach is null ? WallWork.Reinforce : WallWork.Seal, point, [.. frame.Selected]) { Tick = 0 });
         return true;
+    }
+
+    /// What digging that much costs in pickaxes, in untrained hands.
+    string Wears(float volume) => (_options?.Wear ?? 1) * volume / Pickaxe.Durability is > 0 and var worn
+        ? FormattableString.Invariant($", {MathF.Max(1, worn * 100):0}% of a pickaxe") : "";
+
+    /// The finished dig of the faction whose floor is under the cursor.
+    DigView? Dug((Vector3 Origin, Vector3 Direction)? ray, Vector3? at)
+    {
+        var mine = Digs.Where(o => o.Owner == _faction && o.Finished).ToArray();
+        return (ray is { } r ? mine.Where(o => !o.IsRamp && Snapping.OnFloor(o, r.Origin, r.Direction) is { } p && o.IsOpenAt(p)).MaxBy(o => o.Floor) : null)
+            ?? (at is { } g ? Array.Find(mine, o => (o.IsRamp || o.Downward) && o.Covers(new(g.X, g.Z), 0)) : null);
     }
 
     static string PeopleCount(int n) => n == 1 ? "1 person" : $"{n} people";
