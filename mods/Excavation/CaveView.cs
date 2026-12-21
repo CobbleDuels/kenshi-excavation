@@ -5,6 +5,7 @@ using System.Reflection;
 using HarmonyLib;
 using Meitou.Data.Ogre;
 using Meitou.Data.Textures;
+using Meitou.Data.Gameplay.Construction;
 using Meitou.Data.World;
 using Meitou.Game;
 using Meitou.Game.Host;
@@ -81,6 +82,7 @@ public static class CaveView
             c.Log("Disabled cavity rendering: a required terrain field is unavailable.");
         else _drawCavities = Hooks.Patch(c, typeof(TerrainStreamer), "FollowPatches", prefix: new(typeof(CaveView), nameof(SwapLayer)));
         if (!_drawCavities) return;
+        c.AddPlacementRule(new() { Waive = FurnishRock });
         Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorMasks", postfix: new(typeof(CaveView), nameof(CutHoles)));
         Hooks.Patch(c, typeof(InteriorMaskRenderer), "HoldsEye", prefix: new(typeof(CaveView), nameof(EyeInside)));
         Hooks.Patch(c, typeof(MaterialResolver), "Candidates", postfix: new(typeof(CaveView), nameof(ApplyTexture)));
@@ -105,7 +107,8 @@ public static class CaveView
             postfix: new(typeof(CaveView), nameof(StayInsideWalls)));
         Hooks.Patch(c, typeof(FreeCamera), "KeepAboveGround", prefix: new(typeof(CaveView), nameof(FlyInside)));
         // Plants sit on the drawn terrain, not at the bottom of the trench.
-        Hooks.Patch(c, typeof(FoliageWorld), nameof(FoliageWorld.LoadGrouped), prefix: new(typeof(CaveView), nameof(PlantOnTop)));
+        Hooks.Patch(c, typeof(FoliageWorld), nameof(FoliageWorld.LoadGrouped), prefix: new(typeof(CaveView), nameof(PlantOnTop)),
+            postfix: new(typeof(CaveView), nameof(ClearRocks)));
         foreach (string m in (string[])["FollowTerrain", "StartLayouts"])
             Hooks.Patch(c, typeof(FoliageRenderer), m, transpiler: new(typeof(CaveView), nameof(ReadLayer)));
     }
@@ -115,6 +118,10 @@ public static class CaveView
         try { using var p = Process.GetProcessById(game); return true; }
         catch (ArgumentException) { return false; }
     }
+
+    /// Interior furniture goes under the rock as it does under a roof. The game still counts it as standing outdoors.
+    static bool FurnishRock(PlacementAsk ask, PlacementFailure failure) =>
+        failure == PlacementFailure.MustBeInside && Covered(ask.Position + new Vector3(0, 4, 0));
 
     #region Hooks into the game's rendering
 
@@ -399,6 +406,8 @@ public static class CaveView
 
     static void PlantOnTop(FoliageWorld __instance) => __instance.Terrain = Layer;
 
+    static void ClearRocks(ref GroupedFoliageZone __result) => __result = Stones.Clear(__result, _digs, _c.Terrain._host.Install!);
+
     #endregion
 
     static void Publish()
@@ -408,6 +417,10 @@ public static class CaveView
         if (now == _seen) return;
         _seen = now;
         var patches = game.Current;
+        // After loading, the soil comes before the digs. It waits for them, or the rocks would be laid out with nothing dug yet.
+        foreach (var early in patches.All)
+            if (early.Id.StartsWith(_c.Id + "/", StringComparison.Ordinal) && char.IsAsciiDigit(early.Id[_c.Id.Length + 1])
+                && !Array.Exists(_digs, o => early.Id.EndsWith("/" + o.Id, StringComparison.Ordinal))) patches = patches.Without(early.Id);
         foreach (var o in _digs)
             if (!o.Downward && !o.IsRamp)
             {
