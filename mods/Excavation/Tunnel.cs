@@ -104,6 +104,21 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
 
     const float Cell = 6, BeforeMouth = 12;
 
+    /// Once the entrance reaches a covered section, dips in the surface make no new mouths.
+    internal float RoofStart(Func<float, float, float> height)
+    {
+        if (Attached) return Start;
+        bool covered = false;
+        for (float x = Start; x <= End - Tip; x += Cell)
+        {
+            var p = Plan.ToMap(new(x, 0));
+            bool here = height(p.X, p.Y) >= Ceiling(p.X, p.Y);
+            if (covered && here) return x - Cell;
+            covered = here;
+        }
+        return float.PositiveInfinity;
+    }
+
     /// Positive inside the space, with both ends open except for what is not dug yet. Depends only on the point and on the piece itself:
     /// neighbors that do the math at the same point get the same number, and that is what closes the seam.
     float Field(Vector2 f, (float Width, float Height) section, float begin, Vector3 m, bool floor = true)

@@ -666,7 +666,8 @@ public static class CaveView
     static Rendered Make(string id, ICavity cavity, ICavity[] neighbors, ICavity[] group, Drawing drawing)
     {
         var origin = cavity.Origin;
-        // The rock only exists underground, and does not cross another tunnel.
+        float roofStart = cavity is Tunnel tunnel ? tunnel.RoofStart(Height) : float.PositiveInfinity;
+        // The terrain shapes the entrance, and the rock does not cross another tunnel.
         var rock = cavity.Rock(neighbors).Clip(p =>
         {
             var m = p + origin;
@@ -681,11 +682,17 @@ public static class CaveView
                     float h = Height(m.X + l.X, m.Z + l.Y);
                     (high, low) = (MathF.Max(high, h), MathF.Min(low, h));
                 }
-                // On a steep wall the drawn terrain strays further; and the end of an unfinished tunnel runs almost flush with it.
-                if (cavity is Tunnel t) high += 0.5f * (high - low) + (t.End < t.Plan.Shape.End && t.Plan.ToShape(m.X, m.Z).X > t.End - 36 ? 8 : 0);
+                float pastRoofStart = float.NegativeInfinity;
+                if (cavity is Tunnel t)
+                {
+                    float x = t.Plan.ToShape(m.X, m.Z).X;
+                    // On a steep wall the drawn terrain strays further; an unfinished end runs almost flush with it.
+                    high += 0.5f * (high - low) + (t.End < t.Plan.Shape.End && x > t.End - 36 ? 8 : 0);
+                    pastRoofStart = x - roofStart;
+                }
                 // The drawn ramp goes past the mouth; there the rock closes the sides, up to the height the ground used to have.
                 if (cavity is Cave) high = MathF.Max(high, Original(m.X, m.Z));
-                f = high - m.Y + (m.Y < cavity.FloorAt(m.X, m.Z) + 0.5f ? 12 : 1);
+                f = MathF.Max(high - m.Y + (m.Y < cavity.FloorAt(m.X, m.Z) + 0.5f ? 12 : 1), pastRoofStart);
             }
             // Between tunnels the rock already comes out shared; with caves, each one loses what falls well inside the other.
             foreach (var v in neighbors)
