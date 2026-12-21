@@ -218,14 +218,14 @@ public sealed partial class Dig
         return new TerrainPatch(Id, _column, _row, _columns, _rows, samples, changed);
     }
 
-    /// The lowered ground in front of the mouth. It is the only part of a tunnel's trench drawn as terrain.
+    /// The leveled ground in front of the mouth. It is the only part of a tunnel's trench drawn as terrain.
     byte[] EntranceMask()
     {
         if (Downward || IsRamp || Plan.Setback == 0 || Plan.Link > 0) return [];
         byte[] marks = [];
         ushort raw = WorldLayout.HeightToRaw(_floor);
         foreach (int n in _bites.Where(m => m.Open && m.Center.X < 0).SelectMany(m => m.Samples))
-            if (raw < _ground[n]) SetBit(ref marks, n);
+            if (raw != _ground[n]) SetBit(ref marks, n);
         return marks;
     }
 

@@ -151,12 +151,21 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
     /// Closed volume that cuts the terrain.
     public Mesh Mask() => Sculpt([this], true);
 
+    /// The same, but beside the floor it leaves out ground as low as the floor: the game also cuts what is right below a mask,
+    /// and there the rock has no floor to show in its place.
+    public Mesh Mask(Func<float, float, float> height) => Sculpt([this], true, (x, z) =>
+    {
+        var f = Plan.ToShape(x, z);
+        float above = height(x, z) - FloorAlong(f.X);
+        return Section(f.X).Width * MathF.Cos(MathF.Asin(FloorCut)) - MathF.Abs(f.Y) + 3 * MathF.Max(0, above);
+    });
+
     /// The rock seen from inside. Pieces that touch are a single space: each draws the part of the wall where it is the deepest,
     /// on the same grid, and the edges match point by point.
     public Mesh Rock(ICavity[] neighbors) => Sculpt([.. neighbors.OfType<Tunnel>().Append(this).OrderBy(t => t.Plan.Origin.X).ThenBy(t => t.Plan.Origin.Y)
         .ThenBy(t => t.Plan.Forward.X).ThenBy(t => t.Plan.Forward.Y).ThenBy(t => t.Floor).ThenBy(t => t.End)], false);
 
-    Mesh Sculpt(Tunnel[] pieces, bool closed)
+    Mesh Sculpt(Tunnel[] pieces, bool closed, Func<float, float, float>? limit = null)
     {
         // The mouth for people coming from outside stays open: it goes a little past and is cut straight afterwards.
         float[] begins = [.. pieces.Select(t => t.Start - (closed || t.Attached ? 0 : BeforeMouth))];
@@ -176,11 +185,12 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
             var p = new Vector3(x, 0, z);
             var columns = new (Vector2 F, (float, float) Section)[pieces.Length];
             for (int i = 0; i < pieces.Length; i++) columns[i] = pieces[i].Column(x, z);
+            float most = limit?.Invoke(x, z) ?? float.MaxValue;
             return y =>
             {
                 float largest = float.MinValue;
                 for (int i = 0; i < pieces.Length; i++) largest = MathF.Max(largest, pieces[i].Field(columns[i].F, columns[i].Section, begins[i], p with { Y = y }));
-                return largest;
+                return MathF.Min(largest, most);
             };
         });
         if (closed) return sculpture.Mesh(Origin, true, (_, flat) => flat);

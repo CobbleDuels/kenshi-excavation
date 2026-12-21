@@ -714,7 +714,7 @@ public static class CaveView
             foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius)))
                 Save(mesh, material.StartsWith(Prefix, StringComparison.Ordinal) ? material : Prefix + material, inside);
         }
-        cavity.Mask().Save(holeFile, "");
+        (cavity is Tunnel dug ? dug.Mask(Height) : cavity.Mask()).Save(holeFile, "");
         cavity.MaskFromInside(group).Save(insideFile, "");
 
         float a = cavity.Reach;
