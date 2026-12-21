@@ -54,13 +54,16 @@ public sealed partial class Dig
                 var rank = _bites.Where(m => m.Center.X == forward.Center.X).ToArray();
                 end = forward.Center.X - 9 + Step * rank.Count(m => m.Open) / rank.Length;
             }
-            return new(Plan, _floor, end);
+            return new(Plan, _floor, end, Ramp: Slope);
         }
     }
 
     public float Floor => _floor;
     public bool IsRamp => Plan.Shape.Name == Shape.RampName;
     public float Rise => _rise;
+    /// Stairs rise that much from one end to the other, a ramp that much per unit.
+    BreachRamp? Slope => Levels.Slope(Plan, _floor, _rise);
+    internal float FloorAt(Vector2 map) => FloorAt(Plan.ToShape(map.X, map.Y).X);
 
     /// How far forward the dig is already done.
     public float Advance => Array.Find(_bites, m => !m.Open) is { } m ? MathF.Max(0, m.Center.X - 18) : Plan.Shape.End;
@@ -139,7 +142,7 @@ public sealed partial class Dig
             var p = Plan.ToShape(at.X, at.Y);
             bool entrance = p.X < 0 && p.X > -Plan.Setback - 1 && MathF.Abs(p.Y) < Plan.Shape.HalfWidthAt(0) + 9.5f;
             // A ramp cuts what is above it and fills what is missing.
-            bool excess = IsRamp ? MathF.Abs(height - FloorAt(p.X)) > 0.5f : height > _floor;
+            bool excess = IsRamp ? MathF.Abs(height - FloorAt(p.X)) > 0.5f : height > FloorAt(p.X);
             if (!excess || !entrance && !Plan.Shape.Contains(p, Downward || IsRamp ? 0 : 9)) continue;
             points.Add((n, p, height));
             top = MathF.Max(top, height);
@@ -161,13 +164,14 @@ public sealed partial class Dig
             for (int c = 1; c <= layers; c++)
             {
                 float level = Downward ? top + (_floor - top) * c / layers : _floor;
+                float bottom = Slope is null ? level : FloorAt(p.X);
                 float before = Downward && c > 1 ? MathF.Min(height, top + (_floor - top) * (c - 1) / layers) : height;
                 if (IsRamp) before = level + MathF.Abs(height - FloorAt(p.X));
-                if (before <= level) continue;
+                if (before <= bottom) continue;
                 if (!all.TryGetValue((c, rank, side), out var m))
                     all[(c, rank, side)] = m = new(new(rank * Step + 9, side * Step + detour + 9), level);
                 m.Samples.Add(n);
-                m.Volume += MathF.Min(before - level, Cavity(p)) * 0.1f * 1.8f * 1.8f;
+                m.Volume += MathF.Min(before - bottom, Cavity(p)) * 0.1f * 1.8f * 1.8f;
             }
         }
         _bites = [.. all.OrderBy(m => m.Key.Item1).ThenBy(m => m.Key.Item2).ThenBy(m => MathF.Abs(m.Value.Center.Y)).ThenBy(m => m.Key.Item3).Select(m => m.Value)];
@@ -205,12 +209,12 @@ public sealed partial class Dig
         return Terrain();
     }
 
-    float FloorAt(float x) => _floor + _rise * Math.Clamp(x, 0, Plan.Shape.End);
+    float FloorAt(float x) => Slope?.At(x, _floor) ?? (IsRamp ? _floor + _rise * Math.Clamp(x, 0, Plan.Shape.End) : _floor);
 
     /// Ground height at that terrain point after the bite.
     float Level(Bite m, int n)
     {
-        if (!IsRamp) return m.Level;
+        if (!IsRamp && !Plan.Shape.IsStairs) return m.Level;
         var at = SamplePoint(n);
         return FloorAt(Plan.ToShape(at.X, at.Y).X);
     }
@@ -282,7 +286,7 @@ public sealed partial class Dig
         float height = WorldLayout.RawToHeight(_ground[n]);
         if (Breakthrough is { } breach) return BreachSample(breach, n, out float ramp) ? MathF.Min(height, ramp) : height;
         foreach (var m in _bites)
-            if (m.Open && (m.Level < height || IsRamp) && m.Samples.Contains(n)) height = Level(m, n);
+            if (m.Open && m.Samples.Contains(n) && Level(m, n) is var level && (level < height || IsRamp)) height = level;
         return height;
     }
 
@@ -309,7 +313,7 @@ public sealed partial class Dig
         if (Downward || IsRamp || neighbors.Length == 0) return;
         foreach (var m in _bites)
         {
-            if (m.Open || !m.Samples.TrueForAll(n => Array.Exists(neighbors, v => v.IsOpenAt(SamplePoint(n))))) continue;
+            if (m.Open || !m.Samples.TrueForAll(n => Array.Exists(neighbors, v => v.IsOpenAt(SamplePoint(n)) && MathF.Abs(v.FloorAt(SamplePoint(n)) - FloorAt(SamplePoint(n))) < 1))) continue;
             (m.Done, m.Inherited) = (m.Volume, true);
             _view = null;
         }
@@ -338,12 +342,12 @@ public sealed partial class Dig
     public void Save(BinaryWriter w)
     {
         w.Write(Id);
-        w.Write(Array.FindIndex(Shape.All, f => f.Name == Plan.Shape.Name));
-        w.Write(IsRamp ? Plan.Shape.End : Plan.Shape.Scale);
+        w.Write(Plan.Shape.IsStairs ? -2 : Array.FindIndex(Shape.All, f => f.Name == Plan.Shape.Name));
+        w.Write(IsRamp || Plan.Shape.IsStairs ? Plan.Shape.End : Plan.Shape.Scale);
         w.Write(Plan.Shape.Tallness);
         w.Write(Plan.Origin.X); w.Write(Plan.Origin.Y); w.Write(Plan.Forward.X); w.Write(Plan.Forward.Y);
         w.Write(Downward); w.Write(_floor);
-        if (IsRamp) w.Write(_rise);
+        if (IsRamp || Plan.Shape.IsStairs) w.Write(_rise);
         w.Write(Plan.Link); w.Write(Ordered);
         w.Write(_column); w.Write(_row); w.Write(_columns); w.Write(_rows);
         foreach (ushort s in _ground) w.Write(s);
@@ -358,10 +362,10 @@ public sealed partial class Dig
     public static Dig Read(BinaryReader r, int version)
     {
         string id = r.ReadString();
-        int pick = r.ReadInt32(); // -1: ramp, and the size is its length
+        int pick = r.ReadInt32(); // -1: ramp, -2: stairs, and the size is their length
         float size = r.ReadSingle();
         float tallness = version >= 10 ? r.ReadSingle() : 1;
-        var shape = pick < 0 ? Shape.Ramp(size) : Shape.All[pick].Scaled(size, tallness);
+        var shape = pick == -2 ? Shape.Stairs(size) : pick < 0 ? Shape.Ramp(size) : Shape.All[pick].Scaled(size, tallness);
         var plan = new Plan(shape, new(r.ReadSingle(), r.ReadSingle()), new(r.ReadSingle(), r.ReadSingle()));
         var o = new Dig { Id = id, Plan = plan, Downward = r.ReadBoolean() };
         o._floor = r.ReadSingle();

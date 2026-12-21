@@ -228,7 +228,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     void UpdateReady(World world)
     {
         foreach (var o in _digs)
-            if (!o.Finished) o.Inherit([.. _digs.Where(v => v != o && Share(world, v.Owner, o.Owner) && v.Started && !v.Downward && !v.IsRamp && MathF.Abs(v.Floor - o.Floor) < 1)]);
+            if (!o.Finished) o.Inherit([.. _digs.Where(v => v != o && Share(world, v.Owner, o.Owner) && v.Started && !v.Downward && !v.IsRamp)]);
         _ready = [.. _digs.Where(o => o.Ordered && !o.Finished && (o.Plan.Link == 0 || o.Started || Reachable(world, o)))];
     }
 
@@ -556,7 +556,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     bool Stands(World world, Dig dig, Vector2 p)
     {
         float height = HeightAt(dig, p) ?? dig.Floor;
-        return (dig.Downward || dig.IsRamp || height < dig.Floor + FloorTolerance) && world.Walkability.IsWalkable(p.X, p.Y, height);
+        return (dig.Downward || dig.IsRamp || height < dig.FloorAt(p) + FloorTolerance) && world.Walkability.IsWalkable(p.X, p.Y, height);
     }
 
     /// The ground as it is now: in the passage between two pieces, it was the neighbor that lowered it.

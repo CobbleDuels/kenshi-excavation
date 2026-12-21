@@ -8,7 +8,7 @@ using Meitou.Simulation.Network;
 namespace Excavation;
 
 public sealed record PlanDig(Tool Tool, byte Shape, byte Scale, Vector2 Point, CharacterId From, string? Neighbor = null,
-    byte Roof = 0, byte Turn = 0) : SimCommand, IPausedCommand;
+    byte Roof = 0, byte Turn = 0, sbyte Level = 0) : SimCommand, IPausedCommand;
 public sealed record OrderDig(IReadOnlyList<CharacterId> Who, string? Target = null) : SimCommand, IPausedCommand;
 public sealed record GiveUpDig(string Id) : SimCommand, IPausedCommand;
 public sealed record CancelDig : SimCommand, IPausedCommand;
@@ -38,6 +38,7 @@ static class Net
     internal static bool Valid(PlanDig order) => order.Tool is Tool.Enter or Tool.Down or Tool.Ramp
         && order.Shape < Shape.All.Length && order.Scale is >= 2 and <= 10 && order.Roof < Shape.Roofs.Length && order.Turn < 4 && Planner.InWorld(order.Point)
         && (order.Neighbor is null || order.Tool != Tool.Ramp && ValidId(order.Neighbor))
+        && (order.Level == 0 || order.Level is -1 or 1 && order.Neighbor is not null && order.Tool == Tool.Enter)
         && (order.From == CharacterId.None || ValidCharacter(order.From));
 
     internal static bool Valid(OrderDig order) => order.Who.Count is > 0 and <= MaxPeople
@@ -50,12 +51,12 @@ static class Net
 
     internal static readonly ICommandCodec<PlanDig> PlanCodec = new Command<PlanDig>((w, c) =>
     {
-        w.Write((byte)c.Tool); w.Write(c.Shape); w.Write(c.Scale); Vector(w, c.Point); Character(w, c.From); w.Write(c.Roof); w.Write(c.Turn); w.Write(c.Neighbor ?? "");
+        w.Write((byte)c.Tool); w.Write(c.Shape); w.Write(c.Scale); Vector(w, c.Point); Character(w, c.From); w.Write(c.Roof); w.Write(c.Turn); w.Write(c.Level); w.Write(c.Neighbor ?? "");
     }, (r, tick) =>
     {
         var (tool, shape, scale, point, from) = ((Tool)r.ReadByte(), r.ReadByte(), r.ReadByte(), Vector(r), Character(r));
-        var (roof, turn) = (r.ReadByte(), r.ReadByte());
-        var order = new PlanDig(tool, shape, scale, point, from, OptionalId(r), roof, turn) { Tick = tick };
+        var (roof, turn, level) = (r.ReadByte(), r.ReadByte(), r.ReadSByte());
+        var order = new PlanDig(tool, shape, scale, point, from, OptionalId(r), roof, turn, level) { Tick = tick };
         return Valid(order) ? order : throw new InvalidDataException("Invalid excavation plan");
     });
 
@@ -203,8 +204,8 @@ static class Net
     {
         w.Write(d.Id); w.Write(d.Owner); w.Write(d.Planner ?? "");
         var p = d.Plan;
-        w.Write((sbyte)Array.FindIndex(Shape.All, f => f.Name == p.Shape.Name));
-        w.Write(d.IsRamp ? p.Shape.End : p.Shape.Scale);
+        w.Write(p.Shape.IsStairs ? (sbyte)-2 : (sbyte)Array.FindIndex(Shape.All, f => f.Name == p.Shape.Name));
+        w.Write(d.IsRamp || p.Shape.IsStairs ? p.Shape.End : p.Shape.Scale);
         w.Write(p.Shape.Tallness);
         Vector(w, p.Origin); Vector(w, p.Forward);
         w.Write(p.Setback); w.Write(p.Link); w.Write(d.Floor); w.Write(d.Rise); w.Write(d.Top); w.Write(d.Advance);
@@ -224,7 +225,7 @@ static class Net
         int index = r.ReadSByte();
         float size = r.ReadSingle();
         float tallness = r.ReadSingle();
-        var shape = index == -1 ? Shape.Ramp(size) : Shape.All[index].Scaled(size, tallness);
+        var shape = index == -2 ? Shape.Stairs(size) : index == -1 ? Shape.Ramp(size) : Shape.All[index].Scaled(size, tallness);
         var plan = new Plan(shape, Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle());
         float floor = r.ReadSingle(), rise = r.ReadSingle(), top = r.ReadSingle(), advance = r.ReadSingle();
         var flags = (LayoutFlags)r.ReadByte();

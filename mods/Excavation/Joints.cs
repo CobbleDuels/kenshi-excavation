@@ -18,7 +18,7 @@ static class Joints
     {
         if (digs.AsSpan().SequenceEqual(_seen)) return _found;
         var found = new List<(string, Tunnel)>();
-        var pieces = digs.Where(o => o is { Tunnel: not null, Finished: true, Breach: null }).ToArray();
+        var pieces = digs.Where(o => o is { Tunnel: not null, Finished: true, Breach: null, Plan.Shape.IsStairs: false }).ToArray();
         for (int i = 0; i < pieces.Length; i++)
             for (int j = i + 1; j < pieces.Length; j++)
                 if (MathF.Abs(pieces[i].Floor - pieces[j].Floor) < 1

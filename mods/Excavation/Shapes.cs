@@ -24,6 +24,11 @@ public sealed record Shape(string Name, Box[] Boxes, float CircleRadius = 0, flo
     public const string RampName = "Ramp";
     public static Shape Ramp(float length) => new(RampName, [new(0, length, 45)]);
 
+    /// Neither is the passage to another level: see Levels.
+    public const string StairsName = "Stairs";
+    public static Shape Stairs(float length) => new(StairsName, [new(0, length, 45)]);
+    public bool IsStairs => Name == StairsName;
+
     const float Passage = 27; // smallest half width people can walk in
 
     public Shape Scaled(float e, float tallness = 1) => new(Name, [.. Boxes.Select(c => new Box(c.X0 * e, c.X1 * e, MathF.Max(c.HalfWidth * e, Passage)))],

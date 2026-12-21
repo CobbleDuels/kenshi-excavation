@@ -11,7 +11,14 @@ public sealed record DigView(string Id, int Owner, string? Planner, Plan Plan, f
 {
     public bool IsRamp => Plan.Shape.Name == Shape.RampName;
     public string Name => Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
-    public Tunnel? Tunnel => TunnelEnd is { } end ? new(Plan, Floor, end, Ramp: Breach) : null;
+    public Tunnel? Tunnel => TunnelEnd is { } end ? new(Plan, Floor, end, Ramp: Breach ?? Slope) : null;
+
+    /// The whole piece, whatever is dug of it.
+    internal Tunnel Whole => new(Plan, Floor, 0, Ramp: Slope);
+    internal BreachRamp? Slope => Levels.Slope(Plan, Floor, Rise);
+    /// Where a new piece can join: the far end of the stairs is on the other level.
+    internal float JoinFloor => Slope?.Floor ?? Floor;
+    internal float FloorAt(Vector2 p) => Slope?.At(Plan.ToShape(p.X, p.Y).X, Floor) ?? Floor;
 
     public bool Covers(Vector2 map, float clearance) => Dig.Covers(Plan, map, clearance);
 

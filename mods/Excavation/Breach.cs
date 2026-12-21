@@ -93,7 +93,7 @@ public sealed partial class DigWork
 
     Defense[] NearDefenses(World world, Dig dig)
     {
-        if (world.Settings.Server is null) return [];
+        if (world.Settings.Server is null || dig.Plan.Shape.IsStairs) return [];
         bool Near(Vector2 p, float reach) =>
             Vector2.DistanceSquared(p, dig.Plan.Origin) <= MathF.Pow(reach + dig.Plan.Shape.Reach + 128, 2);
         var foreign = new List<Defense>();

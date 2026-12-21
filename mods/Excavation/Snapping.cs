@@ -9,7 +9,7 @@ public static class Snapping
     const float Far = 110, Inside = 45; // how far from the wall the cursor still picks it, from outside and from inside
 
     /// The wall closest to a map point, and the plan of the new shape coming out of it. null: far from all of them.
-    public static (Plan Plan, float Distance)? Find(DigView neighbor, Vector2 point, Shape fresh, Func<Vector2, Vector2> toGrid)
+    public static (Plan Plan, float Distance)? Find(DigView neighbor, Vector2 point, Shape fresh, Func<Vector2, Vector2> toGrid, float far = Far)
     {
         var a = neighbor.Plan;
         var f = a.Shape;
@@ -25,7 +25,7 @@ public static class Snapping
         }
         else
         {
-            foreach (var c in f.Boxes)
+            foreach (var c in f.IsStairs ? [] : f.Boxes)
                 foreach (float side in (float[])[1, -1])
                     Try(new(0, side), c.X0, c.X1, _ => c.HalfWidth, Math.Clamp(c.HalfWidth * 0.6f, 27, 45));
             Try(new(1, 0), -f.Boxes[^1].HalfWidth, f.Boxes[^1].HalfWidth, _ => f.End, 27);
@@ -42,7 +42,7 @@ public static class Snapping
             bool available = to - from > 2 * half;
             s = available ? Math.Clamp(s, from + half, to - half) : (from + to) / 2;
             float distance = Vector2.Dot(p, outside) - wall(s);
-            if (distance is > Far or < -Inside || best is { } m && MathF.Abs(distance) >= m.Distance) return;
+            if (distance > far || distance < -Inside || best is { } m && MathF.Abs(distance) >= m.Distance) return;
             // Slightly inside the neighbor: the terrain grid rounds, and the two have to touch.
             var origin = toGrid(a.ToMap(outside * (wall(s) - 10) + alongside * s));
             var forward = a.ToMap(outside) - a.Origin;
@@ -54,7 +54,7 @@ public static class Snapping
     /// Where the cursor ray meets the floor plane of this dig.
     public static Vector2? OnFloor(DigView o, Vector3 eye, Vector3 heading)
     {
-        float t = (o.Floor - eye.Y) / heading.Y;
+        float t = (o.JoinFloor - eye.Y) / heading.Y;
         return t is > 0 and < 20000 ? new(eye.X + heading.X * t, eye.Z + heading.Z * t) : null;
     }
 }

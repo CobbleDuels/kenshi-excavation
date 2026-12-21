@@ -5,7 +5,7 @@ using Meitou.Modding;
 namespace Excavation;
 
 /// What a click would dig now. Reason: why it can't.
-sealed record Target(Plan Plan, float Floor, Dig? Dig, string? Reason, float Rise = 0, DigView? Neighbor = null);
+sealed record Target(Plan Plan, float Floor, Dig? Dig, string? Reason, float Rise = 0, DigView? Neighbor = null, Dig? Way = null, Tunnel? Stairs = null);
 
 /// Builds a dig from the current terrain, both for the preview and on the server.
 sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPatches? visible = null)
@@ -122,7 +122,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
     }
 
     /// Why the plan does not work there; null when it does.
-    string? Check(Plan plan, float floor, bool down)
+    string? Check(Plan plan, float floor, bool down, float rise = 0)
     {
         var f = plan.Shape;
         if (!InWorld(plan.Origin) || !InWorld(plan.ToMap(new(plan.Shape.End, 0)))) return "Too close to the edge of the map";
@@ -131,7 +131,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
             float high = 0;
             for (float x = MathF.Max(f.Start, 0); x <= f.End; x += Step) high = MathF.Max(high, Ground(plan.ToMap(new(x, 0))));
             if (high < floor + 40) return plan.Link > 0 ? "Not enough rock on this side" : "No rock wall here: point at one, or press Tab to dig down";
-            if (f.Tallness > 1 && !Roofed(plan, floor)) return "The mountain is too low here for that roof";
+            if (f.Tallness > 1 && !Roofed(plan, floor, rise)) return "The mountain is too low here for that roof";
             int points = 0, repeated = 0;
             var tunnels = digs.Where(o => !o.Downward && !o.IsRamp).ToArray();
             for (float x = f.Start; x <= f.End; x += Step)
@@ -141,7 +141,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
                     var m = plan.ToMap(new(x, y));
                     points++;
                     if (!tunnels.Any(o => o.Covers(m, 0))) continue;
-                    if (tunnels.Any(o => MathF.Abs(o.Floor - floor) > 1 && o.Covers(m, 0))) return "This would break into another dig at a different level";
+                    if (tunnels.Any(o => MathF.Abs(o.FloorAt(m) - (Levels.Slope(plan, floor, rise)?.At(x, floor) ?? floor)) > 1 && o.Covers(m, 0))) return "This would break into another dig at a different level";
                     repeated++;
                 }
             if (repeated > points * 0.7f) return "This spot is already part of your base";
@@ -150,10 +150,10 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
     }
 
     /// A taller roof needs mountain over it all the way from where it starts: a low hill would open holes in it.
-    bool Roofed(Plan plan, float floor)
+    bool Roofed(Plan plan, float floor, float rise = 0)
     {
         const float crust = 10;
-        var whole = new Tunnel(plan, floor, plan.Shape.End + 4);
+        var whole = new Tunnel(plan, floor, plan.Shape.End + 4, Ramp: Levels.Slope(plan, floor, rise));
         float High(float x, float z) => Ground(new(x, z));
         for (float x = whole.RoofStart(High); x <= plan.Shape.End; x += Step)
         {
@@ -177,9 +177,29 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
             || Vector2.Distance(point, neighbor.Plan.Origin) > neighbor.Plan.Shape.Reach + Snapping.Range
             || Snapping.Find(neighbor, point, Shape.All[index].Scaled(scale, down ? 1 : tallness), ToGrid) is not { } found) return null;
         var plan = down ? found.Plan with { Link = 0 } : found.Plan;
-        float floor = neighbor.Floor;
+        float floor = neighbor.JoinFloor;
         string? blocker = neighbor.Finished && !neighbor.IsOpenAt(plan.Access) ? "That part was never dug" : Check(plan, floor, down);
         var dig = blocker is null ? Dig.Create("", plan, floor, down, Read) : null;
         return new(plan, floor, dig, dig is null ? blocker ?? "Nothing left to dig here" : null, 0, neighbor);
+    }
+
+    /// A room one level up or down, with the stairs or the ramp that leads to it.
+    internal Target? SnapLevel(DigView neighbor, Vector2 point, int index, float scale, float tallness, int level)
+    {
+        var shape = Shape.All[index].Scaled(scale, tallness);
+        if (neighbor.IsRamp || neighbor.Downward || Vector2.Distance(point, neighbor.Plan.Origin) > neighbor.Plan.Shape.Reach + Levels.Range
+            || Snapping.Find(neighbor, point, Shape.Stairs(Levels.Shortest), ToGrid, Levels.Range) is not { } found) return null;
+        float floor = neighbor.JoinFloor, rise = level * Levels.Height, to = WorldLayout.RawToHeight(WorldLayout.HeightToRaw(floor + rise));
+        rise = to - floor;
+        var way = found.Plan with { Shape = Shape.Stairs(Levels.Length(found.Distance, shape)) };
+        var plan = new Plan(shape, ToGrid(way.ToMap(new(way.Shape.End - 10, 0))) + way.Forward * shape.Outward, way.Forward, 0, 18);
+        var stairs = new Tunnel(way, floor, 0, Ramp: Levels.Slope(way, floor, rise));
+        string? blocker = neighbor.Finished && !neighbor.IsOpenAt(way.Access) ? "That part was never dug"
+            : to < LowestFloor ? "Too deep: water would flood it"
+            : Check(way, floor, false, rise) ?? Check(plan, to, false)
+            ?? (Roofed(way, floor, rise) && Roofed(plan, to) ? null : "The mountain is too low here for another level");
+        var passage = blocker is null ? Dig.Create("", way, floor, false, Read, rise) : null;
+        var dig = passage is null ? null : Dig.Create("", plan, to, false, Read);
+        return new(plan, to, dig, dig is null ? blocker ?? "Nothing left to dig here" : null, 0, neighbor, dig is null ? null : passage, stairs);
     }
 }

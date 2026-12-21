@@ -52,7 +52,7 @@ public sealed partial class DigWork
             Notice(world, owner, why);
             return false;
         }
-        if (_digs.Count >= Net.MaxDigs || world.Terrain.Patches.Count + _digs.Count(o => !o.Started) >= WorldTerrain.MaxPatches)
+        if (_digs.Count + 1 >= Net.MaxDigs || world.Terrain.Patches.Count + _digs.Count(o => !o.Started) + 1 >= WorldTerrain.MaxPatches)
             return Refuse("The land can't take more digs");
 
         var from = Builder(world, seat, command);
@@ -67,17 +67,20 @@ public sealed partial class DigWork
             BreachTerrain.Without(world.Terrain.Patches, mod, views.Where(d => Hidden(d.Owner)).Select(d => d.Id)
                 .Concat(Caves.Where(c => Hidden(c.Owner)).Select(c => c.Id))));
 
-        Target? target = neighbor is not null
+        Target? target = command.Level != 0 && neighbor is not null
+            ? planner.SnapLevel(neighbor, command.Point, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof], command.Level)
+            : neighbor is not null
             ? planner.Snap(neighbor, command.Point, command.Tool, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof])
             : planner.AimAt(from.Value, command.Point, command.Tool, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof], command.Turn);
         if (target is null) return Refuse("Point at a wall to join it");
         if (Vector2.Distance(new(from.Value.X, from.Value.Z), target.Plan.Origin) > Planner.MaxReach)
             return Refuse("Too far from the selected person");
-        if (_digs.Any(d => !Share(world, owner, d.Owner) && !Hidden(d.Owner) && Meets(target.Plan, d.Plan))) return Refuse(Foreign);
+        if (_digs.Any(d => !Share(world, owner, d.Owner) && !Hidden(d.Owner) && (Meets(target.Plan, d.Plan) || target.Way is { } way && Meets(way.Plan, d.Plan)))) return Refuse(Foreign);
         if (target.Dig is not { } fresh) return Refuse(target.Reason ?? "Nothing left to dig here");
         foreach (var cave in Caves)
         {
-            if (!Meets(fresh.Plan, cave)) continue;
+            if (!Meets(fresh.Plan, cave) && !(target.Way is { } passage && Meets(passage.Plan, cave))) continue;
+            if (target.Way is not null) return Refuse("There is a cave in the way");
             cave.Claim(world);
             if (cave.Owner >= 0 && !Share(world, owner, cave.Owner) && !Hidden(cave.Owner))
                 return Refuse(Foreign);
@@ -87,10 +90,13 @@ public sealed partial class DigWork
         int highest = world.Terrain.Patches.All.Where(p => p.Id.StartsWith(prefix, StringComparison.Ordinal))
             .Select(p => Net.Number(p.Id[prefix.Length..])).DefaultIfEmpty(0).Max();
         _lastId = Math.Max(_lastId, highest);
-        if (_lastId == int.MaxValue) return Refuse("The land can't take more digs");
-        fresh.Id = (++_lastId).ToString("D5", CultureInfo.InvariantCulture);
-        (fresh.Owner, fresh.Planner) = (owner, seat.MemberKey);
-        _digs.Add(fresh);
+        if (_lastId >= int.MaxValue - 1) return Refuse("The land can't take more digs");
+        foreach (var piece in target.Way is { } stairs ? [stairs, fresh] : new[] { fresh })
+        {
+            piece.Id = (++_lastId).ToString("D5", CultureInfo.InvariantCulture);
+            (piece.Owner, piece.Planner) = (owner, seat.MemberKey);
+            _digs.Add(piece);
+        }
         return true;
     }
 
@@ -178,7 +184,7 @@ public sealed partial class DigWork
         {
             Vector2 p = new(b.Position.X, b.Position.Z);
             return !b.TownBuilt && !b.Stowed && b.Carried is null && dig.IsOpenAt(p)
-                && (dig.Downward || dig.IsRamp || b.Position.Y < dig.Floor + 30)
+                && (dig.Downward || dig.IsRamp || b.Position.Y < dig.FloorAt(p) + 30)
                 && !_digs.Exists(o => o != dig && o.IsOpenAt(p)) && !Caves.Any(c => c.InPlan(p.X, p.Y));
         }
 
@@ -195,7 +201,7 @@ public sealed partial class DigWork
             Notice(world, owner, $"It is the way into another dig: fill that one in first ({beyond.Name})");
             return false;
         }
-        bool Inside(int s) => world.Characters.Next[s].Position is var p && dig.IsOpenAt(new(p.X, p.Z)) && p.Y < dig.Floor + 30;
+        bool Inside(int s) => world.Characters.Next[s].Position is var p && dig.IsOpenAt(new(p.X, p.Z)) && p.Y < dig.FloorAt(new Vector2(p.X, p.Z)) + 30;
         if (dig.Finished && !dig.Downward && !dig.IsRamp && Enumerable.Range(0, world.Characters.HighWater).Any(s => world.Characters.Next[s].Alive && Inside(s)))
         {
             Notice(world, owner, $"Someone is still inside ({dig.Name})");

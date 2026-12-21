@@ -24,6 +24,10 @@ public static class DigMode
     /// Which of Shape.Roofs, and how many quarter turns away from where the mod would face the shape.
     public static int Roof { get; private set; }
     public static int Turn { get; private set; }
+    static int _level;
+    /// One floor down, the same floor or one floor up.
+    internal static int Level => Tool == Tool.Enter ? _level : 0;
+    internal static void ChangeLevel(int steps) => _level = Math.Clamp(_level + steps, -1, 1);
     public static Shape Shape => Shape.All[Index].Scaled(Scale, Tool == Tool.Enter ? Shape.Roofs[Roof] : 1);
 
     /// What the player asked for since the last frame; whoever handles it reads and clears it.
@@ -112,6 +116,7 @@ public static class DigMode
         else if (key == Key.X) Cancel = true;
         else if (key == Key.F) Send = true;
         else if (key == Key.R) Rotate();
+        else if (key == Key.L) _level = _level switch { 0 => -1, < 0 => 1, _ => 0 };
         else if (key == Key.H) Roof = (Roof + 1) % Shape.Roofs.Length;
         else if (key is Key.Equal or Key.KeypadAdd) Resize(ScaleStep);
         else if (key is Key.Minus or Key.KeypadSubtract) Resize(-ScaleStep);
@@ -123,8 +128,10 @@ public static class DigMode
 
     static bool OnWheel(PlayerInterface __instance, float steps, ref bool __result)
     {
-        if (!Active || !__instance.UiVisible || __instance.ModalOpen || !__instance.HeldModifiers.HasFlag(KeyModifiers.Shift)) return true;
-        Resize(steps > 0 ? ScaleStep : -ScaleStep);
+        if (!Active || !__instance.UiVisible || __instance.ModalOpen || __instance.HeldModifiers is var held
+            && !held.HasFlag(KeyModifiers.Shift) && !held.HasFlag(KeyModifiers.Alt)) return true;
+        if (__instance.HeldModifiers.HasFlag(KeyModifiers.Alt)) ChangeLevel(Math.Sign(steps));
+        else Resize(steps > 0 ? ScaleStep : -ScaleStep);
         __result = true;
         return false;
     }
@@ -174,6 +181,7 @@ public static class DigMode
         ? $"{dig.Name} {dig.Progress * 100:0}%: {(dig.People == 0 ? "nobody digging" : $"{dig.People} digging, {Hours(dig.Hours)} left")}{(Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "")}"
         : Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
         : Tool == Tool.Reinforce ? $"The one who reinforces must be within {DigWork.WallReach / 10:0} m of where you click."
+        : Level != 0 ? $"One level {(Level < 0 ? "down" : "up")} [L]: point past a wall of your base, near it for stairs, farther for a ramp."
         : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.";
 
     static bool _confirmCleanup;

@@ -43,7 +43,7 @@ public static class Hologram
         for (int i = 0; i < Columns; i++) profile[i] = whole.Section(whole.Start + (whole.End - whole.Start) * i / (Columns - 1));
         return new(Style.Tunnel, tunnel.Origin, tunnel.Plan.Forward, MathF.Max(from, whole.Start), whole.End, default, 90, color, intensity, xray)
         {
-            Start = whole.Start, End = whole.End, Profile = profile,
+            Start = whole.Start, End = whole.End, Profile = profile, Plan = new(0, 0, tunnel.Plan.Shape.IsStairs && tunnel.Ramp is { } r ? r.Floor - tunnel.Floor : 0, 0),
         };
     }
 
@@ -83,7 +83,7 @@ public static class Hologram
             var f = figures[i];
             q.Set($"uA[{i}]", new Vector4(f.Origin - q.Eye, (float)f.Style));
             q.Set($"uB[{i}]", new Vector4(f.Forward, f.From, f.To));
-            q.Set($"uC[{i}]", f.Style == Style.Tunnel ? new(f.Start, f.End, 0, 0) : f.Plan);
+            q.Set($"uC[{i}]", f.Style == Style.Tunnel ? new(f.Start, f.End, f.Plan.Z, 0) : f.Plan);
             q.Set($"uD[{i}]", new Vector4(f.Color, f.Intensity));
             q.Set($"uE[{i}]", new Vector4(f.Top, f.XRay, f.Pulse, f.Open ? 1 : 0));
             if (f.Profile is not { } profile) continue;
@@ -130,12 +130,16 @@ public static class Hologram
             return max(textureLod(uProfiles, vec2(u, (float(slot) + 0.5) / float(SLOTS)), 0.0).rg * vec2(256.0, 128.0), vec2(0.5));
         }
 
+        // How far the floor of the stairs is from that of their near end.
+        float low(float x) { return A.w < 1.5 && C.z != 0.0 ? C.z * clamp((x - 18.0) / max(C.y - 58.0, 1.0), 0.0, 1.0) : 0.0; }
+
         // Approximate distance, positive inside, not counting the floor.
         float sides(vec3 p)
         {
             float f = min(p.x - B.z, B.w - p.x);
             if (A.w < 1.5)
             {
+                p.y -= low(p.x);
                 vec2 s = section(p.x);
                 vec2 q = vec2(p.z / s.x, (p.y - 0.55 * s.y) / s.y);
                 return min(f, (1.0 - length(q)) * min(s.x, s.y));
@@ -145,7 +149,7 @@ public static class Hologram
             return min(f, max(first, C.y >= B.w ? -1e5 : second));
         }
 
-        float inside(vec3 p) { return min(sides(p), p.y); }
+        float inside(vec3 p) { return min(sides(p), p.y - low(p.x)); }
 
         float gridLine(float where, float stride, float px)
         {
@@ -163,6 +167,7 @@ public static class Hologram
         // A 2 m grid on the surface of the volume.
         float grid(vec3 p, vec3 n, float px)
         {
+            p.y -= low(p.x);
             if (p.y < 0.8) return max(gridLine(p.x, 20.0, px), gridLine(p.z, 20.0, px));
             if (A.w < 1.5 && abs(n.x) > 0.8) return max(gridLine(p.z, 20.0, px), gridLine(p.y, 20.0, px)); // the far wall
             float rings = gridLine(p.x, 20.0, px);
@@ -188,7 +193,7 @@ public static class Hologram
                 if (i == self || uA[i].w < 0.5 || uA[i].w > 2.5) continue;
                 load(i);
                 vec3 p = toLocal(point - A.xyz);
-                if (p.y > -0.5 && p.y < E.x && p.x > B.z && p.x < B.w && sides(p) > 0.4) found = i;
+                if (p.y - low(p.x) > -0.5 && p.y - low(p.x) < E.x && p.x > B.z && p.x < B.w && sides(p) > 0.4) found = i;
             }
             load(self);
             return found;
@@ -198,7 +203,8 @@ public static class Hologram
         vec2 box(vec3 o, vec3 d)
         {
             float halfWidth = C.w > 0.0 ? C.w : A.w < 1.5 ? 256.0 : max(C.x, C.z);
-            vec3 mn = vec3(B.z, 0.0, -halfWidth) - 8.0, mx = vec3(B.w, E.x, halfWidth) + 8.0, inv = 1.0 / (d + vec3(equal(d, vec3(0.0))) * 1e-6);
+            float rise = A.w < 1.5 ? C.z : 0.0;
+            vec3 mn = vec3(B.z, min(rise, 0.0), -halfWidth) - 8.0, mx = vec3(B.w, E.x + max(rise, 0.0), halfWidth) + 8.0, inv = 1.0 / (d + vec3(equal(d, vec3(0.0))) * 1e-6);
             vec3 ta = (mn - o) * inv, tb = (mx - o) * inv, lo = min(ta, tb), hi = max(ta, tb);
             return vec2(max(max(lo.x, lo.y), max(lo.z, 0.0)), min(hi.x, min(hi.y, hi.z)));
         }
@@ -231,7 +237,7 @@ public static class Hologram
             vec4 tint = D;
             vec3 light = mix(tint.rgb, vec3(1.0), 0.6), ground = o + d * scene;
             float px = scene * uPixel, f = sides(ground), pulse = 0.0;
-            bool open = scene >= span.x && !sky && f > 0.0 && ground.y > 1.5;
+            bool open = scene >= span.x && !sky && f > 0.0 && ground.y - low(ground.x) > 1.5;
             if (E.w > 0.5 && (open || inside(o) > 0.0)) return;
             bool outline = !sky && scene >= span.x && E.w < 0.5 && abs(f) < 40.0 && otherAt(dir * scene) < 0;
             float xray = E.y, rise = smoothstep(0.5, 4.0, ground.y);
@@ -274,7 +280,7 @@ public static class Hologram
             }
 
             // The floor plan: the outline of the floor through the mountain, only around the whole space.
-            if (!open && xray > 0.0 && d.y < 0.0)
+            if (!open && xray > 0.0 && d.y < 0.0 && low(1e5) == 0.0)
             {
                 float t = (0.6 - o.y) / d.y;
                 vec3 p = o + d * t;

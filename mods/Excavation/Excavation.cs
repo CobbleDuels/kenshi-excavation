@@ -98,11 +98,13 @@ public sealed class Excavation : IMod, IModDataPhase
     {
         if (DigMode.Tool == Tool.Ramp || ray.Heading.Y >= -1e-3f) return null;
         (DigView Neighbor, Vector2 Point, float Distance)? best = null;
+        bool level = DigMode.Level != 0;
+        var (fresh, reach) = level ? (Shape.Stairs(Levels.Shortest), Levels.Range) : (DigMode.Shape, Snapping.Range);
         foreach (var o in Digs)
         {
-            if (o.IsRamp || DigMode.Tool == Tool.Down && !o.Downward || !Share(snapshot, o.Owner)) continue;
-            if (Snapping.OnFloor(o, ray.Origin, ray.Heading) is not { } spot || Vector2.Distance(spot, o.Plan.Origin) > o.Plan.Shape.Reach + Snapping.Range) continue;
-            if (Snapping.Find(o, spot, DigMode.Shape, Planner.ToGrid) is { } e && (best is not { } m || e.Distance < m.Distance))
+            if (o.IsRamp || DigMode.Tool == Tool.Down && !o.Downward || level && o.Downward || !Share(snapshot, o.Owner)) continue;
+            if (Snapping.OnFloor(o, ray.Origin, ray.Heading) is not { } spot || Vector2.Distance(spot, o.Plan.Origin) > o.Plan.Shape.Reach + reach) continue;
+            if ((level ? Snapping.Find(o, spot, fresh, Planner.ToGrid, reach) : Snapping.Find(o, spot, fresh, Planner.ToGrid)) is { } e && (best is not { } m || e.Distance < m.Distance))
                 best = (o, spot, e.Distance);
         }
         return best is { } found ? (found.Neighbor, found.Point) : null;
@@ -174,6 +176,11 @@ public sealed class Excavation : IMod, IModDataPhase
             DigMode.Aim = ("Point at the ground or a rock wall", false);
             return;
         }
+        if (snap is null && DigMode.Level != 0)
+        {
+            DigMode.Aim = ("Point past a wall of your base to reach another level", true);
+            return;
+        }
         Vector2 point = snap?.Point ?? new(at!.Value.X, at.Value.Z);
         var neighbor = snap?.Neighbor;
         var near = character ?? characters.MinBy(p => Vector2.DistanceSquared(new(p.Position.X, p.Position.Z), point));
@@ -193,9 +200,9 @@ public sealed class Excavation : IMod, IModDataPhase
 
         if (aim.Dig is { } dig)
         {
-            float hours = dig.Volume / ((_options?.Speed ?? 1) * Math.Max(people, 1)) * HoursPerSecond;
+            float volume = dig.Volume + (aim.Way?.Volume ?? 0), hours = volume / ((_options?.Speed ?? 1) * Math.Max(people, 1)) * HoursPerSecond;
             string dimensions = dig.IsRamp ? FormattableString.Invariant($"{dig.Plan.Shape.End / 10:0} m long, {MathF.Atan(MathF.Abs(dig.Rise)) * 180 / MathF.PI:0}°") : dig.Plan.Shape.Dimensions;
-            DigMode.Aim = (FormattableString.Invariant($"{dig.Name}, {dimensions}{(aim.Neighbor is { } v ? $", joined to {v.Name}" : "")}: {dig.Volume:#,0} m³, up to {DigMode.Hours(hours)} for {PeopleCount(Math.Max(people, 1))}{Wears(dig.Volume)}"), false);
+            DigMode.Aim = (FormattableString.Invariant($"{dig.Name}, {dimensions}{Reached(aim.Way)}{(aim.Neighbor is { } v ? $", joined to {v.Name}" : "")}: {volume:#,0} m³, up to {DigMode.Hours(hours)} for {PeopleCount(Math.Max(people, 1))}{Wears(volume)}"), false);
         }
         else DigMode.Aim = (aim.Reason!, true);
 
@@ -203,6 +210,7 @@ public sealed class Excavation : IMod, IModDataPhase
         figures.Insert(0, (ramp ? Hologram.Ramp(aim.Plan, aim.Floor, aim.Rise, 0, color, 1)
             : down ? Hologram.From(aim.Plan, aim.Floor, aim.Dig?.Top ?? aim.Floor + 60, color, 1, 1)
             : Hologram.From(new Tunnel((aim.Dig?.Plan ?? aim.Plan), aim.Floor, 0), DrawStart(aim.Plan), color, 1, 1)) with { Pulse = 1 });
+        if (aim.Stairs is { } way) figures.Insert(1, Hologram.From(way, DrawStart(way.Plan), color, 1, 1) with { Pulse = 1 });
         if (!clicked) return;
         if (aim.Dig is null)
         {
@@ -211,7 +219,7 @@ public sealed class Excavation : IMod, IModDataPhase
         }
         _c.Enqueue(new PlanDig(DigMode.Tool, (byte)DigMode.Index, (byte)(DigMode.Scale * 4), point,
             character?.Id ?? CharacterId.None, neighbor?.Id,
-            DigMode.CanRaise ? (byte)DigMode.Roof : (byte)0, (byte)DigMode.Turn) { Tick = 0 });
+            DigMode.CanRaise ? (byte)DigMode.Roof : (byte)0, (byte)DigMode.Turn, neighbor is null ? (sbyte)0 : (sbyte)DigMode.Level) { Tick = 0 });
         (_target, _aimed) = (null, null);
     }
 
@@ -248,7 +256,7 @@ public sealed class Excavation : IMod, IModDataPhase
     Target? UpdateTarget(WorldSnapshot snapshot, Vector3 from, Vector2 point, DigView? neighbor)
     {
         static Vector2 Near(Vector2 p) => new(MathF.Round(p.X / 6), MathF.Round(p.Y / 6));
-        object now = (Near(new(from.X, from.Z)), Near(point), DigMode.Tool, DigMode.Index, DigMode.Scale, DigMode.Roof, DigMode.Turn,
+        object now = (Near(new(from.X, from.Z)), Near(point), DigMode.Tool, DigMode.Index, DigMode.Scale, DigMode.Roof, DigMode.Turn, DigMode.Level,
             neighbor?.Id, snapshot.TerrainPatchesRevision, _layout, snapshot.Treaties, snapshot.Coalitions, _options);
         if (_target is not null && now.Equals(_aimed)) return _target;
         // What an enemy dug is drawn like any other hole, but the preview must not tell where it runs inside the rock.
@@ -256,9 +264,10 @@ public sealed class Excavation : IMod, IModDataPhase
         var planner = new Planner(_c.Terrain, [.. Digs.Where(d => !Hidden(d.Owner))],
             BreachTerrain.Without(TerrainEditLayer.Shared.Current, _c.Id, hidden));
         _target = neighbor is null ? planner.AimAt(from, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Turn)
+            : DigMode.Level != 0 ? planner.SnapLevel(neighbor, point, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Level)
             : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof]);
         _aimOwners = _target is { } found
-            ? [.. Digs.Where(d => DigWork.Meets(found.Plan, d.Plan)).Select(d => d.Owner)
+            ? [.. Digs.Where(d => DigWork.Meets(found.Plan, d.Plan) || found.Way is { } way && DigWork.Meets(way.Plan, d.Plan)).Select(d => d.Owner)
                 .Concat(CaveOwners.Where(c => _layout!.Caves.Any(o => o.Id == c.Id && DigWork.Meets(found.Plan, o))).Select(c => c.Owner)).Distinct()] : [];
         _aimed = now;
         return _target;
@@ -285,6 +294,9 @@ public sealed class Excavation : IMod, IModDataPhase
         else _c.Enqueue(new WorkWall(breach is null ? WallWork.Reinforce : WallWork.Seal, point, [.. frame.Selected]) { Tick = 0 });
         return true;
     }
+
+    static string Reached(Dig? way) => way is null ? "" : Levels.Degrees(way.Plan.Shape.End) is var steep && steep > 25
+        ? $", {(way.Rise < 0 ? "down" : "up")} the stairs" : $", {(way.Rise < 0 ? "down" : "up")} a ramp";
 
     /// What digging that much costs in pickaxes, in untrained hands.
     string Wears(float volume) => (_options?.Wear ?? 1) * volume / Pickaxe.Durability is > 0 and var worn
@@ -381,7 +393,7 @@ public sealed class Excavation : IMod, IModDataPhase
             var color = IsLoose(o) ? Hologram.Red : Hologram.Blue;
             figures.Add((o.IsRamp ? Hologram.Ramp(o.Plan, o.Floor, o.Rise, o.Advance, color, intensity)
                 : o.Downward ? Hologram.From(o.Plan, o.Floor, o.Top, color, intensity, xray)
-                : Hologram.From(new Tunnel(o.Plan, o.Floor, 0), o.Tunnel is { } t ? t.End + 8 : DrawStart(o.Plan), color, intensity, xray)) with { Pulse = progress.People > 0 ? 1 : 0 });
+                : Hologram.From(o.Whole, o.Tunnel is { } t ? t.End + 8 : DrawStart(o.Plan), color, intensity, xray)) with { Pulse = progress.People > 0 ? 1 : 0 });
         }
         if (DigMode.Active)
             foreach (var o in Digs.Where(o => o is { Finished: true, TunnelEnd: not null } && o.Owner == _faction && Far(o) < 1500).OrderBy(Far))
