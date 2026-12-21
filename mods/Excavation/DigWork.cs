@@ -21,7 +21,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 10; // of what goes into the save
+    const int Format = 11; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
     const int MaxOrdersPerTick = 16; // dig plans and wall orders, each
     internal const string CavePrefix = "cave-"; // ids of the natural caves
@@ -434,6 +434,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             }
         DoRepairs(world);
         SealBreaches(world);
+        if (_oldStairs.Count > 0) CloseOldStairs(world);
 
         var characters = world.Characters;
         var teams = new Dictionary<Dig, List<int>>();
@@ -745,7 +746,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             _cavesDisabled = r.ReadBoolean();
             ReadJobs(r);
         }
-        if (version >= 9) ReadWalls(r);
+        if (version >= 9) ReadWalls(r, version);
         _lastId = Math.Max(_lastId, _digs.Select(o => Net.Number(o.Id)).DefaultIfEmpty(0).Max());
         _readDigs = true;
     }

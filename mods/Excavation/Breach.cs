@@ -55,6 +55,7 @@ public sealed partial class DigWork
     readonly Dictionary<string, (string Defense, float Row, float Done)> _wallHits = [];
     readonly Dictionary<string, SealJob> _seals = [];
     readonly HashSet<string> _pendingBreaches = [];
+    readonly HashSet<string> _oldStairs = []; // from 1.4.0, which let them open straight into an enemy base: closed once nobody and nothing is in there
     WallMarks? _wallMarks;
     bool _wallMarksDirty = true;
 
@@ -301,6 +302,40 @@ public sealed partial class DigWork
             && MathF.Abs(p.Y - b.Ramp.At(q.X, tunnel.Floor)) < height;
     }
 
+    void CloseOldStairs(World world)
+    {
+        foreach (var id in _oldStairs.Order(StringComparer.Ordinal).ToArray())
+        {
+            if (_digs.Find(d => d.Id == id) is not { Breakthrough: null } dig || OpenInto(world, dig) is not { } found)
+            {
+                _oldStairs.Remove(id);
+                continue;
+            }
+            var (row, defense) = found;
+            bool In(Vector3 p) => dig.IsOpenAt(new(p.X, p.Z)) && dig.Plan.ToShape(p.X, p.Z).X > row - 27
+                && MathF.Abs(p.Y - dig.FloorAt(new Vector2(p.X, p.Z))) < 65;
+            if (Enumerable.Range(0, world.Characters.HighWater).Any(s => world.Characters.Next[s].Alive && In(world.Characters.Next[s].Position))
+                || world.Buildings.All.Any(b => !b.Stowed && b.Carried is null && In(b.Position))
+                || world.GroundItems.All.Any(i => i.Slot is null && In(i.Position))) continue;
+            _oldStairs.Remove(id);
+            dig.CloseFrom(row);
+            QueueCut(world, dig.Terrain(), id);
+            UpdateReady(world);
+            _activityChanged = true;
+            Notice(world, dig.Owner, "Your stairs opened into the base of another faction: that end has been closed");
+            Notice(world, defense.Owner, "Stairs of another faction that opened into your base have been closed");
+        }
+    }
+
+    /// The first row of the stairs that lies open against an enemy base that was there before them.
+    (float Row, Defense Defense)? OpenInto(World world, Dig dig)
+    {
+        Defense[] defenses = [.. NearDefenses(world, dig).Where(d => d.Cave is not null || Net.Number(d.Id) < Net.Number(dig.Id))];
+        foreach (var bite in dig.OpenRows())
+            if (AtWall(dig, bite, defenses) is { } defense) return (bite.Center.X, defense);
+        return null;
+    }
+
     bool FinishWalls(World world)
     {
         if (_pendingBreaches.Count == 0 && _seals.Count == 0) return false;
@@ -429,6 +464,8 @@ public sealed partial class DigWork
 
     void SaveWalls(BinaryWriter w)
     {
+        w.Write(_oldStairs.Count);
+        foreach (var id in _oldStairs.Order(StringComparer.Ordinal)) w.Write(id);
         w.Write(_reinforced.Count);
         foreach (var id in _reinforced.Order(StringComparer.Ordinal)) w.Write(id);
         w.Write(_wallHits.Count);
@@ -454,8 +491,11 @@ public sealed partial class DigWork
         }
     }
 
-    void ReadWalls(BinaryReader r)
+    void ReadWalls(BinaryReader r, int version)
     {
+        if (version >= 11)
+            for (int n = r.ReadInt32(); n > 0; n--) _oldStairs.Add(r.ReadString());
+        else _oldStairs.UnionWith(_digs.Where(d => d.Plan.Shape.IsStairs && d.Started).Select(d => d.Id));
         for (int n = r.ReadInt32(); n > 0; n--) _reinforced.Add(r.ReadString());
         for (int n = r.ReadInt32(); n > 0; n--)
         {
@@ -487,6 +527,7 @@ public sealed partial class DigWork
 
     void HashWalls(ref StateHasher hash)
     {
+        foreach (var id in _oldStairs.Order(StringComparer.Ordinal)) hash.Add(Rng.StableHash(id));
         foreach (var id in _reinforced.Order(StringComparer.Ordinal)) hash.Add(Rng.StableHash(id));
         foreach (var (id, hit) in _wallHits.OrderBy(e => e.Key, StringComparer.Ordinal))
         {
@@ -516,6 +557,17 @@ public sealed partial class Dig
     internal void OpenWall(Breakthrough b)
     {
         Breakthrough = b;
+        GiveUp();
+    }
+
+    /// One bite of each row already open, from the entrance on. The first row stays out: it is the way out of the room before it.
+    internal IEnumerable<Bite> OpenRows() => _bites.GroupBy(m => m.Center.X).OrderBy(g => g.Key).Skip(1).Select(g => g.FirstOrDefault(m => m.Open)).OfType<Bite>();
+
+    /// The rock comes back from that row on, for good.
+    internal void CloseFrom(float row)
+    {
+        foreach (var m in _bites)
+            if (m.Center.X >= row) (m.Done, m.Inherited) = (0, false);
         GiveUp();
     }
 
