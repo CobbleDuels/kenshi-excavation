@@ -75,7 +75,6 @@ static class NavigationSync
                 _samples.Remove(zone);
                 if (!nav.Walkability.World.Contains(zone)) continue;
                 if (!samples.Any(sample => Stale(nav, current, sample))) continue;
-                _context.Log($"Rebuilding navigation for excavation terrain in zone {zone}.");
                 _ = nav.RebuildZoneFresh(zone);
             }
         }
