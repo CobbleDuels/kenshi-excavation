@@ -521,6 +521,7 @@ public static class CaveView
         (_digs, _caves) = (digs, caves);
         Publish();
         (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(o => o.Tunnel is not null).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
+            .. Joints.Between(digs).Select(j => (j.Id, (ICavity)j.Piece)),
             .. caves.Where(c => Vector2.Distance(c.Mouth, new(_eye.X, _eye.Z)) < (Drawings.ContainsKey(c.Id) ? SeeUpTo + 600 : SeeUpTo)).OrderBy(c => Vector2.DistanceSquared(c.Mouth, new(_eye.X, _eye.Z))).Select(c => (c.Id, (ICavity)c))];
         foreach (string id in Drawings.Keys.Except(openCavities.Select(t => t.Id)).ToArray())
         {

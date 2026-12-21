@@ -47,9 +47,23 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
         float rise = (to - floor) / far, degrees = MathF.Atan(MathF.Abs(rise)) * 180 / MathF.PI;
         string? blocker = far < 36 ? "Point farther away" : far > MaxReach ? "Too far from the selected person"
             : MathF.Min(floor, to) < LowestFloor ? "Too deep: water would flood it"
+            : UnderRock(plan) ? "Ramps are for the open: this one would cut through your tunnel"
             : degrees > MaxSlope ? $"{degrees:0}° is too steep: stand at least {MathF.Ceiling(high / MathF.Tan(MaxSlope * MathF.PI / 180) / 10):0} m away" : null;
         var dig = blocker is null ? Dig.Create("", plan, floor, false, Read, rise) : null;
         return new(plan, floor, dig, dig is null ? blocker ?? "Nothing left to dig here" : null, rise);
+    }
+
+    /// Would it cross a tunnel where there is still mountain on top? The ramp is open to the sky, and would open the mountain too.
+    bool UnderRock(Plan plan)
+    {
+        const float roof = 30;
+        for (float x = 0; x <= plan.Shape.End; x += Step / 2)
+            for (float y = -36; y <= 36; y += Step)
+            {
+                var m = plan.ToMap(new(x, y));
+                if (digs.Any(o => o.Tunnel is { } t && t.InPlan(m.X, m.Y) && terrain.BaseHeightAt(m.X, m.Y) > t.FloorAt(m.X, m.Y) + roof)) return true;
+            }
+        return false;
     }
 
     internal Target AimAt(Vector3 from, Vector2 point, Tool tool, int index, float scale)

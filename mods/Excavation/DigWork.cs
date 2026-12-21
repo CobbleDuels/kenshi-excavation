@@ -503,13 +503,14 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     }
 
     /// The station closest to the rock that can be stood on: the navigation mesh reads only one terrain point in two (36), and its edge can be well before the wall.
+    /// The first bites of a piece are in the passage to its neighbor, and in a narrow one the usual distance lands past its other wall.
     Vector2 Station(World world, Dig dig, Bite m, int index)
     {
-        foreach (float behind in (ReadOnlySpan<float>)[0, 9, 18, 27, 36, 45, -9, -18])
+        foreach (float behind in (ReadOnlySpan<float>)[0, 9, 18, 27, 36, 45, -9, -18, -27, -36, -45])
             for (float side = 1; side >= 0; side -= 0.5f)
             {
                 var p = dig.Station(m, index, behind, side);
-                if (world.Walkability.IsWalkable(p.X, p.Y, HeightAt(dig, p) ?? dig.Floor)) return p;
+                if (Stands(world, dig, p)) return p;
             }
         // In the open, people can strike from any side.
         if (dig.Downward || dig.IsRamp)
@@ -538,7 +539,14 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 }
             if (best is { } rim) return rim;
         }
-        return dig.Station(m, index);
+        return dig.Downward || dig.IsRamp ? dig.Station(m, index) : dig.Plan.Link > 0 ? dig.Plan.Access : dig.Station(m, 0, 0, 0);
+    }
+
+    /// Can someone work from here? In a tunnel only from its own floor: beside a narrower one the closest ground is the top of the mountain.
+    bool Stands(World world, Dig dig, Vector2 p)
+    {
+        float height = HeightAt(dig, p) ?? dig.Floor;
+        return (dig.Downward || dig.IsRamp || height < dig.Floor + FloorTolerance) && world.Walkability.IsWalkable(p.X, p.Y, height);
     }
 
     /// The ground as it is now: in the passage between two pieces, it was the neighbor that lowered it.
@@ -561,7 +569,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 return 0;
             }
             // Navigation is rebuilt a little after each bite; before that the path would go around over the top.
-            if (HeightAt(dig, station) is { } height && !world.Walkability.IsWalkable(station.X, station.Y, height))
+            if (HeightAt(dig, station) is not null && !Stands(world, dig, station))
             {
                 if (!_waiting.TryGetValue(id, out long since)) _waiting[id] = since = world.Tick;
                 if (world.Tick - since < Wait) return 0;
