@@ -742,10 +742,10 @@ public static class CaveView
             return Math.Clamp(high - t.FloorAt(x, z) - step, -6, 6);
         }
 
-        // Tunnels share a mesh grid. Where a tunnel meets a cave's coarser grid, keep more of the tunnel wall inside the cave
+        // Tunnels share a mesh grid. Where a tunnel meets a cave's coarser grid, each keeps more of its wall inside the other
         // so that the two independently cut surfaces overlap even where a cave triangle strays from its field.
         float Apart(Vector3 m) => neighbors.Where(v => cavity is not Tunnel || v is not Tunnel)
-            .Select(v => (cavity is Tunnel && v is Cave ? 4 : 2) - v.Field(m)).DefaultIfEmpty(float.MaxValue).Min();
+            .Select(v => (cavity is Tunnel != v is Tunnel ? 4 : 2) - v.Field(m)).DefaultIfEmpty(float.MaxValue).Min();
 
         string name = $"{id}-{++_made}";
         string holeFile = Path.Combine(Folder, $"excavation-{name}-hole.mesh"),
