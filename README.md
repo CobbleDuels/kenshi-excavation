@@ -1,0 +1,98 @@
+<p align="center">
+  <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3859655142"><img src="docs/images/cover.jpg" alt="Excavation: a squad in front of a cave mouth in a red cliff" width="100%"></a>
+</p>
+
+<h1 align="center">Excavation</h1>
+
+<p align="center">
+  Dig your base into the land itself, and explore living caves.<br>
+  A Kenshi mod for <a href="https://github.com/VlcekM/MeitouClient">MeitouClient</a>.
+</p>
+
+<p align="center">
+  <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3859655142"><img alt="Get it on the Steam Workshop" src="https://img.shields.io/badge/Steam_Workshop-Subscribe-1b2838?logo=steam&logoColor=white"></a>
+  <a href="https://github.com/CobbleDuels/kenshi-excavation/tags"><img alt="Latest version" src="https://img.shields.io/github/v/tag/CobbleDuels/kenshi-excavation?label=version&color=b5562f"></a>
+  <img alt="MeitouClient 0.39 or newer" src="https://img.shields.io/badge/MeitouClient-0.39_or_newer-c99a5b">
+  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b6b4e"></a>
+</p>
+
+> [!IMPORTANT]
+> This mod needs MeitouClient. It does nothing in the original Kenshi engine, with or without RE_Kenshi.
+> It is experimental, so keep a backup of your save.
+
+## What you can do
+
+| | |
+|:---:|:---:|
+| <img src="docs/images/plan.jpg" alt="Blue preview of rooms and tunnels inside a cliff"> | <img src="docs/images/digging.jpg" alt="Four people digging a tunnel with pickaxes"> |
+| **Plan it.** A blue preview shows exactly what will be dug. Planning is free. | **Dig it.** Your people take the rock out one bite at a time. |
+| <img src="docs/images/camp.jpg" alt="A faction camp under a tent inside a cave"> | <img src="docs/images/bones.jpg" alt="A cave full of bones and fog"> |
+| **Find who lives there.** Animal dens, bandit hideouts, faction camps and ruins. | **Make it yours.** Clear a cave, build inside, and dig on from its walls. |
+
+- **Build on several levels**, joined by stairs or ramps inside the rock.
+- **Live under the mountain.** It is dry, safe from acid rain and dust storms, and dark without lamps.
+- **Play together.** Each faction owns its digs, and allies can join theirs.
+- **Raid through the rock.** In a clan war, tunnel into the enemy base. Servers can turn this off.
+
+## Getting started
+
+1. Install [MeitouClient](https://github.com/VlcekM/MeitouClient) and subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3859655142).
+2. Buy a **Pickaxe** for everyone who will dig. Mechanical shops, adventure shops and stone camps sell them.
+3. Press **G**, pick a shape, point at a rock wall and click.
+4. Select your people and press **F** to dig everything planned.
+
+The in-game guide "How to dig a base" explains the rest.
+
+<details>
+<summary><b>All keys</b></summary>
+
+| Key | Action |
+|---|---|
+| `G` | Digging mode on / off |
+| `1` to `5` | Shape |
+| `Tab` | Into rock, down, ramp (and Reinforce on PvP servers) |
+| `Shift` + wheel | Size |
+| `H` | Roof height |
+| `R` | Turn the shape |
+| `L`, or `Alt` + wheel | One level down or up |
+| Click | Place a shape, or send people to a planned one |
+| `Ctrl` + click | Place without snapping |
+| `F` | Dig everything planned |
+| `X` | Remove the shape under the cursor. Twice on a finished, empty dig fills it in |
+| `Z` | Undo the last shape |
+
+</details>
+
+<details>
+<summary><b>What digging mode looks like</b></summary>
+
+<img src="docs/images/dig-mode.jpg" alt="Digging mode with its panel of shapes and a planned base">
+
+</details>
+
+## Good to know
+
+- On a server, everyone needs the same version of the mod.
+- A save made with a newer version loses its digs if you go back to an older one.
+- To remove the mod from a save, open digging mode, press `?` and use **Close all caves**, then save. Your own digs stay as they are.
+- Updates are paused until MeitouClient has official modding hooks. The mod is tested on 0.43.3. On newer versions some features may switch off.
+
+## Found a bug?
+
+Open an [issue](https://github.com/CobbleDuels/kenshi-excavation/issues) or leave a comment on the [Workshop page](https://steamcommunity.com/sharedfiles/filedetails/?id=3859655142). Your Meitou version, where on the map it happened and a screenshot help a lot.
+
+## Building from source
+
+You need the .NET 11 SDK.
+
+```
+git clone https://github.com/CobbleDuels/kenshi-excavation
+cd kenshi-excavation/mods/Excavation
+dotnet build -c Release
+```
+
+Put `bin/Release/net11.0/Excavation.dll`, `Excavation.mod` and `meitou.json` together in a folder named `Excavation` inside your Kenshi `mods` folder.
+
+## License
+
+[GPL-3.0](LICENSE). Kenshi belongs to Lo-Fi Games. This is a fan-made mod and is not affiliated with them.
