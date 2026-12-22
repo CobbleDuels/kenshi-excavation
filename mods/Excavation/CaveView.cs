@@ -956,10 +956,9 @@ static class CaveView
             string file = Path.Combine(Folder, $"excavation-{name}-{meshes.Count}{suffix}");
             Vector3? tint = inside ? (stone ? rockTint : null) : (stone ? exterior.Stone : exterior.Decoration);
             meshes.Add((file, tint));
-            if (stone && !inside) material = bare;
             var dim = material.EndsWith("|glow", StringComparison.Ordinal) ? new Vector4(0.1f, 0.36f, 0.33f, 1) : material.EndsWith("|water", StringComparison.Ordinal) ? new(0.2f, 0.25f, 0.26f, 1) : Vector4.One;
             var coarse = Coarse();
-            mesh.Save(file, material, !inside ? null : stone ? (p, n) => Paint(p + origin, n, true) : dim == Vector4.One ? coarse : (p, n) => dim);
+            mesh.Save(file, material, !inside ? stone && mood is not null ? (p, n) => Outer(p + origin, n) : null : stone ? (p, n) => Paint(p + origin, n, true) : dim == Vector4.One ? coarse : (p, n) => dim);
         }
 
         // Plants and bones have many tiny faces close together: they share the light of the spot they stand on.
@@ -968,6 +967,18 @@ static class CaveView
             var spots = new ConcurrentDictionary<(int, int, int), Vector4>();
             return (p, _) => spots.GetOrAdd(((int)MathF.Floor(p.X / 7), (int)MathF.Floor(p.Y / 7), (int)MathF.Floor(p.Z / 7)), k =>
                 Paint(new Vector3(k.Item1 + 0.5f, k.Item2 + 0.5f, k.Item3 + 0.5f) * 7 + origin, Vector3.UnitY, false));
+        }
+
+        // Around the mouth the hill takes on some of what is inside, and gives way to bare stone further off.
+        Vector4 Outer(Vector3 p, Vector3 n)
+        {
+            float far = Vector2.Distance(new(p.X, p.Z), ((Cave)cavity).Wall.Point), grown = mood!.Grown(p, n, MathF.Max(0, p.Y - Height(p.X, p.Z)), far) * (1 - Mood.Step(70, 210, far));
+            // Sand and ash lie on ledges only, and in the sun they need no help to look bright.
+            bool loose = mood.Covers is Mood.Cover.Drift or Mood.Cover.Dust;
+            if (loose) grown *= Mood.Step(0.6f, 0.9f, n.Y);
+            var undo = (loose ? 0.62f : 1) * Vector3.Min(Vector3.One / Vector3.Max(exterior.Stone, new(0.3f)), new Vector3(1.6f));
+            float lip = 1 - 0.3f * Darkness * (1 - Mood.Step(0, 70, far));
+            return new(lip * Vector3.Lerp(Vector3.One, undo * mood.CoatTone, grown), 1 - grown);
         }
 
         /// How much light gets to a point of the rock, and what grew or settled on it.
@@ -1002,7 +1013,7 @@ static class CaveView
             if (mood is null) return new(tone, 1);
             float above = p.Y - cavity.FloorAt(p.X, p.Z);
             if (!rock) return new(tone * (0.6f + 0.4f * Mood.Step(-1, 9, above)), 1);
-            float grown = mood.Grown(p, n, above, far);
+            float grown = mood.Grown(p, n, above, MathF.Max(0, far - Vector2.Distance(((Cave)cavity).Wall.Point, ((Cave)cavity).Mouth)));
             // A dug tunnel is bare rock: what grows here thins out before it.
             float dug = 0;
             foreach (var v in group) if (v is Tunnel) dug = MathF.Max(dug, Mood.Step(-45, -3, v.Field(p)));

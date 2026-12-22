@@ -125,7 +125,8 @@ sealed record Mood(string Name)
     /// How much of the rock is covered at a point: "above" the floor, "far" from daylight.
     public float Grown(Vector3 p, Vector3 n, float above, float far)
     {
-        float noise = 0.6f * Noise(p / 46) + 0.28f * Noise(p / 17) + 0.12f * Noise(p / 6), near = MathF.Exp(-far / 320);
+        float noise = 0.6f * Noise(p / 46) + 0.28f * Noise(p / 17) + 0.12f * Noise(p / 6), near = MathF.Exp(-far / 320), first = 0.12f * MathF.Exp(-far / 130);
+        noise += first; // thickest where the outside gets in
         return Covers switch
         {
             Cover.Moss => Step(0.42f, 0.62f, noise + (Amount - 0.5f) + 0.16f * n.Y + 0.14f * near - 0.08f * Step(30, 90, above)),

@@ -11,7 +11,7 @@ static class Decorations
 
     public const string Bones = "skeleton.dds|vurt_rib_n.dds", LooseBones = "BoneLoop_DIF_WHITE.dds|BoneLoop_NML.dds", Trees = "TreesAtlas01.dds|TreesAtlas01_N.dds|cutout",
         Concrete = "Concrete_Damaged_DIF.dds|Concrete_Damaged_NML.dds", Metal = "OutpostParts_Non-Concrete_DIF.dds|OutpostParts_Non-Concrete_NML.dds",
-        Roots = "RootCluster_DIF.dds|RootCluster_NML.dds|cutout", Water = "mudpool_Liquid_DIF.dds|Water_TurbulentSmall.dds|water", Web = "web|web|web";
+        Roots = "RootCluster_DIF.dds|RootCluster_NML.dds|cutout", Water = "mudpool_Liquid_DIF.dds|Water_TurbulentSmall.dds|water", Web = "web|web|web", SkullBone = "Bleached_Skull01_DIF.dds|Bleached_Skull01_NML.dds";
 
     [Flags]
     public enum Signs { None = 0, Webs = 1, Prey = 2, Skulls = 4 }
@@ -50,6 +50,7 @@ static class Decorations
         Growth();
         if (mood.Wet > 0.3f) Puddles();
         Residents();
+        Threshold();
         return [.. parts.Where(p => !p.Value.Empty).Select(p => new Part(p.Value, p.Key.Item1, p.Key.Item2))];
 
         void Corridors()
@@ -211,6 +212,7 @@ static class Decorations
         {
             foreach (var plant in mood.Plants)
             {
+                // The way in shows what the cave is like before the first room does.
                 var model = Model(plant.Mesh);
                 var (min, max) = model.Bounds;
                 float largest = MathF.Max(max.X - min.X, MathF.Max(max.Y - min.Y, max.Z - min.Z));
@@ -226,9 +228,16 @@ static class Decorations
                     }
                 }
 
+                float first = c.Segments[0].WidthA;
+                for (int i = (int)(plant.Each * 2.2f + r.NextSingle()); i > 0; i--)
+                {
+                    var p = c.Mouth + forward * (plane + Between(4, 150)) + side * ((r.Next(2) * 2 - 1) * Between(0.5f, 1.05f) * first); // the way through stays clear
+                    for (int n = r.Next(1, 4); n > 0; n--) Grow(p + Toward(Between(0, MathF.Tau)) * Between(0, 18));
+                }
+
                 void Grow(Vector2 p)
                 {
-                    if (c.Inward(p.X, p.Y) < plane + 10) return;
+                    if (c.Inward(p.X, p.Y) < plane + 3) return;
                     float scale = Between(plant.Small, plant.Large) / largest, clearance = c.Clearance(p.X, p.Y);
                     var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Between(0, MathF.Tau));
                     if (plant.Spot == Mood.Spot.Ceiling)
@@ -249,6 +258,46 @@ static class Decorations
                     Place(model, plant.Material, true, spot, scale, Align(c.FloorNormal(p.X, p.Y)) * turn);
                     if (plant.Glows && !dug(spot + new Vector3(0, 6, 0), 6)) glows.Add(spot + new Vector3(0, max.Y * scale, 0));
                 }
+            }
+        }
+
+        /// Outside, around the mouth: what grows within spills out, thinner with every step, and whoever lives here leaves marks.
+        void Threshold()
+        {
+            float half = c.Segments[0].WidthA;
+            foreach (var plant in mood.Plants)
+            {
+                if (plant.Glows || plant.Spot != Mood.Spot.Floor) continue;
+                var model = Model(plant.Mesh);
+                var (min, max) = model.Bounds;
+                float largest = MathF.Max(max.X - min.X, MathF.Max(max.Y - min.Y, max.Z - min.Z));
+                for (int i = (int)(plant.Each * 11 + r.NextSingle()); i > 0; i--)
+                {
+                    float away = r.NextSingle() * r.NextSingle();
+                    var p = c.Mouth + forward * (plane - 8 - 150 * away) + side * ((r.Next(2) * 2 - 1) * (half * Between(0.55f, 1.15f) + 70 * away));
+                    for (int n = r.Next(1, 5); n > 0; n--) Outside(p + Toward(Between(0, MathF.Tau)) * Between(0, 20), model, plant.Material, Between(plant.Small, plant.Large) * (1 - 0.35f * away) / largest, min.Y);
+                }
+            }
+            if (signs.HasFlag(Signs.Skulls))
+                for (int i = r.Next(4, 8); i > 0; i--)
+                {
+                    var skull = Model("newland/Assets/Things/Bleached_Skull01.mesh");
+                    var (min, max) = skull.Bounds;
+                    Outside(Beside(20, 100), skull, SkullBone, Between(11, 17) / MathF.Max(max.X - min.X, MathF.Max(max.Y - min.Y, max.Z - min.Z)), min.Y);
+                }
+            if (signs.HasFlag(Signs.Prey))
+                for (int i = r.Next(8, 14); i > 0; i--)
+                    Outside(Beside(5, 120), Model($"newland/Assets/Things/Foliage_BoneSET_{r.Next(1, 13):00}.mesh"), LooseBones, Between(0.8f, 1.6f), 0);
+
+            Vector2 Beside(float from, float to) => c.Mouth + forward * (plane - Between(from, to)) + side * ((r.Next(2) * 2 - 1) * half * Between(0.3f, 1.3f));
+
+            void Outside(Vector2 p, Mesh model, string material, float scale, float foot)
+            {
+                if (c.Inward(p.X, p.Y) > plane - 4) return;
+                float y = height(p.X, p.Y);
+                var slope = Vector3.Normalize(new(height(p.X - 4, p.Y) - height(p.X + 4, p.Y), 8, height(p.X, p.Y - 4) - height(p.X, p.Y + 4)));
+                if (slope.Y < 0.6f) return; // nothing stands on the cliff itself
+                Place(model, material, false, At(p, y - foot * scale - 0.6f), scale, Align(slope) * Quaternion.CreateFromAxisAngle(Vector3.UnitY, Between(0, MathF.Tau)));
             }
         }
 
@@ -287,7 +336,7 @@ static class Decorations
                     {
                         var p = Vector2.Lerp(t.A, t.B, r.NextSingle());
                         var outward = Toward(Between(0, MathF.Tau));
-                        if (Wall(p, outward, 260) is not { } wall || c.Inward(wall.X, wall.Y) < plane + 20) continue;
+                        if (Wall(p, outward, 260) is not { } wall || c.Inward(wall.X, wall.Y) < plane + 6) continue;
                         float size = Between(22, 48);
                         Vector2 near = wall - outward * size * 0.8f, along = Turn(outward) * size * 0.6f;
                         if (c.CeilingAt(near.X, near.Y) is not { } ceiling) continue;
@@ -323,7 +372,7 @@ static class Decorations
                     {
                         var q = p + Toward(Between(0, MathF.Tau)) * Between(0, 16);
                         float scale = Between(5, 8) / (max - min).Length();
-                        if (c.Clearance(q.X, q.Y) > 4) Place(skull, "Bleached_Skull01_DIF.dds|Bleached_Skull01_NML.dds", true, At(q, c.FloorAt(q.X, q.Y) - min.Y * scale), scale, RandomSpin());
+                        if (c.Clearance(q.X, q.Y) > 4) Place(skull, SkullBone, true, At(q, c.FloorAt(q.X, q.Y) - min.Y * scale), scale, RandomSpin());
                     }
                 }
             }

@@ -78,9 +78,9 @@ sealed class CaveSound(ModStreams streams)
         var mouth = new Vector3(cave.Mouth.X, cave.FloorAt(cave.Mouth.X, cave.Mouth.Y) + 25, cave.Mouth.Y);
         float deep = inside ? Mood.Step(60, 420, Vector3.Distance(eye, mouth)) : 0;
         Keep(Bed.Kind.Wind, mood.Wind * (inside ? 1 : 0.5f), mouth, -17, 760);
-        Keep(Bed.Kind.Drone, inside ? mood.Drone * (0.25f + 0.75f * deep) : 0, eye, -19, 400);
-        Keep(Bed.Kind.Surf, inside ? mood.Surf * (1 - 0.55f * deep) : 0, mouth, -15, 1400);
-        Keep(Bed.Kind.Insects, inside ? mood.Insects * (1 - 0.6f * deep) : 0, mouth, -27, 900);
+        Keep(Bed.Kind.Drone, mood.Drone * (inside ? 0.25f + 0.75f * deep : 0.2f), inside ? eye : mouth, -19, 400);
+        Keep(Bed.Kind.Surf, mood.Surf * (inside ? 1 - 0.55f * deep : 0.4f), mouth, -15, 1400);
+        Keep(Bed.Kind.Insects, mood.Insects * (inside ? 1 - 0.6f * deep : 0.6f), mouth, -27, 900);
 
         Tell();
         if (!inside || _clips is not { IsCompletedSuccessfully: true } || _spots.Length == 0) return;
