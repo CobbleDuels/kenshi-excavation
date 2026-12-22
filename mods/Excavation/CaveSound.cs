@@ -82,7 +82,6 @@ sealed class CaveSound(ModStreams streams)
         Keep(Bed.Kind.Surf, mood.Surf * (inside ? 1 - 0.55f * deep : 0.4f), mouth, -15, 1400);
         Keep(Bed.Kind.Insects, mood.Insects * (inside ? 1 - 0.6f * deep : 0.6f), mouth, -27, 900);
 
-        Tell();
         if (!inside || _clips is not { IsCompletedSuccessfully: true } || _spots.Length == 0) return;
         Now(Kind.Drop, mood.Drips, -13, 520);
         Now(Kind.Pebbles, mood.Trickle * 0.8f, -17, 700);
@@ -111,7 +110,6 @@ sealed class CaveSound(ModStreams streams)
             var sample = new DigSound.Sample(clip, rate, DigSound.Trace(eye, at));
             if (streams.Play(sample, rate, at, db + level - 5 * random.NextSingle(), reach) is not { } handle) return;
             _voices.Add(new(handle, sample, at, _clock + (double)clip.Length / rate + 0.1));
-            Played[(int)kind]++;
             if (kind == Kind.Drop) _splashes.Add((_clock, at));
         }
 
@@ -128,12 +126,6 @@ sealed class CaveSound(ModStreams streams)
             streams.Move(bed.Handle, at);
         }
     }
-
-    /// What has been heard so far (prototype only).
-    public static readonly int[] Played = new int[Enum.GetValues<Kind>().Length];
-    public static string Heard { get; private set; } = "";
-    void Tell() => Heard = string.Join(", ", Enum.GetValues<Kind>().Select(k => $"{k} {Played[(int)k]}")) + " | "
-        + string.Join(", ", _beds.Select(b => $"{b.Key} {b.Value.Bed.Level:0.00}{(b.Value.Handle.Alive ? "" : " ended")}")) + $" | cave {_cave ?? "none"}, spots {_spots.Length}";
 
     void Fade(float to)
     {

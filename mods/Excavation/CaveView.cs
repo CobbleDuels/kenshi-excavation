@@ -58,7 +58,6 @@ static class CaveView
         return Meitou.Data.Gameplay.BiomeMap.Create(Meitou.Data.Gameplay.BiomeGroupData.LoadAll(_c.Data), areas);
     }));
     static readonly ConcurrentDictionary<string, Mood> Moods = [];
-    static Decorations.Signs? Signs; // prototype only
 
     sealed record Rendered((string Key, Vector3? Tint, ModMesh[] Meshes)[] Parts, string[] Files, InteriorVolume Hole, InteriorVolume InsideMask,
         (string Key, Vector3? Tint, ModMesh Mesh)? Screen)
@@ -87,15 +86,6 @@ static class CaveView
     {
         _c = c;
         Mood.Install(c);
-        c.AddConsoleCommand("cave-theme", "cave-theme <name|off>", "shows every cave as another region's", x =>
-        {
-            Mood.Forced = x.Arguments.Count == 0 || x.Arguments[0] == "off" ? null : x.Arguments[0];
-            Moods.Clear();
-            Signs = x.Arguments.Count > 1 && Enum.TryParse(x.Arguments[1], true, out Decorations.Signs s) ? s : null;
-            _linkedDarkness = -1;
-            return $"{Mood.Forced ?? "off"}; themes: {Mood.Names}";
-        });
-        c.AddConsoleCommand("cave-sound", "cave-sound", "what the cave has sounded like so far", _ => CaveSound.Heard); // prototype only
         Directory.CreateDirectory(Root);
         foreach (string stale in Directory.GetDirectories(Root))
             if (!int.TryParse(Path.GetFileName(stale), out int game) || game == Environment.ProcessId || !IsOpen(game))
@@ -779,7 +769,7 @@ static class CaveView
             var group = openCavities.Where(t => reached.Contains(t.Id)).OrderBy(t => t.Cavity is Cave ? 1 : 0).ThenBy(t => t.Id, StringComparer.Ordinal).ToArray();
             _links[id] = ([.. touching[id].Select(t => t.Cavity)], [.. group.Select(t => t.Cavity)],
                 string.Join(',', touching[id].Select(t => t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id))))
-                    + $" {Darkness} {(cavity is Cave c ? $"{MoodOf(c).Name} {(Signs is { } s ? s : Decorations.Of(c))}" : "")}");
+                    + $" {Darkness} {(cavity is Cave c ? $"{MoodOf(c).Name} {Decorations.Of(c)}" : "")}");
         }
     }
 
@@ -851,7 +841,6 @@ static class CaveView
         var origin = cavity.Origin;
         float roofStart = cavity is Tunnel tunnel ? tunnel.RoofStart(Height) : float.PositiveInfinity;
         // The terrain shapes the entrance, and the rock does not cross another tunnel.
-        var watch = Stopwatch.StartNew();
         var whole = cavity.Rock(neighbors);
         // The first of the floor goes under the ground it comes out of, except for its edge, which hides the cut from those inside.
         if (cavity is Tunnel { Entrance: not null } ramp) whole.Move(p =>
@@ -859,7 +848,6 @@ static class CaveView
             float ground = Height(p.X + origin.X, p.Z + origin.Z) - origin.Y;
             return p.Y > 0.5f || p.Y + 1.2f < ground || ramp.Plan.ToShape(p.X + origin.X, p.Z + origin.Z).X < ramp.Start + 1 ? p : p with { Y = MathF.Min(p.Y, ground - 0.5f) };
         });
-        long shaped = watch.ElapsedMilliseconds;
         var rock = whole.Clip(p => MathF.Min(Sheltered(p + origin), Apart(p + origin)));
         // From inside, the wide cut would show the sky wherever the wall is missing: there the tunnel is closed up to its mouth.
         var screen = cavity is Tunnel ? whole.Clip(p => MathF.Min(-Sheltered(p + origin), Apart(p + origin))) : new();
@@ -925,19 +913,16 @@ static class CaveView
         var colour = ToneAt(mouth.X, mouth.Y);
         var rockTint = CliffTint(biome, colour);
         var exterior = cavity is Cave ? Tones(colour ?? new(0.7f), biome) : default;
-        long cut = watch.ElapsedMilliseconds;
         Save(rock, cliff, true);
-        long painted = watch.ElapsedMilliseconds;
         if (cavity is Tunnel { Plan.Shape.IsStairs: true } stairs) Save(Levels.Treads(stairs), cliff, true);
         if (cavity is Cave cave)
         {
-            foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius), mood!, Signs ?? Decorations.Of(cave), glows))
+            foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius), mood!, Decorations.Of(cave), glows))
                 Save(mesh, material.StartsWith(Prefix, StringComparison.Ordinal) ? material : Prefix + material, inside);
         }
         (cavity is Tunnel dug ? dug.Mask(Height, (x, z) => dug.Entrance is null || dug.Plan.ToShape(x, z).X >= roofStart ? float.MaxValue : Beyond(dug, x, z, 1.2f)) : cavity.Mask()).Save(holeFile, "");
         cavity.MaskFromInside(group).Save(insideFile, "");
 
-        _c.Log($"rock of {id} made in {watch.ElapsedMilliseconds} ms: shape {shaped}, cut {cut}, rock saved {painted}"); // prototype only
         float a = cavity.Reach;
         Vector2 o = new(origin.X, origin.Z);
         var place = Matrix4x4.CreateTranslation(origin);

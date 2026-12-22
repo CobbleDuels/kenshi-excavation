@@ -77,8 +77,6 @@ sealed record Mood(string Name)
             Plants = [new(Plants_ + "Sticky_Plant01.mesh", Leaf("Sticky_Plant01"), 10, 24, Spot.Floor, 1.2f), Skull], Drips = 9, Wind = 0.6f, Drone = 1, Metal = 1.2f, Trickle = 0.6f },
     };
 
-    public static string? Forced; // prototype only: the cave-theme command
-    public static string Names => string.Join(", ", All.Values.Select(a => a.Name));
     static BiomeMap? _regions;
     static GameDatabaseLookup? _find;
     delegate int GameDatabaseLookup(string region);
@@ -87,7 +85,6 @@ sealed record Mood(string Name)
 
     public static Mood At(float x, float z, Func<BiomeMap?> open)
     {
-        if (Forced is not null && All.Values.FirstOrDefault(a => a.Name == Forced) is { } chosen) return chosen;
         _regions ??= open();
         int group = -1;
         if (_regions is { } map)
