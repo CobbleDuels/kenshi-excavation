@@ -17,6 +17,8 @@ public sealed class Mesh
 
     public bool Empty => _vertices.Count == 0;
 
+    public (Vector3 Min, Vector3 Max) Bounds => (_vertices.Aggregate(new Vector3(float.MaxValue), (m, v) => Vector3.Min(m, v.P)), _vertices.Aggregate(new Vector3(float.MinValue), (m, v) => Vector3.Max(m, v.P)));
+
     /// The triangle faces the side of the normal.
     public void Triangle(Vertex a, Vertex b, Vertex c)
     {
@@ -129,9 +131,23 @@ public sealed class Mesh
         }
     }
 
-    public void Save(string file, string material)
+    /// "paint" gives each point a colour the texture is multiplied by; its fourth number is how much of the first texture shows over the second.
+    public void Save(string file, string material, Func<Vector3, Vector3, Vector4>? paint = null)
     {
-        const int perPoint = 44;
+        int perPoint = paint is null ? 44 : 48;
+        // Each corner once, on a few cores: the rock repeats every point about six times.
+        var painted = new Dictionary<(Vector3, Vector3), uint>();
+        if (paint is not null)
+        {
+            var points = _vertices.Select(v => (v.P, v.Normal)).Distinct().ToArray();
+            var colours = new uint[points.Length];
+            Parallel.For(0, points.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 3, 1, 4) }, i =>
+            {
+                var c = Vector4.Clamp(paint(points[i].P, Vector3.Normalize(points[i].Normal)), Vector4.Zero, Vector4.One) * 255;
+                colours[i] = (uint)c.X | (uint)c.Y << 8 | (uint)c.Z << 16 | (uint)c.W << 24;
+            });
+            for (int i = 0; i < points.Length; i++) painted[points[i]] = colours[i];
+        }
         Vector3 min = new(float.MaxValue), max = new(float.MinValue);
         foreach (var p in _vertices) (min, max) = (Vector3.Min(min, p.P), Vector3.Max(max, p.P));
 
@@ -143,6 +159,7 @@ public sealed class Mesh
                 Vector(w, Vector3.Normalize(p.Normal));
                 Vector(w, Vector3.Normalize(p.Tangent));
                 w.Write(p.Uv.X); w.Write(p.Uv.Y);
+                if (paint is not null) w.Write(painted[(p.P, p.Normal)]);
             }
         });
         byte[] geometry = Bytes(w =>
@@ -154,6 +171,7 @@ public sealed class Mesh
                 Element(d, 2, 4, 12); // normal
                 Element(d, 2, 9, 24); // tangent
                 Element(d, 1, 7, 36); // texture
+                if (paint is not null) Element(d, 11, 5, 44); // colour
             }));
             Chunk(w, 0x5200, Bytes(b =>
             {

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using HarmonyLib;
@@ -22,7 +23,7 @@ namespace Excavation;
 /// The game's terrain has no ceiling. So the dig's trench is there to walk on, but is not drawn: the mountain shows whole,
 /// with a round hole (the mask the game uses for basements) and the rock inside as a mesh of its own.
 /// Camera, click and feet follow the same volume: only what was dug counts.
-public static class CaveView
+static class CaveView
 {
     const string Prefix = "excavation|", OpenSky = "-outside.mesh", OutsideStone = "-stone-outside.mesh";
 
@@ -45,8 +46,25 @@ public static class CaveView
 
     /// What one cavity gets in one go: the meshes of each tone, the two masks and the files of all that.
     /// Screen is the part of the wall that stands in the open air, drawn only for an eye inside.
+    /// From the settings: how dark corners and depths get.
+    public static float Darkness = 1;
+
+    /// The drawn cavity a point is in, for sound: null in the open.
+    public static ICavity? Around(Vector3 p) => TunnelAt(p);
+
+    public static Mood MoodOf(Cave c) => Moods.GetOrAdd(c.Id, _ => Mood.At(c.Mouth.X, c.Mouth.Y, () =>
+    {
+        var areas = WeatherAreas.Load(_c.Terrain._host.Install!);
+        return Meitou.Data.Gameplay.BiomeMap.Create(Meitou.Data.Gameplay.BiomeGroupData.LoadAll(_c.Data), areas);
+    }));
+    static readonly ConcurrentDictionary<string, Mood> Moods = [];
+    static Decorations.Signs? Signs; // prototype only
+
     sealed record Rendered((string Key, Vector3? Tint, ModMesh[] Meshes)[] Parts, string[] Files, InteriorVolume Hole, InteriorVolume InsideMask,
-        (string Key, Vector3? Tint, ModMesh Mesh)? Screen);
+        (string Key, Vector3? Tint, ModMesh Mesh)? Screen)
+    {
+        public Vector3[] Glows { get; init; } = [];
+    }
 
     static readonly Dictionary<string, Drawing> Drawings = [];
 
@@ -68,6 +86,16 @@ public static class CaveView
     public static void Install(ModContext c)
     {
         _c = c;
+        Mood.Install(c);
+        c.AddConsoleCommand("cave-theme", "cave-theme <name|off>", "shows every cave as another region's", x =>
+        {
+            Mood.Forced = x.Arguments.Count == 0 || x.Arguments[0] == "off" ? null : x.Arguments[0];
+            Moods.Clear();
+            Signs = x.Arguments.Count > 1 && Enum.TryParse(x.Arguments[1], true, out Decorations.Signs s) ? s : null;
+            _linkedDarkness = -1;
+            return $"{Mood.Forced ?? "off"}; themes: {Mood.Names}";
+        });
+        c.AddConsoleCommand("cave-sound", "cave-sound", "what the cave has sounded like so far", _ => CaveSound.Heard); // prototype only
         Directory.CreateDirectory(Root);
         foreach (string stale in Directory.GetDirectories(Root))
             if (!int.TryParse(Path.GetFileName(stale), out int game) || game == Environment.ProcessId || !IsOpen(game))
@@ -89,6 +117,7 @@ public static class CaveView
         Hooks.Patch(c, typeof(WorldObjectRenderer), "IndoorFurniture", postfix: new(typeof(CaveView), nameof(RockInside)));
         Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorAt", postfix: new(typeof(CaveView), nameof(CharacterInside)),
             parameters: [typeof(Vector3), typeof(WorldObjectRenderer.InteriorMemo).MakeByRefType()]);
+        Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorUnder", postfix: new(typeof(CaveView), nameof(HallSound)));
         Hooks.Patch(c, typeof(WorldObjectRenderer), "AppearWeight", postfix: new(typeof(CaveView), nameof(NoFade)));
         Hooks.Patch(c, typeof(CharacterRenderer), "CollectLamps", postfix: new(typeof(CaveView), nameof(LightLanterns)));
         Hooks.Patch(c, typeof(WorldLamps), "ConsiderCandidate", prefix: new(typeof(CaveView), nameof(LightLamp)));
@@ -156,9 +185,128 @@ public static class CaveView
     {
         if (!subMesh.MaterialName.StartsWith(Prefix, StringComparison.Ordinal)) return;
         string[] p = subMesh.MaterialName.Split('|');
+        string kind = p.Length > 3 ? p[3] : "";
         __result.Clear();
-        __result.Add(new SurfaceMaterial { Description = "dug rock", Diffuse = p[1], Normal = p[2],
-            Alpha = p.Length > 3 ? AlphaSource.DiffuseAlpha : AlphaSource.None, AlphaThreshold = 0.5f });
+        var material = new SurfaceMaterial { Description = "dug rock", Diffuse = p[1], Normal = p[2], VertexColours = true, AlphaThreshold = 0.5f };
+        __result.Add(kind switch
+        {
+            "cutout" => material with { Alpha = AlphaSource.DiffuseAlpha },
+            "leaf" => material with { Alpha = AlphaSource.NormalAlpha, AlphaThreshold = 0.4f, DoubleSided = true, Foliage = true },
+            "glow" => material with { Emissive = true },
+            "water" => material with { SpecularMult = 5 },
+            "web" => material with { Diffuse = WebTexture(), Normal = null, Alpha = AlphaSource.DiffuseAlpha, AlphaThreshold = 0.3f, DoubleSided = true },
+            "coat" => material with { Diffuse2 = p[4] == "moss" ? MossTexture(false) : p[4], Normal2 = p[5] == "moss" ? MossTexture(true) : p[5], SpecularMult = float.Parse(p[6], CultureInfo.InvariantCulture) },
+            _ => material,
+        });
+    }
+
+    static string? _web;
+
+    /// A spider's web drawn once: threads from the middle and a spiral, on nothing.
+    static string WebTexture()
+    {
+        if (_web is { } done && File.Exists(done)) return done;
+        const int side = 512;
+        var alpha = new float[side * side];
+        var r = new Random(5);
+        const int spokes = 15;
+        var turns = new float[spokes];
+        for (int i = 0; i < spokes; i++) turns[i] = (i + 0.7f * (r.NextSingle() - 0.5f)) * MathF.Tau / spokes;
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++)
+            {
+                Vector2 d = new Vector2(x + 0.5f, y + 0.5f) / side * 2 - Vector2.One;
+                float far = d.Length(), a = (MathF.Atan2(d.Y, d.X) + MathF.Tau) % MathF.Tau, thread = 0;
+                int next = Array.FindIndex(turns, t => t > a);
+                float from = next <= 0 ? turns[^1] - (next == 0 ? MathF.Tau : 0) : turns[next - 1], to = next < 0 ? turns[0] + MathF.Tau : turns[next];
+                float near = MathF.Min(a - from, to - a) * far * side / 2;
+                thread = MathF.Max(thread, 1.6f - MathF.Abs(near));
+                // Between two spokes the thread hangs towards the middle.
+                float across = (a - from) / (to - from), sag = far * (1 + 0.16f * 4 * across * (1 - across));
+                float ring = sag * 15 + across / spokes * 0;
+                float gap = MathF.Abs(ring - MathF.Round(ring)) / 15 * side / 2;
+                if (far is > 0.05f and < 0.96f && (Mood.Noise(new(MathF.Round(ring) * 3.1f, next * 1.7f, 0)) > 0.24f)) thread = MathF.Max(thread, 1.5f - gap);
+                alpha[y * side + x] = Math.Clamp(thread, 0, 1);
+            }
+        return _web = Picture("web", side, i => new(0.8f, 0.78f, 0.77f, alpha[i]));
+    }
+
+    static string? _moss, _mossRelief;
+
+    /// Cushions of moss, seamless: dark between them, lighter and drier on top.
+    static string MossTexture(bool relief)
+    {
+        lock (Throats)
+        {
+            if (_moss is null || !File.Exists(_moss))
+            {
+                const int side = 512;
+                var high = new float[side * side];
+                Parallel.For(0, side, y =>
+                {
+                    for (int x = 0; x < side; x++)
+                    {
+                        // Round cushions of three sizes; the cells wrap, so the edges meet.
+                        float h = 0;
+                        foreach (var (cells, part) in ((int, float)[])[(13, 0.4f), (37, 0.35f), (96, 0.25f)]) h += part * Cushion(x * cells / (float)side, y * cells / (float)side, cells);
+                        high[y * side + x] = h;
+                    }
+                });
+                static float Cushion(float x, float y, int cells)
+                {
+                    float near = 4;
+                    int cx = (int)x, cy = (int)y;
+                    for (int j = -1; j <= 1; j++)
+                        for (int i = -1; i <= 1; i++)
+                        {
+                            uint h = unchecked((uint)((cx + i + cells) % cells * 374761393 + (cy + j + cells) % cells * 668265263 + cells * 1440662683));
+                            h = (h ^ (h >> 13)) * 1274126177;
+                            h ^= h >> 16;
+                            float dx = cx + i + (h & 255) / 255f - x, dy = cy + j + (h >> 8 & 255) / 255f - y;
+                            near = MathF.Min(near, dx * dx + dy * dy);
+                        }
+                    return MathF.Max(0, 1 - near);
+                }
+                float H(int x, int y) => high[(y + side) % side * side + (x + side) % side];
+                _mossRelief = Picture("moss-relief", side, i =>
+                {
+                    int x = i % side, y = i / side;
+                    var n = Vector3.Normalize(new((H(x - 1, y) - H(x + 1, y)) * 5, (H(x, y - 1) - H(x, y + 1)) * 5, 1));
+                    return new(n.X * 0.5f + 0.5f, n.Y * 0.5f + 0.5f, n.Z * 0.5f + 0.5f, 1);
+                });
+                _moss = Picture("moss", side, i =>
+                {
+                    float t = Mood.Step(0.5f, 0.95f, high[i]), u = i % side * MathF.Tau / side, v = i / side * MathF.Tau / side;
+                    float dry = Mood.Step(-0.1f, 1.3f, MathF.Sin(u + 1.7f * MathF.Sin(v)) + MathF.Sin(2 * v + 1.3f * MathF.Sin(2 * u + 1)));
+                    var c = Vector3.Lerp(new(0.045f, 0.055f, 0.026f), Vector3.Lerp(new(0.17f, 0.21f, 0.09f), new(0.25f, 0.24f, 0.12f), dry), t);
+                    return new(c, 0.06f); // hardly any shine
+                });
+            }
+            return relief ? _mossRelief! : _moss;
+        }
+    }
+
+    static string Picture(string name, int side, Func<int, Vector4> at)
+    {
+        string file = Path.Combine(Folder, $"excavation-{name}.tga");
+        var pixels = new byte[side * side * 4];
+        for (int i = 0; i < side * side; i++)
+        {
+            var c = Vector4.Clamp(at(i), Vector4.Zero, Vector4.One) * 255;
+            (pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3]) = ((byte)c.Z, (byte)c.Y, (byte)c.X, (byte)c.W);
+        }
+        using var w = new BinaryWriter(File.Create(file));
+        w.Write([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, (byte)(side & 255), (byte)(side >> 8), (byte)(side & 255), (byte)(side >> 8), 32, 8]);
+        w.Write(pixels);
+        return file;
+    }
+
+    static readonly InteriorVolume Hall = new("excavation-hall", [], 0, 0) { Ambience = 2, Cavernous = true, Integrity = 100 };
+
+    /// In a cave the game plays what it plays in a large stone building: the outside goes dull and distant, the indoor echo comes on.
+    static void HallSound(ref InteriorVolume? __result)
+    {
+        if (__result is null && _tunnels.Length > 0 && Covered(_eye)) __result = Hall;
     }
 
     static void RockInside(ObjectStreamer.Instance inst, ref bool __result) =>
@@ -507,7 +655,7 @@ public static class CaveView
         return (tone, map);
     }
 
-    const string Fog = "48446-Newwworld.mod", Flies = "55393-Newwworld.mod";
+    const string Fog = "48446-Newwworld.mod", Flies = "55393-Newwworld.mod", Flakes = "48459-Newwworld.mod";
     static int _airFrame;
     /// Where the world was last drawn from.
     static Vector3 _eye;
@@ -521,7 +669,9 @@ public static class CaveView
         {
             var rooms = c.Rooms;
             if (Vector3.Distance(c.Origin, _eye) > c.Reach + 1200) continue;
-            foreach (var (s, radius) in rooms.Zip(c.Radii)) _c.KeepEffect(Fog, EffectAnchor.At(s + new Vector3(0, 6, 0)).Scaled(0.15f * radius / 80), 8);
+            foreach (var (s, radius) in rooms.Zip(c.Radii)) _c.KeepEffect(Fog, EffectAnchor.At(s + new Vector3(0, 6, 0)).Scaled(0.15f * MathF.Sqrt(MoodOf(c).Fog) * radius / 80), 8, MoodOf(c).Haze);
+            if (MoodOf(c).Flakes)
+                foreach (var s in rooms) _c.KeepEffect(Flakes, EffectAnchor.At(s + new Vector3(0, 60, 0)).Scaled(0.7f), 8);
             if (c.Kind is CaveKind.Den or CaveKind.Empty) _c.KeepEffect(Flies, EffectAnchor.At(rooms.MaxBy(s => Vector2.DistanceSquared(new(s.X, s.Z), c.Mouth)) + new Vector3(0, 10, 0)), 8);
         }
     }
@@ -548,6 +698,7 @@ public static class CaveView
         CleanUp();
         Connect(openCavities);
         var holes = new List<(InteriorVolume, InteriorVolume, ICavity)>();
+        var lamps = new List<WorldLight>();
         foreach (var (id, cavity) in openCavities)
         {
             var (neighbors, group, signature) = _links[id];
@@ -572,9 +723,13 @@ public static class CaveView
             bool within = cavity is Tunnel && Array.Exists(group, c => c.Inside(_eye) > 0);
             Show(d.Current, within);
             Show(d.Next, within);
+            if (d.Current is { Glows.Length: > 0 } lit && Vector3.Distance(cavity.Origin, _eye) < cavity.Reach + 900)
+                foreach (var g in lit.Glows) lamps.Add(new WorldLight(g + new Vector3(0, 5, 0), new Vector3(0.35f, 0.85f, 0.8f), 0.55f, 75, WorldLightType.Point, -Vector3.UnitY, 0, 0, 1,
+                    WorldLightEffect.Pulse, WorldLightRule.WhenBuildingOn, true, 0, "excavation-glow", "excavation", "excavation/" + id));
             if (d.Current is { } current) holes.Add((current.Hole, current.InsideMask, cavity));
         }
         _holes = [.. holes];
+        if (lamps.Count > 0) _c.Meshes.Lamps([.. lamps.OrderBy(l => Vector3.DistanceSquared(l.Position, _eye)).Take(10)]);
         Air(caves);
         _tunnels = [.. openCavities.Select(t => t.Cavity)];
 
@@ -605,13 +760,14 @@ public static class CaveView
     }
 
     static (string Id, ICavity Cavity)[] _linked = [];
+    static float _linkedDarkness;
     static Dictionary<string, (ICavity[] Neighbors, ICavity[] Group, string Signature)> _links = [];
 
     /// For each cavity: who touches it and everything that can be reached from it inside, always in the same order. Only redone when something changes.
     static void Connect((string Id, ICavity Cavity)[] openCavities)
     {
-        if (openCavities.SequenceEqual(_linked)) return;
-        _linked = openCavities;
+        if (_linkedDarkness == Darkness && openCavities.SequenceEqual(_linked)) return;
+        (_linked, _linkedDarkness) = (openCavities, Darkness);
         _links = [];
         var touching = openCavities.ToDictionary(t => t.Id, t => openCavities.Where(v => v.Id != t.Id
             && Vector3.Distance(v.Cavity.Origin, t.Cavity.Origin) < v.Cavity.Reach + t.Cavity.Reach && Touches(t.Cavity, v.Cavity)).ToArray());
@@ -622,7 +778,8 @@ public static class CaveView
             for (int i = 0; i < reached.Count; i++) reached.AddRange(opening[reached[i]].Except(reached).ToArray());
             var group = openCavities.Where(t => reached.Contains(t.Id)).OrderBy(t => t.Cavity is Cave ? 1 : 0).ThenBy(t => t.Id, StringComparer.Ordinal).ToArray();
             _links[id] = ([.. touching[id].Select(t => t.Cavity)], [.. group.Select(t => t.Cavity)],
-                string.Join(',', touching[id].Select(t => t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id)))));
+                string.Join(',', touching[id].Select(t => t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id))))
+                    + $" {Darkness} {(cavity is Cave c ? $"{MoodOf(c).Name} {(Signs is { } s ? s : Decorations.Of(c))}" : "")}");
         }
     }
 
@@ -694,6 +851,7 @@ public static class CaveView
         var origin = cavity.Origin;
         float roofStart = cavity is Tunnel tunnel ? tunnel.RoofStart(Height) : float.PositiveInfinity;
         // The terrain shapes the entrance, and the rock does not cross another tunnel.
+        var watch = Stopwatch.StartNew();
         var whole = cavity.Rock(neighbors);
         // The first of the floor goes under the ground it comes out of, except for its edge, which hides the cut from those inside.
         if (cavity is Tunnel { Entrance: not null } ramp) whole.Move(p =>
@@ -701,6 +859,7 @@ public static class CaveView
             float ground = Height(p.X + origin.X, p.Z + origin.Z) - origin.Y;
             return p.Y > 0.5f || p.Y + 1.2f < ground || ramp.Plan.ToShape(p.X + origin.X, p.Z + origin.Z).X < ramp.Start + 1 ? p : p with { Y = MathF.Min(p.Y, ground - 0.5f) };
         });
+        long shaped = watch.ElapsedMilliseconds;
         var rock = whole.Clip(p => MathF.Min(Sheltered(p + origin), Apart(p + origin)));
         // From inside, the wide cut would show the sky wherever the wall is missing: there the tunnel is closed up to its mouth.
         var screen = cavity is Tunnel ? whole.Clip(p => MathF.Min(-Sheltered(p + origin), Apart(p + origin))) : new();
@@ -754,21 +913,31 @@ public static class CaveView
         // One base, one stone: that of the cave it comes out of, or that of the entrance.
         var holder = cavity is Cave ? cavity : group.FirstOrDefault(v => v is Cave) ?? group.FirstOrDefault(v => v.Entrance is not null) ?? cavity;
         var biome = BiomeAt(holder.Origin.X, holder.Origin.Z);
-        string cliff = Material(biome);
+        string bare = Material(biome), cliff = bare;
+        var mood = cavity is Cave self ? MoodOf(self) : null;
+        if (mood is not null)
+        {
+            string coat = mood.Coat.Length > 0 ? mood.Coat : Material(biome, TerrainLayer.Base)[Prefix.Length..];
+            cliff = $"{bare}|coat|{coat}|{(1 + 2.2f * mood.Wet).ToString(CultureInfo.InvariantCulture)}";
+        }
+        var glows = new List<Vector3>();
         var mouth = holder is Cave natural ? natural.Mouth : holder.Entrance?.Point ?? new(holder.Origin.X, holder.Origin.Z);
         var colour = ToneAt(mouth.X, mouth.Y);
         var rockTint = CliffTint(biome, colour);
         var exterior = cavity is Cave ? Tones(colour ?? new(0.7f), biome) : default;
+        long cut = watch.ElapsedMilliseconds;
         Save(rock, cliff, true);
+        long painted = watch.ElapsedMilliseconds;
         if (cavity is Tunnel { Plan.Shape.IsStairs: true } stairs) Save(Levels.Treads(stairs), cliff, true);
         if (cavity is Cave cave)
         {
-            foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius)))
+            foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius), mood!, Signs ?? Decorations.Of(cave), glows))
                 Save(mesh, material.StartsWith(Prefix, StringComparison.Ordinal) ? material : Prefix + material, inside);
         }
         (cavity is Tunnel dug ? dug.Mask(Height, (x, z) => dug.Entrance is null || dug.Plan.ToShape(x, z).X >= roofStart ? float.MaxValue : Beyond(dug, x, z, 1.2f)) : cavity.Mask()).Save(holeFile, "");
         cavity.MaskFromInside(group).Save(insideFile, "");
 
+        _c.Log($"rock of {id} made in {watch.ElapsedMilliseconds} ms: shape {shaped}, cut {cut}, rock saved {painted}"); // prototype only
         float a = cavity.Reach;
         Vector2 o = new(origin.X, origin.Z);
         var place = Matrix4x4.CreateTranslation(origin);
@@ -777,7 +946,7 @@ public static class CaveView
         string screenFile = Path.Combine(Folder, $"excavation-{name}-screen.mesh");
         if (!screen.Empty) screen.Save(screenFile, cliff);
         return new([.. parts], [.. meshes.Select(m => m.File), holeFile, insideFile, .. screen.Empty ? Array.Empty<string>() : [screenFile]], Volume(holeFile), Volume(insideFile),
-            screen.Empty ? null : (Path.GetFileName(screenFile), rockTint, new ModMesh(screenFile, place)));
+            screen.Empty ? null : (Path.GetFileName(screenFile), rockTint, new ModMesh(screenFile, place))) { Glows = [.. glows] };
 
         void Save(Mesh mesh, string material, bool inside)
         {
@@ -787,7 +956,60 @@ public static class CaveView
             string file = Path.Combine(Folder, $"excavation-{name}-{meshes.Count}{suffix}");
             Vector3? tint = inside ? (stone ? rockTint : null) : (stone ? exterior.Stone : exterior.Decoration);
             meshes.Add((file, tint));
-            mesh.Save(file, material);
+            if (stone && !inside) material = bare;
+            var dim = material.EndsWith("|glow", StringComparison.Ordinal) ? new Vector4(0.1f, 0.36f, 0.33f, 1) : material.EndsWith("|water", StringComparison.Ordinal) ? new(0.2f, 0.25f, 0.26f, 1) : Vector4.One;
+            var coarse = Coarse();
+            mesh.Save(file, material, !inside ? null : stone ? (p, n) => Paint(p + origin, n, true) : dim == Vector4.One ? coarse : (p, n) => dim);
+        }
+
+        // Plants and bones have many tiny faces close together: they share the light of the spot they stand on.
+        Func<Vector3, Vector3, Vector4> Coarse()
+        {
+            var spots = new ConcurrentDictionary<(int, int, int), Vector4>();
+            return (p, _) => spots.GetOrAdd(((int)MathF.Floor(p.X / 7), (int)MathF.Floor(p.Y / 7), (int)MathF.Floor(p.Z / 7)), k =>
+                Paint(new Vector3(k.Item1 + 0.5f, k.Item2 + 0.5f, k.Item3 + 0.5f) * 7 + origin, Vector3.UnitY, false));
+        }
+
+        /// How much light gets to a point of the rock, and what grew or settled on it.
+        Vector4 Paint(Vector3 p, Vector3 n, bool rock)
+        {
+            float light = 1, far = float.MaxValue, natural = 0, open = 0;
+            foreach (var v in group)
+            {
+                if (v.Entrance is { } e) far = MathF.Min(far, Vector2.Distance(new(p.X, p.Z), e.Point));
+                if (v is not Cave cave) continue;
+                far = MathF.Min(far, Vector2.Distance(new(p.X, p.Z), cave.Mouth));
+                natural = MathF.Max(natural, Mood.Step(-45, 0, cave.Field(p)));
+            }
+            if (Darkness > 0)
+            {
+                // Corners: how much of the way out from the wall is still empty, at three distances.
+                Span<float> reach = [7, 20, 48];
+                Span<float> weight = [0.34f, 0.36f, 0.3f];
+                for (int i = 0; i < 3; i++)
+                {
+                    var q = p + n * reach[i];
+                    float room = -1000;
+                    foreach (var v in group)
+                        if (Vector3.DistanceSquared(v.Origin, q) < (v.Reach + 60) * (v.Reach + 60) + 90000) room = MathF.Max(room, v.Inside(q));
+                    open += weight[i] * Math.Clamp(room / (0.75f * reach[i]), 0, 1);
+                }
+                float corner = 0.4f + 0.6f * open, crack = 0.86f + 0.14f * Mood.Noise(p / 9);
+                float day = MathF.Exp(-MathF.Max(0, far - 90) * (mood?.Gloom ?? 1) / 330);
+                light = Math.Clamp(1 + Darkness * (corner * crack * (1 - natural * 0.36f * (1 - day)) - 1), 0.12f, 1);
+            }
+            var tone = new Vector3(light);
+            if (mood is null) return new(tone, 1);
+            float above = p.Y - cavity.FloorAt(p.X, p.Z);
+            if (!rock) return new(tone * (0.6f + 0.4f * Mood.Step(-1, 9, above)), 1);
+            float grown = mood.Grown(p, n, above, far);
+            // A dug tunnel is bare rock: what grows here thins out before it.
+            float dug = 0;
+            foreach (var v in group) if (v is Tunnel) dug = MathF.Max(dug, Mood.Step(-45, -3, v.Field(p)));
+            grown *= 1 - dug;
+            // The rock's own tint is for the rock: what covers it keeps its colour.
+            var undo = rockTint is { } t ? Vector3.Min(Vector3.One / Vector3.Max(t, new(0.3f)), new Vector3(1.6f)) : Vector3.One;
+            return new(tone * Vector3.Lerp(Vector3.Lerp(mood.Tone, Vector3.One, dug), undo * mood.CoatTone, grown), 1 - grown);
         }
 
         InteriorVolume Volume(string mask) =>
@@ -805,9 +1027,9 @@ public static class CaveView
     }
 
     /// The cliff texture of the biome, the same the terrain uses on the wall.
-    static string Material(BiomeTerrain? biome)
+    static string Material(BiomeTerrain? biome, TerrainLayer layer = TerrainLayer.Cliff)
     {
-        const int cliff = (int)TerrainLayer.Cliff;
+        int cliff = (int)layer;
         if (biome?.Diffuse[cliff] is not { } color) return Prefix + "Cliffs01.dds|Cliffs01_n.dds";
         return $"{Prefix}{FileOnly(color)}|{FileOnly(biome.Normal[cliff] ?? "")}";
 

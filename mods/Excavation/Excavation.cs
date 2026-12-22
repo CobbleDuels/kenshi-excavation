@@ -23,6 +23,12 @@ public sealed class DigSettings
     [Setting("Digging sounds", Hint = "Volume of pickaxe strikes and cave residents. 0: off.", Min = 0, Max = 1, Step = 0.05)]
     public float Sound { get; set; } = 1;
 
+    [Setting("Cave sounds", Hint = "Volume of what a cave sounds like: drops, wind, settling stone. 0: off.", Min = 0, Max = 1, Step = 0.05)]
+    public float CaveSound { get; set; } = 1;
+
+    [Setting("Cave darkness", Hint = "How dark the corners and the depths of caves get. 0: evenly lit.", Min = 0, Max = 1.4, Step = 0.1)]
+    public float Darkness { get; set; } = 1;
+
     [Setting("Days until a cave changes hands", Hint = "How long a cleared cave usually stays empty before people or animals of the region move in. Rivals take longer to fight over an occupied one. 0: caves never change.", Min = 0, Max = 30, Step = 0.5)]
     public float Retake { get; set; } = 3;
 
@@ -39,6 +45,7 @@ public sealed class Excavation : IMod, IModDataPhase
     ModContext _c = null!;
     readonly DigSettings _settings = new();
     DigSound _sound = null!;
+    CaveSound _caveSound = null!;
     volatile DigWork? _digWork; // the one of the loaded world
     volatile DigLayouts? _layout;
     DigActivity? _activity;
@@ -59,6 +66,7 @@ public sealed class Excavation : IMod, IModDataPhase
         _c = c;
         c.AddSettings(_settings);
         _sound = new(c.Streams);
+        _caveSound = new(c.Streams);
         var job = DigWork.RegisterJob(c);
         var anchor = SystemAnchor.AfterPart(StandardParts.Combat);
         Net.Install(c);
@@ -349,6 +357,7 @@ public sealed class Excavation : IMod, IModDataPhase
         if (frame.TitleOpen || snapshot.Extra<DigLayouts>() is not { } layout)
         {
             _sound.Stop();
+            _caveSound.Stop();
             _layout = null;
             _target = null;
             Hologram.Figures = [];
@@ -368,7 +377,9 @@ public sealed class Excavation : IMod, IModDataPhase
         _enemies.Clear();
         foreach (var t in snapshot.Treaties)
             if (t.Treaty == FactionTreaty.War && (t.First == _faction || t.Second == _faction)) _enemies.Add(t.First == _faction ? t.Second : t.First);
+        CaveView.Darkness = _settings.Darkness;
         CaveView.Draw(layout.Digs, layout.Caves);
+        _caveSound.Frame(frame, _settings.CaveSound, layout.Caves, at => _c.PlayEffect("50920-Newwworld.mod", at));
         if (_activity is { } activity)
         {
             bool residentsChanged = _residentActivity is null || !ReferenceEquals(_residentLayout, layout)

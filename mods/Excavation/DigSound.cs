@@ -14,11 +14,12 @@ sealed class DigSound(ModStreams streams)
     sealed record Voice(ModStream Handle, Sample Sample, Vector3 At, double End);
 
     const float StrikeReach = 900, ResidentReach = 420;
-    const int VoiceLimit = 4, GeneratedRate = 24000;
+    const int VoiceLimit = 10, GeneratedRate = 24000;
     const float HitPhase = 0.30f; // where in the stonemine animation loop the pick hits the rock
     const float Muffled = 42; // 4 m of rock muffles a sound fully
     const float HandHeight = 12; // sounds start this far above the feet
     readonly List<Voice> _voices = [];
+    readonly Dictionary<Clip, Clip> _ringing = new(ReferenceEqualityComparer.Instance);
     Dictionary<CharacterId, (string Dig, float Phase)> _phases = [], _nextPhases = [];
     Task<Clip[]>? _stone;
     Clip? _fallback;
@@ -127,6 +128,16 @@ sealed class DigSound(ModStreams streams)
     {
         var random = Random.Shared;
         int rate = (int)(clip.Rate * (0.92f + 0.16f * random.NextSingle()));
+        // Under the rock everything rings; the echo of each sound is made once.
+        if (CaveView.Around(at) is not null)
+        {
+            if (!_ringing.TryGetValue(clip, out var heard))
+            {
+                heard = new(CaveSound.Echo(clip.Samples, 1.8f, 0.4f, 3600, clip.Rate), clip.Rate);
+                if (_ringing.Count < 40 && reach == StrikeReach) _ringing[clip] = heard; // the residents' voices are new every time
+            }
+            clip = heard;
+        }
         var sample = new Sample(clip.Samples, rate, Trace(eye, at));
         if (streams.Play(sample, rate, at, volumeDb - random.NextSingle() * 3, reach) is { } handle)
             _voices.Add(new(handle, sample, at, _clock + (double)clip.Samples.Length / rate + 0.06));
@@ -141,7 +152,7 @@ sealed class DigSound(ModStreams streams)
         _nextScan = _nextTrace = _nextStrike = _nextResident = 0;
     }
 
-    static float Trace(Vector3 ear, Vector3 at) => Obstruction(ear, at, static p => CaveView.Rock(p, 2));
+    internal static float Trace(Vector3 ear, Vector3 at) => Obstruction(ear, at, static p => CaveView.Rock(p, 2));
 
     /// A few meters of solid rock is enough to reach maximum muffling; open cavities and open sky transmit sound.
     static float Obstruction(Vector3 ear, Vector3 at, Func<Vector3, bool> rock)
@@ -155,7 +166,7 @@ sealed class DigSound(ModStreams streams)
     }
 
     /// Audio-thread state. Only the obstruction target is written by the host after playback starts.
-    sealed class Sample(float[] pcm, int rate, float obstruction) : ISampleStream
+    internal sealed class Sample(float[] pcm, int rate, float obstruction) : ISampleStream
     {
         public volatile float Obstruction = obstruction;
         float _mix = obstruction, _low, _lower;

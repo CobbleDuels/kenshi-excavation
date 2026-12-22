@@ -5,20 +5,34 @@ namespace Excavation;
 
 /// What keeps the cave from looking like a tunnel: stones, stalactites, roots and bones, picked by its seed.
 /// The shapes are the game's own; they are copied into one mesh per texture and side, because a loose mod mesh comes out untextured.
-public static class Decorations
+static class Decorations
 {
     public readonly record struct Part(Mesh Mesh, string Material, bool Inside);
 
     public const string Bones = "skeleton.dds|vurt_rib_n.dds", LooseBones = "BoneLoop_DIF_WHITE.dds|BoneLoop_NML.dds", Trees = "TreesAtlas01.dds|TreesAtlas01_N.dds|cutout",
         Concrete = "Concrete_Damaged_DIF.dds|Concrete_Damaged_NML.dds", Metal = "OutpostParts_Non-Concrete_DIF.dds|OutpostParts_Non-Concrete_NML.dds",
-        Roots = "RootCluster_DIF.dds|RootCluster_NML.dds|cutout";
+        Roots = "RootCluster_DIF.dds|RootCluster_NML.dds|cutout", Water = "mudpool_Liquid_DIF.dds|Water_TurbulentSmall.dds|water", Web = "web|web|web";
+
+    [Flags]
+    public enum Signs { None = 0, Webs = 1, Prey = 2, Skulls = 4 }
+
+    /// From the name shown for whoever lives there.
+    public static Signs Of(Cave c)
+    {
+        bool Has(params string[] words) => words.Any(w => c.Who.Contains(w, StringComparison.OrdinalIgnoreCase));
+        if (c.Who.Length == 0) return Signs.None;
+        if (Has("iron spider", "security", "robot")) return Signs.None;
+        if (Has("spider")) return Signs.Webs | Signs.Prey;
+        if (Has("cannibal", "fog", "deadhive", "reaver")) return Signs.Skulls | Signs.Prey;
+        return c.Animal || Has("fishm") ? Signs.Prey : Signs.None;
+    }
 
     static readonly string[] Stones = ["01", "04", "05", "06", "11", "12", "14", "big08", "big09", "big10", "big13"];
     static readonly string[] Pebbles = ["02", "03", "16", "17", "small18", "small19", "small20", "small21"];
     static readonly Dictionary<string, Mesh> Models = [];
 
     /// "dug" tells whether the player already opened space there, with that clearance: what stood there left with the rock.
-    public static Part[] From(Cave c, Func<float, float, float> terrain, string folder, string cliff, Func<Vector3, float, bool> dug)
+    public static Part[] From(Cave c, Func<float, float, float> terrain, string folder, string cliff, Func<Vector3, float, bool> dug, Mood mood, Signs signs, List<Vector3> glows)
     {
         var r = new Random(c.Seed * 31 + 7);
         var parts = new Dictionary<(string, bool), Mesh>();
@@ -33,6 +47,9 @@ public static class Decorations
         MouthRoots();
         Surroundings();
         if (c.Kind == CaveKind.Ruin) Debris();
+        Growth();
+        if (mood.Wet > 0.3f) Puddles();
+        Residents();
         return [.. parts.Where(p => !p.Value.Empty).Select(p => new Part(p.Value, p.Key.Item1, p.Key.Item2))];
 
         void Corridors()
@@ -187,6 +204,129 @@ public static class Decorations
             var bone = c.Mouth - forward * Between(10, 60) + side * ((r.Next(2) * 2 - 1) * Between(55, 85));
             Place(Model("foliage/rocks/ribcage.mesh"), Bones, false, At(bone, height(bone.X, bone.Y) + 4), Between(0.7f, 1.1f),
                 Quaternion.CreateFromAxisAngle(Vector3.UnitY, Between(0, MathF.Tau)));
+        }
+
+        /// What grows in caves of this region, in patches.
+        void Growth()
+        {
+            foreach (var plant in mood.Plants)
+            {
+                var model = Model(plant.Mesh);
+                var (min, max) = model.Bounds;
+                float largest = MathF.Max(max.X - min.X, MathF.Max(max.Y - min.Y, max.Z - min.Z));
+                foreach (var t in c.Segments)
+                {
+                    float length = Vector2.Distance(t.A, t.B), wide = (t.WidthA + t.WidthB) / 2;
+                    float expected = plant.Each * (length + 2 * wide) / 100;
+                    for (int i = (int)(expected + r.NextSingle()); i > 0; i--)
+                    {
+                        var p = Vector2.Lerp(t.A, t.B, r.NextSingle()) + Toward(Between(0, MathF.Tau)) * wide * MathF.Sqrt(r.NextSingle());
+                        if (plant.Light && r.NextSingle() > MathF.Exp(-Vector2.Distance(p, c.Mouth) / 260)) continue;
+                        for (int n = plant.Glows || plant.Spot != Mood.Spot.Floor ? r.Next(1, 3) : r.Next(2, 6); n > 0; n--) Grow(p + Toward(Between(0, MathF.Tau)) * Between(0, 26));
+                    }
+                }
+
+                void Grow(Vector2 p)
+                {
+                    if (c.Inward(p.X, p.Y) < plane + 10) return;
+                    float scale = Between(plant.Small, plant.Large) / largest, clearance = c.Clearance(p.X, p.Y);
+                    var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Between(0, MathF.Tau));
+                    if (plant.Spot == Mood.Spot.Ceiling)
+                    {
+                        if (clearance < 10 || c.CeilingAt(p.X, p.Y) is not { } ceiling || ceiling - c.FloorAt(p.X, p.Y) < 44 + (max.Y - min.Y) * scale) return;
+                        Place(model, plant.Material, true, At(p, ceiling + 2 - max.Y * scale), scale, turn);
+                        return;
+                    }
+                    if (plant.Spot == Mood.Spot.Wall)
+                    {
+                        var outward = Toward(Between(0, MathF.Tau));
+                        if (Wall(p, outward, 220) is not { } wall) return;
+                        p = wall - outward * 3;
+                        clearance = 3;
+                    }
+                    if (clearance < 2) return;
+                    var spot = At(p, c.FloorAt(p.X, p.Y) - min.Y * scale - 0.6f);
+                    Place(model, plant.Material, true, spot, scale, Align(c.FloorNormal(p.X, p.Y)) * turn);
+                    if (plant.Glows && !dug(spot + new Vector3(0, 6, 0), 6)) glows.Add(spot + new Vector3(0, max.Y * scale, 0));
+                }
+            }
+        }
+
+        /// Still water in the low spots: a level sheet, seen only where the floor is lower.
+        void Puddles()
+        {
+            const float step = 5;
+            foreach (var t in c.Segments)
+                for (int i = r.Next(0, 2 + (int)(2 * mood.Wet)); i > 0; i--)
+                {
+                    var p = Vector2.Lerp(t.A, t.B, r.NextSingle()) + Toward(Between(0, MathF.Tau)) * MathF.Min(t.WidthA, t.WidthB) * 0.6f * r.NextSingle();
+                    if (c.Clearance(p.X, p.Y) < 16 || c.Inward(p.X, p.Y) < plane + 20) continue;
+                    float reach = Between(14, 34), level = c.FloorAt(p.X, p.Y) + Between(0.5f, 0.9f), seed = Between(0, 900);
+                    if (dug(At(p, level + 6), reach)) continue;
+                    var sheet = new Mesh();
+                    for (float x = -reach; x < reach; x += step)
+                        for (float z = -reach; z < reach; z += step) sheet.Quad(Q(x, z), Q(x, z + step), Q(x + step, z + step), Q(x + step, z));
+                    MeshFor(Water, true).Append(sheet.Clip(m =>
+                    {
+                        var at = new Vector2(m.X + c.Origin.X, m.Z + c.Origin.Z);
+                        float edge = reach * (0.55f + 0.5f * Mood.Noise(new Vector3(at.X / 11, seed, at.Y / 11))) - Vector2.Distance(at, p);
+                        return MathF.Min(edge * 0.05f, MathF.Min(level + 0.15f - c.FloorAt(at.X, at.Y), c.Clearance(at.X, at.Y) * 0.05f));
+                    }), Matrix4x4.Identity);
+
+                    Mesh.Vertex Q(float x, float z) => new(new Vector3(p.X + x, level + 0.35f, p.Y + z) - c.Origin, Vector3.UnitY, Vector3.UnitX, new Vector2(x, z) / 60);
+                }
+        }
+
+        /// What tells who lives here before they are seen.
+        void Residents()
+        {
+            var home = c.Rooms.Zip(c.Radii).ToArray();
+            if (signs.HasFlag(Signs.Webs))
+                foreach (var t in c.Segments)
+                    for (int i = r.Next(3, 6) + (int)(t.WidthA / 22); i > 0; i--)
+                    {
+                        var p = Vector2.Lerp(t.A, t.B, r.NextSingle());
+                        var outward = Toward(Between(0, MathF.Tau));
+                        if (Wall(p, outward, 260) is not { } wall || c.Inward(wall.X, wall.Y) < plane + 20) continue;
+                        float size = Between(22, 48);
+                        Vector2 near = wall - outward * size * 0.8f, along = Turn(outward) * size * 0.6f;
+                        if (c.CeilingAt(near.X, near.Y) is not { } ceiling) continue;
+                        float foot = c.FloorAt(wall.X, wall.Y), top = MathF.Min(ceiling + 1, foot + 95);
+                        if (top - foot < 40 || dug(At(near, top - 12), 14)) continue;
+                        // From the wall to the ceiling, tilted, a little slack in the middle.
+                        Vector3 a = At(wall + outward * 3 + along, top - size * Between(0.8f, 1.2f)), b = At(wall + outward * 3 - along, top - size * Between(0.5f, 1)), d = At(near + along * 0.7f, top), e = At(near - along, top);
+                        var n = Vector3.Normalize(Vector3.Cross(b - a, d - a));
+                        var middle = (a + b + d + e) / 4 - new Vector3(0, size * 0.08f, 0);
+                        var web = MeshFor(Web, true);
+                        Vector3[] rim = [a, b, e, d];
+                        Vector2[] uv = [new(0, 0), new(1, 0), new(1, 1), new(0, 1)];
+                        for (int k = 0; k < 4; k++) web.Triangle(V(rim[k], uv[k]), V(rim[(k + 1) % 4], uv[(k + 1) % 4]), V(middle, new(0.5f, 0.5f)));
+
+                        Mesh.Vertex V(Vector3 at, Vector2 spot) => new(at - c.Origin, n, Vector3.UnitX, spot);
+                    }
+            if (signs.HasFlag(Signs.Prey))
+                foreach (var (room, radius) in home)
+                    for (int i = 1 + (int)(radius / 70); i > 0; i--)
+                    {
+                        var p = new Vector2(room.X, room.Z) + Toward(Between(0, MathF.Tau)) * Between(radius * 0.3f, radius * 0.8f);
+                        Bone("foliage/rocks/ribcage.mesh", Bones, p, 14, Between(0.25f, 0.55f), 8);
+                        for (int n = 9; n > 0; n--) Bone($"newland/Assets/Things/Foliage_BoneSET_{r.Next(1, 13):00}.mesh", LooseBones, p, 24, Between(0.6f, 1.2f), 1);
+                    }
+            if (signs.HasFlag(Signs.Skulls))
+            {
+                var skull = Model("newland/Assets/Things/Bleached_Skull01.mesh");
+                var (min, max) = skull.Bounds;
+                foreach (var (room, radius) in home)
+                {
+                    var p = new Vector2(room.X, room.Z) + Toward(Between(0, MathF.Tau)) * radius * 0.6f;
+                    for (int n = r.Next(6, 12); n > 0; n--)
+                    {
+                        var q = p + Toward(Between(0, MathF.Tau)) * Between(0, 16);
+                        float scale = Between(5, 8) / (max - min).Length();
+                        if (c.Clearance(q.X, q.Y) > 4) Place(skull, "Bleached_Skull01_DIF.dds|Bleached_Skull01_NML.dds", true, At(q, c.FloorAt(q.X, q.Y) - min.Y * scale), scale, RandomSpin());
+                    }
+                }
+            }
         }
 
         /// Concrete and metal from the old world, leaning on the walls of the hall.
