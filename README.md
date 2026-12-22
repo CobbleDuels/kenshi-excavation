@@ -27,7 +27,7 @@
 | <img src="docs/images/plan.jpg" alt="Blue preview of rooms and tunnels inside a cliff"> | <img src="docs/images/digging.jpg" alt="Four people digging a tunnel with pickaxes"> |
 | **Plan it.** A blue preview shows exactly what will be dug. Planning is free. | **Dig it.** Your people take the rock out one bite at a time. |
 | <img src="docs/images/camp.jpg" alt="A faction camp under a tent inside a cave"> | <img src="docs/images/bones.jpg" alt="A cave full of bones and fog"> |
-| **Find who lives there.** Animal dens, bandit hideouts, faction camps and ruins. | **Make it yours.** Clear a cave, build inside, and dig on from its walls. |
+| **Find who lives there.** Animal dens, bandit hideouts, faction camps and ruins. Each cave looks and sounds like its region: moss in the swamps, sand in the deserts, ash in the Ashlands. | **Make it yours.** Clear a cave, build inside, and dig on from its walls. |
 
 - **Build on several levels**, joined by stairs or ramps inside the rock.
 - **Live under the mountain.** It is dry, safe from acid rain and dust storms, and dark without lamps.
@@ -75,7 +75,7 @@ The in-game guide "How to dig a base" explains the rest.
 - On a server, everyone needs the same version of the mod.
 - A save made with a newer version loses its digs if you go back to an older one.
 - To remove the mod from a save, open digging mode, press `?` and use **Close all caves**, then save. Your own digs stay as they are.
-- Updates are paused until MeitouClient has official modding hooks. The mod is tested on 0.43.3. On newer versions some features may switch off.
+- The mod is tested on MeitouClient 0.44.0. On newer versions some features may switch off.
 
 ## Found a bug?
 
