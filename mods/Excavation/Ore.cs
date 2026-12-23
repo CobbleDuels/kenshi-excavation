@@ -64,6 +64,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
     readonly SortedDictionary<string, Messenger> _fleeing = new(StringComparer.Ordinal); // by the tag of the group
     readonly SortedSet<string> _witnesses = new(StringComparer.Ordinal); // tags of the groups that have been in there with the ore
     OreRocks? _published;
+    Cave[]? _caves; // the ones already looked at; the list is replaced when one opens or closes
 
     /// Place: where they are headed, empty while they are still near the cave, "?" when their faction has none. Until: when the trip ends anyway.
     readonly record struct Messenger(string Cave, string Place, double Until);
@@ -307,17 +308,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
     {
         if (world.SystemOf<DigWork>() is not { } work) return;
         Interlocked.Exchange(ref _simulated, Environment.TickCount64);
-        foreach (string gone in _rocks.Keys.Where(id => !IsVein(id) && !Array.Exists(work.Caves, c => c.Id == id)).ToArray()) Drop(world, gone);
-        foreach (var cave in work.Caves)
-        {
-            if (_rocks.ContainsKey(cave.Id) || AmountIn(cave) is not (> 0 and var amount)) continue;
-            // A save from before the ore may already have something built there: that cave goes without.
-            var at = cave.DeadEnd;
-            if (world.Buildings.All.Any(b => Vector3.Distance(b.Position, at) < Room + (Halls.SizeOf(b.Record) is { } f ? MathF.Max(f.Bounds.Max.Length(), f.Bounds.Min.Length()) : 0))) amount = 0;
-            var rock = new OreRock(cave.Id, at, (uint)cave.Seed % 628 / 100f, amount, [], KindIn(cave));
-            _rocks[cave.Id] = rock;
-            _published = null;
-        }
+        if (!ReferenceEquals(work.Caves, _caves)) LookAtCaves(world, _caves = work.Caves);
         if (world.Tick % 30 == 7) LookForVeins(world, work);
         if (world.Tick % 40 == 13 && world.SystemOf<PopulationSystem>()?.Data is { } data) GuardVeins(world, work, data);
         foreach (var rock in _rocks.Values.ToArray())
@@ -330,6 +321,23 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
             Forget(world, rock.Site);
         }
         Show(Snapshot().Rocks);
+    }
+
+    /// Every cave has its rock, or none, from the moment it is there.
+    void LookAtCaves(World world, Cave[] caves)
+    {
+        var open = caves.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (string gone in _rocks.Keys.Where(id => !IsVein(id) && !open.Contains(id)).ToArray()) Drop(world, gone);
+        foreach (var cave in caves)
+        {
+            if (_rocks.ContainsKey(cave.Id) || AmountIn(cave) is not (> 0 and var amount)) continue;
+            // A save from before the ore may already have something built there: that cave goes without.
+            var at = cave.DeadEnd;
+            if (world.Buildings.All.Any(b => Vector3.Distance(b.Position, at) < Room + (Halls.SizeOf(b.Record) is { } f ? MathF.Max(f.Bounds.Max.Length(), f.Bounds.Min.Length()) : 0))) amount = 0;
+            var rock = new OreRock(cave.Id, at, (uint)cave.Seed % 628 / 100f, amount, [], KindIn(cave));
+            _rocks[cave.Id] = rock;
+            _published = null;
+        }
     }
 
     /// A cave that closed takes its rock along, and everything known about it.
@@ -430,6 +438,6 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
             _fromOldSave = !r.ReadBoolean();
             for (int n = r.ReadInt32(); n > 0; n--) _searched.Add(r.ReadString());
         }
-        _published = null;
+        (_published, _caves) = (null, null);
     }
 }

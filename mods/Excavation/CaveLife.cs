@@ -90,7 +90,8 @@ static class CaveLife
         if (c.ClearedAt < 0) c.ClearedAt = world.GameHours;
         if (days <= 0) return;
         var r = new Random(unchecked(c.Seed * 31 + c.Waves * 7919));
-        bool coveted = rich && Residents.Coveting(world, data, c, c.Owner).Count > 0; // those who know of the ore don't let the cave be: they come in half the time
+        string[] wanting = rich ? [.. Residents.Coveting(world, data, c, c.Owner).Keys.Order(StringComparer.Ordinal)] : [];
+        bool coveted = wanting.Length > 0; // those who know of the ore don't let the cave be: they come in half the time
         if (world.GameHours - c.ClearedAt < days * (occupied ? 72 : 24) * (0.6 + r.NextDouble()) * (coveted ? 0.5 : 1)) return;
         if (occupied && !inside && !near && c.Owner < 0)
         {
@@ -117,8 +118,9 @@ static class CaveLife
             (c.ClearedAt, c.Waves) = (world.GameHours, c.Waves + 1);
             return;
         }
-        Vector2? fromOutside = claimed || near || inside ? PointOutside(world, c.Mouth, c.Forward, people, r, coveted ? Residents.CameFrom(world, data, c) : null) : null;
-        if ((claimed || near || inside) && fromOutside is null || !Residents.Settle(world, c, mod, new(fromOutside, c.Owner, c.Barred(world)))) return;
+        string? forTheOre = coveted ? wanting[r.Next(wanting.Length)] : null; // chosen here: they come from the side where they heard of it
+        Vector2? fromOutside = claimed || near || inside ? PointOutside(world, c.Mouth, c.Forward, people, r, forTheOre is null ? null : Residents.CameFrom(world, data, c, forTheOre)) : null;
+        if ((claimed || near || inside) && fromOutside is null || !Residents.Settle(world, c, mod, new(fromOutside, c.Owner, c.Barred(world), forTheOre))) return;
         (c.ClearedAt, c.Waves, c.EmptyChecks) = (world.GameHours, c.Waves + 1, 0);
         if (c.Groups.Count == 0) return;
         bool forOre = rich && Platoon(world, c.Groups[^1], mod) is { } arrived && ore!.Coveting(c.Id).ContainsKey(data.FactionId(arrived.Faction) ?? "");

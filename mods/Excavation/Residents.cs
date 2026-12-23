@@ -90,9 +90,9 @@ static class Residents
 
     readonly record struct Crew(string Model, string Faction, int Weight = 1);
 
-    /// Who comes to take an empty cave. FromOutside: appears there and walks in; without it they are already inside. Owner: the player faction that holds it, or -1.
+    /// Who comes to take an empty cave. FromOutside: appears there and walks in; without it they are already inside. Owner: the player faction that holds it, or -1. ForOre: the faction that comes for the ore.
     /// Barred: a locked gate at the mouth, which turns animals away.
-    public readonly record struct Wave(Vector2? FromOutside, int Owner, bool Barred = false);
+    public readonly record struct Wave(Vector2? FromOutside, int Owner, bool Barred = false, string? ForOre = null);
 
     /// What to call a group: the faction, or the name of the animal.
     public static (string Name, bool Animal) Name(PopulationData data, string model, int faction)
@@ -120,13 +120,10 @@ static class Residents
         return all.Where(f => f.Value.From <= world.GameHours && data.FactionIndex(f.Key) is >= 0 and var i && !residents.Contains(i) && (owner < 0 || !data.Relations.IsTacticalAlly(i, owner))).ToDictionary(f => f.Key, f => f.Value.Squad);
     }
 
-    /// The place where those who come for the ore heard of it.
-    public static Vector2? CameFrom(World world, PopulationData data, Cave cave)
-    {
-        var now = Coveting(world, data, cave, cave.Owner);
-        return world.SystemOf<Ore>()?.Coveting(cave.Id).Where(f => now.ContainsKey(f.Key)).Select(f => data.Sites.FirstOrDefault(s => s.InstanceId == f.Value.Place))
-            .FirstOrDefault(s => s is not null) is { } site ? new(site.Position.X, site.Position.Z) : null;
-    }
+    /// The place where a faction heard of the ore.
+    public static Vector2? CameFrom(World world, PopulationData data, Cave cave, string faction) =>
+        world.SystemOf<Ore>()?.Coveting(cave.Id).TryGetValue(faction, out var told) == true && data.Sites.FirstOrDefault(s => s.InstanceId == told.Place) is { } site
+            ? new(site.Position.X, site.Position.Z) : null;
 
     /// Bandits don't say thanks for a cleared cave.
     public static bool PrefersTown(string faction) => Towns.Contains(faction);
@@ -352,6 +349,7 @@ static class Residents
             // Whoever knows of the ore comes for it before anyone else.
             if (Coveting(world, data, cave, incoming.Owner) is { Count: > 0 } coveting)
             {
+                if (incoming.ForOre is { } chosen && coveting.TryGetValue(chosen, out var squad)) coveting = new() { [chosen] = squad };
                 people.RemoveAll(t => !coveting.ContainsKey(t.Faction));
                 people.AddRange(coveting.Where(f => !people.Exists(t => t.Faction == f.Key)).Select(f => new Crew(f.Value, f.Key)));
                 beasts.Clear();

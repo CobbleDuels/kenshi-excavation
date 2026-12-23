@@ -38,6 +38,7 @@ static class TownLife
     internal static void CheckVendors(World world, Cave[] caves, string mod)
     {
         if (world.SystemOf<TradeSystem>() is not { } trade) return;
+        var locks = world.SystemOf<LockSystem>();
         foreach (var cave in caves)
         {
             if (!cave.IndoorTown || cave.Groups.Count == 0) continue;
@@ -61,7 +62,8 @@ static class TownLife
                 // Keep vanilla's replaced-vendor check in sync with this mod-owned post. The town
                 // post already handles respawning, so the vanilla vendor watcher skips its shop.
                 squad.ShopOwner = mod;
-                bool hasHome = cave.IsTown && squad.HomeBuilding?.Key == house
+                bool closed = locks?.IsHouseLocked(world, house) == true; // not even through the door to somebody who leans on it from outside
+                bool hasHome = cave.IsTown && !closed && squad.HomeBuilding?.Key == house
                     && world.Buildings.Find(house) is { Complete: true, Destroyed: false };
                 foreach (var id in squad.Members)
                     if (world.Characters.TryResolveNext(id, out int slot) && world.Characters.Cold(slot) is { IsPlayer: false } cold)
