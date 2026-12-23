@@ -191,7 +191,8 @@ static class Residents
         bool SettleTown()
         {
             if ((cave.Town ??= TownPlan.Fit(cave)) is not { } town) return false;
-            int owner = data.FactionIndex(TownFaction);
+            int owner = data.FactionIndex(town.Identity?.Faction ?? TownFaction);
+            if (owner < 0 || data.IsPlayerFaction(world, owner)) return false;
             if (cave.Furniture.Count == 0)
             {
                 var plans = town.Lots.Select(lot => digs.Data(lot.Record)).ToArray();
@@ -506,6 +507,19 @@ static class Residents
             .Select(crew => (Faction: data.FactionIndex(crew.Faction), crew.Model))
             .Where(crew => !data.Relations.IsTacticalAlly(crew.Faction, owner))
             .Distinct().OrderBy(crew => crew.Faction).ThenBy(crew => crew.Model, StringComparer.Ordinal)];
+    }
+
+    internal static (TownCrew[] Raiders, TownCrew[] Animals) TownWildlife(PopulationData data, Vector2 point)
+    {
+        var (beasts, people, _) = OfRegion(data, point);
+        return (Crews(people.Where(c => IsBandit(data, c.Faction) ||
+            data.Db.Find(c.Model) is { } model && SquadTemplate.From(model).AiPackages.Any(p =>
+                data.Ai.Package(p.Id) is { } a && PackageClasses.Of(a.Signal) is PackageClass.PassingAssault or PackageClass.CannibalsAtHome))),
+            Crews(beasts));
+
+        static TownCrew[] Crews(IEnumerable<Crew> crews) => [.. crews.OrderByDescending(c => c.Weight)
+            .ThenBy(c => c.Faction, StringComparer.Ordinal).ThenBy(c => c.Model, StringComparer.Ordinal)
+            .Select(c => new TownCrew(c.Faction, c.Model)).Distinct().Take(64)];
     }
 
     /// The animals, the armed groups and the camp furniture of the region, taken from the game's data.

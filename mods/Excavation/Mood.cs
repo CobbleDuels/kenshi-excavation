@@ -93,8 +93,10 @@ sealed record Mood(string Name)
             group = map.GroupOf(cx, cz);
         }
         int kind = group < 0 || _find is null ? 4 : _find(_regions!.Groups[group].Id);
-        return All.GetValueOrDefault((Meitou.Data.World.Ambience)kind) ?? All[Meitou.Data.World.Ambience.Desert];
+        return For(kind);
     }
+
+    internal static Mood For(int ambience) => All.GetValueOrDefault((Meitou.Data.World.Ambience)ambience) ?? All[Meitou.Data.World.Ambience.Desert];
 
     /// Smooth random values from 0 to 1, the same on every machine.
     public static float Noise(Vector3 p)

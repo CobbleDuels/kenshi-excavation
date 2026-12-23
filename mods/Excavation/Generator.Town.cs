@@ -5,10 +5,19 @@ namespace Excavation;
 
 public sealed partial class Generator
 {
-    const int TownAttempts = 4, TownSegments = 96, TownWorkPerTick = 24;
+    const int TownAttempts = 4, TownSegments = 89, TownWorkPerTick = 24;
     const float TownFall = 0.45f, LevelGap = 16, Rock = 22, Overhang = 22;
     IEnumerator<int>? _townLayout;
     Cave? _finishedTown;
+    internal Func<Vector2, TownRegion>? Region { get; init; }
+    TownRegion? _townRegion;
+
+    internal static int TownChambers(int seed)
+    {
+        var draw = new Random(unchecked(seed * 761 + 37));
+        int size = draw.Next(100);
+        return size < 62 ? draw.Next(2, 4) : size < 92 ? draw.Next(4, 7) : 7;
+    }
 
     // Each step works on one row of terrain or one short stretch of passage.
     // The fixed allowance keeps search independent of the machine and the server load.
@@ -20,8 +29,12 @@ public sealed partial class Generator
         {
             if (_townLayout is null)
             {
-                if (_tried == TownAttempts) return true;
-                _townLayout = TownLayout(id, _tried++).GetEnumerator();
+                int wanted = TownChambers(seed);
+                int tier = _tried / TownAttempts;
+                int size = wanted == 7 && tier > 0 ? tier == 1 ? 5 : 3 : tier > 0 ? 3 : wanted;
+                if (tier > (wanted == 7 ? 2 : wanted >= 4 ? 1 : 0)) return true;
+                int attempt = _tried++ % TownAttempts;
+                _townLayout = TownLayout(id, size == 3 && attempt >= 2 ? 2 : size, attempt).GetEnumerator();
             }
             if (_townLayout.MoveNext())
             {
@@ -39,7 +52,7 @@ public sealed partial class Generator
         return false;
     }
 
-    IEnumerable<int> TownLayout(string id, int attempt)
+    IEnumerable<int> TownLayout(string id, int wanted, int attempt)
     {
         _segments.Clear();
         var side = new Vector2(-_forward.Y, _forward.X);
@@ -51,13 +64,15 @@ public sealed partial class Generator
         int mouthPieces = _segments.Count;
 
         float relief = height(_inside.X, _inside.Y);
-        float crown = 1.55f * TownPlan.SquareHeight + Rock + 27;
-        float run = Math.Clamp((_depth - relief + crown) / 0.4f + 90, 270, 740) + attempt * 75;
+        float squareHeight = wanted <= 3 ? 91 : TownPlan.SquareHeight;
+        float crown = 1.55f * squareHeight + Rock + 27;
+        float search = wanted <= 3 ? 485 : wanted == 7 ? 740 : 620;
+        float run = Math.Clamp((_depth - relief + crown) / 0.4f + 90, 235, search) + attempt * 55;
         var rooms = new List<Segment>(7);
         var centers = new List<Vector2>(7);
         var entries = new List<Vector2>(7);
         var exits = new List<Vector2>(7);
-        int wanted = 4 + (int)((uint)seed % 4);
+        int spine = Math.Min(wanted, 4);
         float hand = (seed & 1) == 0 ? -1 : 1;
 
         for (int i = 0; i < wanted; i++)
@@ -74,6 +89,7 @@ public sealed partial class Generator
                 _ => centers[parent] + axis * Between(-38, 38) + side * (hand * Between(468, 498)),
             };
             var form = TownPlan.Form(i, center, axis, seed);
+            if (i == 0) form = form with { HeightA = squareHeight, HeightB = squareHeight };
             var room = form with { FloorA = _depth, FloorB = _depth };
             float reach = RoomReach(room);
             if (rooms.Any(other => Separation(room, other) < reach + RoomReach(other) + 32))
@@ -112,7 +128,7 @@ public sealed partial class Generator
 
         // Lower an isolated high chamber when its neighbors cannot reach it.
         for (int pass = 0; pass < 5; pass++)
-            for (int to = 1; to < 4; to++)
+            for (int to = 1; to < spine; to++)
             {
                 int from = to - 1;
                 float reach = (Vector2.Distance(exits[from], entries[to]) - 88) * TownFall - 2;
@@ -125,13 +141,13 @@ public sealed partial class Generator
             if (Level(i) > lastLevel - LevelGap) Lower(i, lastLevel - LevelGap);
             lastLevel = Level(i);
         }
-        if (rooms.Take(4).Any(t => t.FloorA < MinFloor)) yield break;
+        if (rooms.Take(spine).Any(t => t.FloorA < MinFloor)) yield break;
 
         // The main route is always a tree. The side rooms leave from the bank without buildings.
         var accepted = new bool[rooms.Count];
-        Array.Fill(accepted, true, 0, 4);
+        Array.Fill(accepted, true, 0, spine);
         var ranges = new List<(int From, int To, int Start, int End)>();
-        for (int to = 0; to < 4; to++)
+        for (int to = 0; to < spine; to++)
         {
             int from = to - 1, start = _segments.Count;
             var a = from < 0 ? _inside : exits[from];
@@ -183,19 +199,18 @@ public sealed partial class Generator
             loops++;
         }
 
+        if (wanted == 7 && (rooms.Count < 7 || accepted.Any(ok => !ok))) yield break;
         for (int i = 0; i < rooms.Count; i++)
             if (accepted[i]) _segments.Add(rooms[i]);
+        if (_segments.Count > TownSegments) yield break;
         var cave = new Cave(id, seed, [.. _segments], _mouth, _forward, _setback) { Kind = CaveKind.Town, IndoorTown = true };
         while (!Halls.TownAssets.IsCompleted)
             yield return TownWorkPerTick;
-        if (!Halls.TownAssets.IsCompletedSuccessfully || (cave.Town = TownPlan.Fit(cave)) is not { } town) yield break;
-        yield return 1;
-        foreach (var lot in town.Lots)
-            foreach (bool free in TownPlan.LotRows(cave, lot))
-            {
-                if (!free) yield break;
-                yield return 1;
-            }
+        if (!Halls.TownAssets.IsCompletedSuccessfully) yield break;
+        _townRegion ??= Region?.Invoke(_mouth) ?? TownRegion.Default;
+        foreach (int work in TownPlan.FitRegional(cave, _townRegion, TownChambers(seed)))
+            yield return work;
+        if (cave.Town is null) yield break;
         foreach (int row in cave.PrepareTownTrench())
             yield return 2;
         _finishedTown = cave;
@@ -226,7 +241,7 @@ public sealed partial class Generator
                 float u = Math.Clamp((t * length - before) / slopeLength, 0, 1);
                 float next = float.Lerp(fa, fb, u), wide = j == steps ? 44 : Between(39, 49), tall = j == steps ? 39 : Between(33, 43);
                 var part = new Segment(p, q, y, next, w, wide, h, tall);
-                for (int room = 0; room < (from >= 4 || to >= 4 ? rooms.Count : 4); room++)
+                for (int room = 0; room < (from >= 4 || to >= 4 ? rooms.Count : spine); room++)
                     if (room != from && room != to && Separation(part, rooms[room]) < RoomReach(rooms[room]) + 45) return null;
                 foreach (var range in ranges)
                 {

@@ -39,10 +39,12 @@ static class TownFurnishing
                     break;
         }
 
-        foreach (var room in town.Chambers)
+        for (int i = 0; i < town.Chambers.Length; i++)
         {
+            var room = town.Chambers[i];
             var center = TownPlan.Street(room);
-            int kind = room.WidthA == TownPlan.SquareWidth ? 0 : room.WidthA >= 100 ? (room == town.Chambers[1] ? 1 : 2)
+            int kind = town.Identity is { } identity ? identity.RoomUses[i]
+                : room.WidthA == TownPlan.SquareWidth ? 0 : room.WidthA >= 100 ? (room == town.Chambers[1] ? 1 : 2)
                 : (int)(room.WidthA - TownPlan.ChamberWidth);
             if (kind == 0)
             {
