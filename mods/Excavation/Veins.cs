@@ -20,6 +20,8 @@ sealed partial class Ore
     const float Narrow = 60, FromWall = 26, FromDoor = 70; // half width a room needs at that spot; how far the rock stands from the wall and from a way in
 
     readonly SortedDictionary<string, int> _covered = new(StringComparer.Ordinal); // vein -> what was left when its room was filled in
+    readonly SortedSet<string> _searched = new(StringComparer.Ordinal); // the rooms already looked at: a vein shows when the digging ends or never
+    bool _fromOldSave = true; // until this world tells otherwise: rooms from before the veins stay as they are
 
     static bool IsVein(string id) => id.StartsWith(Vein, StringComparison.Ordinal);
 
@@ -46,8 +48,12 @@ sealed partial class Ore
             _covered[rock.Cave] = Math.Max(rock.Left, 0);
             Drop(world, rock.Cave);
         }
+        _searched.RemoveWhere(id => !Array.Exists(rooms, d => d.Id == id));
+        if (_fromOldSave) _searched.UnionWith(rooms.Select(d => d.Id));
+        _fromOldSave = false;
         foreach (var room in rooms)
         {
+            if (!_searched.Add(room.Id)) continue;
             Vector2 middle = room.Plan.ToMap(new((room.Plan.Shape.Start + room.Plan.Shape.End) / 2, 0));
             float reach = room.Plan.Shape.Reach;
             for (int row = (int)MathF.Floor((middle.Y - reach) / Cell); row <= (int)MathF.Floor((middle.Y + reach) / Cell); row++)

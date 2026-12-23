@@ -377,6 +377,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         foreach (string tag in _witnesses) h.Add(Rng.StableHash(tag));
         foreach (var (vein, left) in _covered) { h.Add(Rng.StableHash(vein)); h.Add(left); }
         foreach (var (vein, raid) in _raids) { h.Add(Rng.StableHash(vein)); h.Add((float)raid.Next); h.Add((float)raid.Until); h.Add(raid.Count); }
+        foreach (string room in _searched) h.Add(Rng.StableHash(room));
     }
 
     public void Write(Stream s)
@@ -401,6 +402,9 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         foreach (var (vein, left) in _covered) { w.Write(vein); w.Write(left); }
         w.Write(_raids.Count);
         foreach (var (vein, raid) in _raids) { w.Write(vein); w.Write(raid.Next); w.Write(raid.Until); w.Write(raid.Count); }
+        w.Write(!_fromOldSave);
+        w.Write(_searched.Count);
+        foreach (string room in _searched) w.Write(room);
         w.Flush();
     }
 
@@ -423,6 +427,8 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         {
             for (int n = r.ReadInt32(); n > 0; n--) _covered.Add(r.ReadString(), r.ReadInt32());
             for (int n = r.ReadInt32(); n > 0; n--) _raids.Add(r.ReadString(), new(r.ReadDouble(), r.ReadDouble(), r.ReadInt32()));
+            _fromOldSave = !r.ReadBoolean();
+            for (int n = r.ReadInt32(); n > 0; n--) _searched.Add(r.ReadString());
         }
         _published = null;
     }
