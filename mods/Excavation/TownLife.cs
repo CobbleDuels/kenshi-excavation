@@ -204,7 +204,14 @@ static class TownLife
                 var lot = town.Lots[i];
                 if (post.Use is TownUse.Shop or TownUse.Bar)
                 {
-                    if (ShopCounter(world, cave, lot, i, faction) is not { } counter) continue;
+                    if (ShopCounter(world, cave, lot, i, faction) is not { } counter)
+                    {
+                        // No room for a counter in this house: its keeper trades at the door. These goods need no shop around them.
+                        if (i < cave.Furniture.Count && world.Buildings.Find(cave.Furniture[i]) is { Complete: true, Destroyed: false } full
+                            && NavigationSync.BuildingReady(full.Id, full.Position))
+                            yield return new($"stall-{i}", Residents.TownShop, Role.Vendor, 1, lot.Front + lot.Facing * 16, i);
+                        continue;
+                    }
                     bool bar = post.Use == TownUse.Bar;
                     UpdateShopDoor(world, cave.Furniture[i], faction, bar);
                     yield return new(bar ? "bar" : $"shop-{i}", post.Template, Role.Vendor, 1,
@@ -276,9 +283,16 @@ static class TownLife
         return true;
     }
 
-    static Vector3? ShopFloor(World world, BuildSite house, Vector2 point) =>
-        world.Walkability.FloorNear(point.X, point.Y, house.Position.Y + 4, 11) is { } floor
-        && Vector2.DistanceSquared(Map(floor), point) < 1 && world.Walkability.InteriorNear(floor, 2) == house.Id ? floor : null;
+    static bool Outdoors(Post post) => post.Name.StartsWith("stall-", StringComparison.Ordinal);
+
+    /// The lowest floor of the house at that point. Houses on stilts have it well above the ground.
+    static Vector3? ShopFloor(World world, BuildSite house, Vector2 point)
+    {
+        for (float lift = 4; lift <= 48; lift += 11)
+            if (world.Walkability.FloorNear(point.X, point.Y, house.Position.Y + lift, 11) is { } floor
+                && Vector2.DistanceSquared(Map(floor), point) < 1 && world.Walkability.InteriorNear(floor, 2) == house.Id) return floor;
+        return null;
+    }
 
     static void UpdateShopDoor(World world, string house, int faction, bool bar)
     {
@@ -335,7 +349,7 @@ static class TownLife
     {
         if (world.Squads.Find(platoon.SquadId) is not { } squad) return;
         Vector3? shopGoal = null;
-        if (cave.IndoorTown && post.Role == Role.Vendor && world.Buildings.Find(cave.Furniture[post.Lot]) is { } house)
+        if (cave.IndoorTown && post.Role == Role.Vendor && !Outdoors(post) && world.Buildings.Find(cave.Furniture[post.Lot]) is { } house)
         {
             shopGoal = ShopFloor(world, house, post.At);
             // The cave saves the lot's construction ID, even when the population loader cannot resolve a mod-built home in the origin town.
@@ -382,7 +396,7 @@ static class TownLife
                     to = lot.Front + lot.Facing * 54 - town.Axis * 24;
             }
             if (post.Role == Role.Guard && id != squad.Leader) to += new Vector2(-cave.Forward.Y, cave.Forward.X) * 23;
-            bool indoorVendor = cave.IndoorTown && post.Role == Role.Vendor;
+            bool indoorVendor = cave.IndoorTown && post.Role == Role.Vendor && !Outdoors(post);
             if ((indoorVendor ? shopGoal : Floor(world, cave, to)) is { } goal
                 && (Vector3.DistanceSquared(at, goal) > (post.Role == Role.Vendor ? 9 * 9 : 16 * 16)
                     || indoorVendor && world.Walkability.InteriorNear(at, 2) != squad.HomeBuilding?.Key))
@@ -583,7 +597,7 @@ static class TownLife
 
     static Vector3? IndoorSpawn(World world, Cave cave, TownPlan town, Post post, (int Faction, Vector3 At)[] players, Eye[] eyes)
     {
-        if (town.Identity is not null && post.Role == Role.Vendor)
+        if (town.Identity is not null && post.Role == Role.Vendor && !Outdoors(post))
         {
             return world.Buildings.Find(cave.Furniture[post.Lot]) is { } house && ShopFloor(world, house, post.At) is { } inside
                 && Hidden(world, cave, inside, players, eyes, false) ? inside : null;

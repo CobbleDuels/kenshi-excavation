@@ -11,6 +11,7 @@ static class TownLight
     sealed record Room(Vector2 At, float Reach, float Top);
     static readonly Dictionary<string, Room[]> Known = new(StringComparer.Ordinal);
     static string _shown = "";
+    static float? _level;
 
     public static void Reset() { Known.Clear(); _shown = ""; }
 
@@ -35,6 +36,9 @@ static class TownLight
         if (shown != _shown)
         {
             _shown = shown;
+            _level ??= light.Get("level") ?? 0.55f;
+            // Wet and dark ground gives little of the light back.
+            light.Set("level", _level.Value * (1 + 1.6f * CaveView.MoodOf(town).Wet));
             light.Set("mouthX", town.Mouth.X);
             light.Set("mouthZ", town.Mouth.Y);
             for (int i = 0; i < Places; i++)
