@@ -39,6 +39,17 @@ sealed class Fused
             Vector2 a = hull[i], b = hull[(i + 1) % hull.Length];
             turn += a.X * b.Y - a.Y * b.X;
         }
+        // A torch post is a point or a line on the ground: nothing is inside it, and what counts is how far it is.
+        if (MathF.Abs(turn) < 1)
+        {
+            float gap = float.MaxValue;
+            for (int i = 0; i < hull.Length; i++)
+            {
+                Vector2 a = hull[i], side = hull[(i + 1) % hull.Length] - a;
+                gap = MathF.Min(gap, Vector2.Distance(p, a + side * Math.Clamp(Vector2.Dot(p - a, side) / MathF.Max(side.LengthSquared(), 1e-6f), 0, 1)));
+            }
+            return -gap;
+        }
         for (int i = 0; i < hull.Length; i++)
         {
             Vector2 a = hull[i], along = hull[(i + 1) % hull.Length] - a;
@@ -113,6 +124,14 @@ sealed class Fused
     /// Does it stand across this mouth? Gates of old versions stand a bit further in.
     internal static bool Across(Vector2[] hull, (Vector2 Point, Vector2 Forward) mouth)
     {
+        // Its middle is close to the mouth it closes: a long gate reaches the mouth of another cave across a narrow valley.
+        float near = float.MaxValue, far = float.MinValue;
+        foreach (var p in hull)
+        {
+            float along = Vector2.Dot(p - mouth.Point, mouth.Forward);
+            (near, far) = (MathF.Min(near, along), MathF.Max(far, along));
+        }
+        if ((near + far) / 2 is < Sunk - 60 or > 12 + 60) return false;
         for (float d = Sunk; d <= 12; d += 6)
             if (InPlan(hull, mouth.Point + mouth.Forward * d)) return true;
         return false;
@@ -165,9 +184,10 @@ sealed class Fused
                     float open = MathF.Max(0, aside - MathF.Max(half, WayHalf) - MathF.Max(0, along - end) * WayFlare);
                     then = MathF.Min(now, b.Position.Y + MathF.Max(0, along - end) * WaySlope + open * WaySides + (open > 12 ? 5 * Rough(at.X, at.Y) : 0));
                 }
-                else if (!busy(at) && !(along < Sunk + 9 && cave.InPlan(at.X, at.Y)))
+                else if (!busy(at) && !(along < Sunk + 9 && cave.InPlan(at.X, at.Y)) && !Array.Exists(caves, c => c != cave && Way(c, at)))
                 {
-                    if (along > Sunk - 60 && beside is > -9 and < 170) then = b.Position.Y + size.YMax * 0.72f - beside * 0.7f - MathF.Max(0, -along - 60) * 0.6f + 7 * Rough(at.X, at.Y);
+                    // It goes on down until it meets the ground, however far that falls away.
+                    if (beside > -9) then = b.Position.Y + size.YMax * 0.72f - beside * 0.7f - MathF.Max(0, beside - 90) * 0.6f - MathF.Max(0, -along - 60) * 1.1f + 7 * Rough(at.X, at.Y);
                     // The hollow the cave had worn at its mouth closes up to the mountain that was there.
                     then = then > now || cave.Hollow(at.X, at.Y) ? MathF.Max(MathF.Max(now, then), mountain(at.X, at.Y)) : now;
                 }
@@ -176,6 +196,9 @@ sealed class Fused
             }
             return Array.Exists(changed, c => c) ? (new TerrainPatch(WayPrefix + b.Id, column, row, columns, rows, samples, changed), middle + outward * (end + 40)) : null;
         }
+
+        // Another cave, or the way to its mouth.
+        static bool Way(Cave c, Vector2 at) => c.InPlan(at.X, at.Y) || at - c.Wall.Point is var off && -Vector2.Dot(off, c.Forward) is > -20 and < 160 && MathF.Abs(off.X * c.Forward.Y - off.Y * c.Forward.X) < 70;
 
         (TerrainPatch, Vector2)? Flanks()
         {
