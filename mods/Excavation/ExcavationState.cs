@@ -84,7 +84,7 @@ public sealed partial class DigWork
         bool cavesChanged = !ReferenceEquals(_publishedCaves, Caves);
         if (_layouts is not { } old || cavesChanged || !digs.SequenceEqual(old.Digs))
         {
-            var caves = cavesChanged ? Caves.Select(c => new Cave(c.Id, c.Seed, c.Segments, c.Mouth, c.Forward, c.Setback) { Kind = c.Kind, IndoorTown = c.IndoorTown, Town = c.Town }).ToArray() : _layouts?.Caves ?? [];
+            var caves = cavesChanged ? Caves.Select(c => new Cave(c.Id, c.Seed, c.Kept, c.Mouth, c.Forward, c.Setback) { Kind = c.Kind, IndoorTown = c.IndoorTown, Town = c.Town }).ToArray() : _layouts?.Caves ?? [];
             _layouts = new(digs, caves);
             _publishedCaves = Caves;
         }

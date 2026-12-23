@@ -23,14 +23,16 @@ static class TownLight
         _shown = null;
     }
 
+    static float Away(Cave town, Vector2 eye) => MathF.Min(Vector2.Distance(eye, town.Mouth), town.Colossal is { } hall ? MathF.Max(0, -hall.Outline(eye)) : float.MaxValue);
+
     public static void Frame(ModContext c, IReadOnlyList<Cave> caves, Vector3 camera)
     {
         if (c.Lighting is not { } light) return;
         var eye = new Vector2(camera.X, camera.Z);
         Cave? town = null;
-        float best = Near * Near;
+        float best = Near;
         foreach (var cave in caves)
-            if (cave.IndoorTown && Vector2.DistanceSquared(eye, cave.Mouth) is var d && d < best) (town, best) = (cave, d);
+            if (cave.IndoorTown && Away(cave, eye) is var d && d < best) (town, best) = (cave, d);
         if (town is null)
         {
             Hide(c);
@@ -80,7 +82,14 @@ static class TownLight
     {
         var centers = town.Rooms;
         var radii = town.Radii;
-        return [.. centers.Select((p, i) =>
+        if (town.Colossal is not { } hall) return Around();
+        // The hall has circles of its own; two more follow the tunnel that leads to it.
+        Vector2 from = town.Mouth + town.Forward * (town.Setback + 60), way = hall.Door - from;
+        centers = [.. new[] { 0.45f, 0.82f }.Select(t => from + way * t).Select(p => new Vector3(p.X, town.FloorAt(p.X, p.Y), p.Y))];
+        radii = [40, 40];
+        return [.. hall.Shade().Select(l => new Room(l.At, l.Reach, l.Top)), .. Around()];
+
+        Room[] Around() => [.. centers.Select((p, i) =>
         {
             float ceiling = town.Ceiling(p.X, p.Z) + 8, reach = radii[i] + 40, top = ceiling;
             for (float r = radii[i] + 40; r <= radii[i] + 340; r += 30)

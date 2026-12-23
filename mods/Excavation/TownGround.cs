@@ -1,6 +1,7 @@
 using System.Numerics;
 using Meitou.Modding;
 using Meitou.Simulation;
+using Meitou.Simulation.Construction;
 
 namespace Excavation;
 
@@ -19,7 +20,7 @@ static class TownGround
         {
             if (layout() is not { } now || activity() is not { } people) return null;
             foreach (var cave in now.Caves)
-                if (cave.Kind == CaveKind.Town && Within(cave, ask.Position) && people.Residents.ContainsValue(cave.Id))
+                if (cave.Kind == CaveKind.Town && Within(cave, ask.Position) && people.Residents.Values.Contains(cave.Id))
                     return "The people of this town do not let anybody build here";
             return null;
         },

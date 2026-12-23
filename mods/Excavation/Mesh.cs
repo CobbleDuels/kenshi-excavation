@@ -93,6 +93,20 @@ public sealed class Mesh
                 Vector3.Normalize(Vector3.TransformNormal(p.Tangent, place)), p.Uv * uv));
     }
 
+    /// Pieces of about this size in plan, so that what is out of sight is not drawn.
+    internal IEnumerable<Mesh> Split(float size)
+    {
+        var pieces = new Dictionary<(int, int), Mesh>();
+        for (int i = 0; i < _vertices.Count; i += 3)
+        {
+            var middle = (_vertices[i].P + _vertices[i + 1].P + _vertices[i + 2].P) / 3;
+            var key = ((int)MathF.Floor(middle.X / size), (int)MathF.Floor(middle.Z / size));
+            if (!pieces.TryGetValue(key, out var piece)) pieces[key] = piece = new();
+            piece._vertices.AddRange([_vertices[i], _vertices[i + 1], _vertices[i + 2]]);
+        }
+        return pieces.Values;
+    }
+
     public void Move(Func<Vector3, Vector3> to)
     {
         for (int i = 0; i < _vertices.Count; i++) _vertices[i] = _vertices[i] with { P = to(_vertices[i].P) };

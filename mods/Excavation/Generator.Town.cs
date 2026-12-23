@@ -55,6 +55,12 @@ public sealed partial class Generator
 
     IEnumerable<int> TownLayout(string id, int wanted, int attempt)
     {
+        if (attempt == 0 && ColossalHall.Chosen(seed))
+        {
+            foreach (int work in ColossalLayout(id)) yield return work;
+            _tried = TownAttempts * 3; // a hall or nothing: most places are too low for one
+            yield break;
+        }
         _segments.Clear();
         var side = new Vector2(-_forward.Y, _forward.X);
         var axis = Vector2.Normalize(_forward + side * Between(-0.13f, 0.13f));

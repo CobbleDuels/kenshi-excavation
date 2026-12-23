@@ -84,6 +84,7 @@ sealed class Scatterer(ModTerrain terrain)
         if (s.Candidate is { } place && !place.Advance($"{DigWork.CavePrefix}{s.Seed}", out cave)) return null;
         s.Candidate = null;
         if (cave is { } built && IsLarge(built.Kind) && NearLarge(caves, built.Mouth)) cave = null;
+        if (cave is not null && UnderTown(data, cave)) cave = null;
         if (cave is null && ++s.Tried < Tries) return null;
         _search = null;
         return (s.Cell, cave);
@@ -165,6 +166,10 @@ sealed class Scatterer(ModTerrain terrain)
     /// A place for a town, tried with the same care; null under water.
     internal static Candidate? Look(Vector2 p, CaveGround ground, int seed, PopulationData data) => ground.HeightAt(p.X, p.Y) < 125 ? null
         : new(p, Climb(p, ground), ground, new(seed, CaveKind.Town, ground.HeightAt) { Region = mouth => TownRegion.At(data, mouth) });
+
+    /// A colossal hall reaches far from the mouth, and no town may stand on the ground it takes.
+    internal static bool UnderTown(PopulationData data, Cave cave) => cave.Colossal is { } hall
+        && data.Sites.Any(o => hall.Outline(new(o.Position.X, o.Position.Z)) > -o.Town.Radius - 150);
 
     static bool IsLarge(CaveKind kind) => kind is CaveKind.Town or CaveKind.Base or CaveKind.Ruin;
 

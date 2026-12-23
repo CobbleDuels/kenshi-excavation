@@ -16,7 +16,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
     internal const float Block = 40000, Core = 19000; // two cores are never closer than a town may be to another
     const float Between = Block - Core, Around = 4000, Edge = 5000, FromTown = 1500, Reveal = 9000, Priority = 14000;
     internal const int Sides = (int)(WorldLayout.WorldSize / Block) + 2, Tries = 60;
-    const int SpotsPerTick = 6, RowsPerTick = 4, Chance = 60;
+    const int SpotsPerTick = 6, RowsPerTick = 4, Chance = 60, VastChance = 18, VastTries = 30;
     const int FirstSeed = 900000; // the towns of old saves drew theirs below it
 
     sealed class Place(int block, int seed, Vector2 mouth)
@@ -33,6 +33,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
     {
         public int Block => block;
         public Random Dice => dice;
+        public bool Vast;
         public int Tried;
         public Scatterer.Candidate? Candidate;
         public int Seed;
@@ -137,7 +138,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
             int next = Next(world);
             var dice = Dice(next);
             dice.Next(100); // the draw of Plan
-            _search = new(next, dice);
+            _search = new(next, dice) { Vast = dice.Next(100) < VastChance };
         }
         var s = _search;
         for (int spots = SpotsPerTick; s.Candidate is null; spots--)
@@ -151,7 +152,10 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
             s.Tried++;
             var core = CoreOf(_salt, s.Block);
             var at = core.Min + new Vector2(s.Dice.NextSingle(), s.Dice.NextSingle()) * Core;
-            s.Seed = (Scatterer.SquareOf(at) + 1) * 1000000 + FirstSeed + s.Dice.Next(1, 100000);
+            // A few blocks look for a colossal hall first. The other towns are ordinary ones.
+            bool vast = s.Vast && s.Tried <= VastTries;
+            do s.Seed = (Scatterer.SquareOf(at) + 1) * 1000000 + FirstSeed + s.Dice.Next(1, 100000);
+            while (ColossalHall.Chosen(s.Seed) != vast);
             float half = WorldLayout.WorldSize / 2f - Edge;
             if (MathF.Abs(at.X) > half || MathF.Abs(at.Y) > half) continue;
             if (data.Sites.Any(o => Vector2.Distance(new(o.Position.X, o.Position.Z), at) < o.Town.Radius + FromTown)) continue;
@@ -161,7 +165,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
 
         if (!s.Candidate.Advance($"{DigWork.CavePrefix}{s.Seed}", out var cave)) return;
         s.Candidate = null;
-        if (cave is null || work.IsBlocked(world, cave)) return;
+        if (cave is null || Scatterer.UnderTown(data, cave) || work.IsBlocked(world, cave)) return;
         Finish(cave);
 
         void Finish(Cave? town)

@@ -11,8 +11,10 @@ static class Springs
     public sealed record Spring(Vector3 Foot, Vector2 Wall, float Top, float Reach)
     {
         public float Level => Foot.Y + Deep;
+        /// How much wider than usual it falls.
+        public float Wide { get; init; } = 1;
         /// Where the water meets the pool, nearer to the rock than the middle of it.
-        public Vector3 Pour => new(Foot.X + Wall.X * 5, Level, Foot.Z + Wall.Y * 5);
+        public Vector3 Pour { get => field == default ? new(Foot.X + Wall.X * 5, Level, Foot.Z + Wall.Y * 5) : field; init; }
     }
 
     public const float Deep = 2.4f;
@@ -25,6 +27,7 @@ static class Springs
 
     static Spring? Find(Cave c, Mood mood)
     {
+        if (c.Colossal is { } hall) return hall.Fall(c, mood);
         if (c.Chambered) return null; // Towns leave the lanes to the walkers and keep water in the wall pockets.
         var r = new Random(c.Seed * 131 + 29);
         float often = mood.Covers == Mood.Cover.Dust ? 0 : mood.Wet > 0.3f ? 0.35f + 0.5f * mood.Wet : 0.15f; // in dry land, a find
@@ -56,7 +59,7 @@ static class Springs
 
     /// Everything of the fall that moves: two curtains, a ring on the pool and the splash where the water breaks.
     public static (Mesh Mesh, Vector3 At)[] Water(Spring s) =>
-        [(Curtain(s, 7.5f, 3.4f, 0), s.Pour), (Curtain(s, 4.6f, 2.2f, 0.4f), s.Pour), (Ring(s), s.Pour), (Splash(s), s.Pour)];
+        [(Curtain(s, 7.5f * s.Wide, 3.4f, 0), s.Pour), (Curtain(s, 4.6f * s.Wide, 2.2f, 0.4f), s.Pour), (Ring(s), s.Pour), (Splash(s), s.Pour)];
 
     /// A curtain bent around the rock behind it. The same at every height, so it can go down and start again unseen.
     static Mesh Curtain(Spring s, float half, float bend, float shift)
@@ -82,10 +85,10 @@ static class Springs
     }
 
     /// Foam that runs outwards on the pool, one unit wide: it is made larger as it goes. Wider along the curtain than across it.
-    static Mesh Ring(Spring s) => Around(s, 0.62f, 1, 0, 3, _ => 0, 0.72f);
+    static Mesh Ring(Spring s) => Around(s, 0.62f * s.Wide, s.Wide, 0, 3, _ => 0, 0.72f);
 
     /// The water thrown up around the foot of the curtain.
-    static Mesh Splash(Spring s) => Around(s, 6.5f, 10, 4.6f, 4, k => 1.9f * Mood.Noise(new(k * 1.7f + 0.3f, 5.5f, 0)), 0.55f);
+    static Mesh Splash(Spring s) => Around(s, 6.5f * s.Wide, 10 * s.Wide, 4.6f * s.Wide, 4, k => 1.9f * Mood.Noise(new(k * 1.7f + 0.3f, 5.5f, 0)), 0.55f);
 
     static Mesh Around(Spring s, float near, float far, float high, int turns, Func<int, float> more, float flat)
     {

@@ -271,8 +271,8 @@ static class Net
         w.Write(c.Id); w.Write(c.Seed);
         w.Write((byte)((byte)c.Kind | (c.IndoorTown ? IndoorTownFlag : 0) | (payload is null ? 0 : RegionalTownFlag)));
         Vector(w, c.Mouth); Vector(w, c.Forward); w.Write(c.Setback);
-        w.Write((ushort)c.Segments.Length);
-        foreach (var s in c.Segments)
+        w.Write((ushort)c.Kept.Length);
+        foreach (var s in c.Kept)
         {
             Vector(w, s.A); Vector(w, s.B);
             w.Write(s.FloorA); w.Write(s.FloorB); w.Write(s.WidthA); w.Write(s.WidthB); w.Write(s.HeightA); w.Write(s.HeightB);
@@ -299,9 +299,11 @@ static class Net
         for (int i = 0; i < segments.Length; i++)
         {
             var s = new Segment(Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+            // The mark of a colossal hall: a negative width, and which of the others lie outside of it.
+            bool hall = indoor && i == segments.Length - 1 && s.WidthA == -ColossalHall.HalfWidth && s.WidthB >= 1 && s.WidthB <= i && s.WidthB == MathF.Floor(s.WidthB);
             if (!MapPoint(s.A) || !MapPoint(s.B) || s.A == s.B
                 || Vector2.DistanceSquared(s.A, mouth) > 8192 * 8192 || Vector2.DistanceSquared(s.B, mouth) > 8192 * 8192
-                || !Height(s.FloorA) || !Height(s.FloorB) || !Dimension(s.WidthA) || !Dimension(s.WidthB)
+                || !Height(s.FloorA) || !Height(s.FloorB) || !(hall || Dimension(s.WidthA) && Dimension(s.WidthB))
                 || !Dimension(s.HeightA) || !Dimension(s.HeightB))
                 throw new InvalidDataException("Invalid excavation cave segment");
             segments[i] = s;
