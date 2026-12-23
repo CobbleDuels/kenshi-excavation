@@ -148,7 +148,7 @@ static class CaveLife
         foreach (var id in squad.Members)
         {
             if (!world.Characters.TryResolveNext(id, out int s) || !world.Characters.Next[s].Alive || world.Characters.Cold(s) is not { } cold) continue;
-            if (cold.InSomething != HeldState.None || !cold.CarriedBy.IsNone || playerInside && cold.Medical is { Incapacitated: true }) continue;
+            if (cold.Medical is { Dead: true } || cold.InSomething != HeldState.None || !cold.CarriedBy.IsNone || playerInside && cold.Medical is { Incapacitated: true }) continue;
             var at = world.Characters.Next[s].Position;
             if (Vector2.Distance(new(at.X, at.Z), c.Mouth) < GiveUpDistance) return false;
         }
