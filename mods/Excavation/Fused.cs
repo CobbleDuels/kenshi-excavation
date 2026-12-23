@@ -157,9 +157,9 @@ sealed class Fused
                 float now = WorldLayout.RawToHeight(samples[n]), then = now;
                 if (InPlan(hull, at))
                 {
-                    if (along > Face) then = MathF.Min(now, b.Position.Y); // its steps lie on open ground
+                    if (along > Face - 18) then = MathF.Min(now, b.Position.Y); // its steps lie on open ground
                 }
-                else if (along > Face)
+                else if (along > (beside < 0 ? Face - 18 : Face))
                 {
                     if (along > end + Longest) continue;
                     float open = MathF.Max(0, aside - MathF.Max(half, WayHalf) - MathF.Max(0, along - end) * WayFlare);
@@ -364,7 +364,7 @@ sealed class Fused
             {
                 var f = new Fused { Id = b.Id, Hull = hull, Floor = b.Position.Y, Top = b.Position.Y + MathF.Max(size.YMax, 30) + 4 };
                 var (record, position, rotation) = (b.Record, b.Position, b.Rotation);
-                Holes[b.Id] = made = (f, CaveView.Later(() => f.Carve(record, position, rotation, folder)), land);
+                Holes[b.Id] = made = (f, CaveView.Later(() => f.Carve(record, position, rotation, land, folder)), land);
             }
             standing.Add(made.Fused);
         }
@@ -454,10 +454,21 @@ sealed class Fused
     static Vector2 Toward(int turn) => new(MathF.Cos(turn * MathF.Tau / Turns), MathF.Sin(turn * MathF.Tau / Turns));
 
     /// The hole in the mountain, and the rock seen where the building does not fill it.
-    Drawn Carve(string record, Vector3 position, Quaternion rotation, string folder)
+    Drawn Carve(string record, Vector3 position, Quaternion rotation, TerrainPatch? land, string folder)
     {
         const float below = -40;
         var outline = Outline(record, position, rotation);
+        var cave = CaveView.Spaces.Caves.FirstOrDefault(c => Across(Hull, c.Wall));
+        const float front = Face + 8;
+        if (cave is not null)
+        {
+            // In front of the rock a gate stands on open ground, which stays: the hole ends there, and goes that far whatever wall or grate stands behind it.
+            var outward = -cave.Forward;
+            float ahead = front - Vector2.Dot(Center - (cave.Wall.Point - outward * Sunk), outward);
+            foreach (var row in outline.Distinct().ToArray())
+                for (int t = 0; t < Turns; t++)
+                    if (Vector2.Dot(Toward(t), outward) is > 0.05f and var facing) row[t] = MathF.Min(Edge(t).Length(), MathF.Max(ahead, 12) / facing + Skin);
+        }
         Mesh hole = new(), rock = new();
         for (int l = -1; l < outline.Length; l++)
             for (int t = 0; t < Turns; t++)
@@ -483,13 +494,11 @@ sealed class Fused
         static Mesh.Vertex Flat(Mesh.Vertex v, float up) => v with { Normal = new(0, up, 0) };
 
         // Only under the mountain: over the slope there is nothing to line, and a tunnel that starts here stays open.
-        var cave = CaveView.Spaces.Caves.FirstOrDefault(c => Across(Hull, c.Wall));
-        float tip = 0;
-        while (cave is not null && InPlan(Hull, cave.Wall.Point - cave.Forward * tip)) tip += 3;
+        float tip = cave is null ? 0 : front - Sunk;
         rock = rock.Clip(p =>
         {
             var beyond = Vector2.Normalize(new(p.X, p.Z)) * 9;
-            float under = MathF.Min(CaveView.Height(p.X + Center.X, p.Z + Center.Y) - Floor - p.Y, p.Y + 6);
+            float under = MathF.Min(Ground(land, p.X + Center.X, p.Z + Center.Y) - Floor - p.Y, p.Y + 6);
             return MathF.Min(under, -CaveView.Room(new(p.X + beyond.X + Center.X, p.Y + Floor, p.Z + beyond.Y + Center.Y)));
         });
         if (cave is not null)
@@ -522,7 +531,7 @@ sealed class Fused
         {
             var d = Toward(turn % Turns);
             float reach = 0;
-            while (reach < 2000 && InPlan(Center.X + d.X * reach, Center.Y + d.Y * reach, 2)) reach += 2;
+            while (reach < 2000 && InPlan(Center.X + d.X * (reach + 2), Center.Y + d.Y * (reach + 2), 2)) reach += 2;
             return d * reach;
         }
         static Mesh.Vertex Under(Vector2 p) => new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, new(p.X / 70, p.Y / 70));
@@ -534,6 +543,23 @@ sealed class Fused
         var (material, tint, suffix) = CaveView.RockAt(Center);
         rock.Save(name + suffix, material);
         return new(volume, new(name + suffix, place), tint);
+    }
+
+    /// The ground with the land around the building as it was made. What is drawn may still show how it was before: a loaded game gets it a moment later.
+    static float Ground(TerrainPatch? land, float x, float z)
+    {
+        if (land is null) return CaveView.Height(x, z);
+        var (column, row) = WorldLayout.ToSample(x, z);
+        int c = (int)Math.Floor(column), r = (int)Math.Floor(row);
+        float u = (float)(column - c), v = (float)(row - r);
+        return float.Lerp(float.Lerp(At(c, r), At(c + 1, r), u), float.Lerp(At(c, r + 1), At(c + 1, r + 1), u), v);
+
+        float At(int c, int r)
+        {
+            if (land.TryGet(c, r, out var raw)) return WorldLayout.RawToHeight(raw);
+            var (sx, sz) = WorldLayout.FromSample(c, r);
+            return CaveView.Height((float)sx, (float)sz);
+        }
     }
 
     sealed record Drawn(InteriorVolume Hole, ModMesh? Rock, Vector3? Tint);
