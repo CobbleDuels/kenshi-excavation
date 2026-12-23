@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3859655142"><img alt="Get it on the Steam Workshop" src="https://img.shields.io/badge/Steam_Workshop-Subscribe-1b2838?logo=steam&logoColor=white"></a>
   <a href="https://github.com/CobbleDuels/kenshi-excavation/tags"><img alt="Latest version" src="https://img.shields.io/github/v/tag/CobbleDuels/kenshi-excavation?label=version&color=b5562f"></a>
-  <img alt="MeitouClient 0.46.1 or newer" src="https://img.shields.io/badge/MeitouClient-0.46.1_or_newer-c99a5b">
+  <img alt="MeitouClient 0.46.2 or newer" src="https://img.shields.io/badge/MeitouClient-0.46.2_or_newer-c99a5b">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b6b4e"></a>
 </p>
 
@@ -79,7 +79,7 @@ The in-game guide "How to dig a base" explains the rest.
 - On a server, everyone needs the same version of the mod.
 - A save made with a newer version loses its digs if you go back to an older one.
 - To remove the mod from a save, open digging mode, press `?` and use **Close all caves**, then save. Your own digs stay as they are.
-- The mod is tested on MeitouClient 0.46.1 and needs that version or newer. On newer versions some features may switch off.
+- The mod is tested on MeitouClient 0.46.2 and needs that version or newer. On newer versions some features may switch off.
 
 ## Found a bug?
 
