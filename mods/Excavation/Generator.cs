@@ -28,7 +28,17 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
         // The face of the mountain, and behind it the point where the ground is already level with the viewer.
         float floor = height(outside.X, outside.Y), face = -90, setback = 18, descends = 0;
         while (face < 150 && HeightAhead(face) < floor + 30) face += 3;
-        if (face < 150)
+        bool wall = face < 150;
+        if (wall && kind == CaveKind.Town)
+        {
+            // A hillside too gentle to hold a mouth has a hole in its ground instead.
+            float back = 18;
+            for (float r = 18; r <= 108; r += 6)
+                if (HeightAhead(face - r) < HeightAhead(face - back)) back = r;
+            (_face, _forward) = (target + forward * face, forward);
+            wall = Covered(target + forward * (face + 60), MathF.Max(floor, HeightAhead(face - back)), 48, 48);
+        }
+        if (wall)
         {
             for (float r = 18; r <= 108; r += 6)
             {
@@ -37,7 +47,15 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
             }
             floor = MathF.Max(floor, HeightAhead(face - setback));
         }
-        else if (kind == CaveKind.Town) return false; // a straight ramp is a digger's work: the way to a town is a natural cave
+        else if (kind == CaveKind.Town)
+        {
+            // Not the ramp of a digger: a short steep hole that the ground closes over as soon as it can.
+            (face, setback, descends) = (0, 48, Steepest);
+            floor = HeightAhead(0);
+            while (setback < 200 && HeightAhead(setback - 18) < floor - Steepest * (setback - 18) + 1.55f * HoleHeight + 8) setback += 6;
+            if (setback >= 200) return false;
+            face = setback;
+        }
         else
         {
             (face, setback, descends) = (0, 60, Ramp);
@@ -63,15 +81,36 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
             float width = Between(40, 48);
             // The start is straight, so the whole mouth comes out of the wall.
             _segments.Add(new(_mouth, _inside, _floor, _depth, width, width, width, width));
-            if (!Covered(_inside, _depth, width, width)) return true;
+            float high = kind == CaveKind.Town ? HoleHeight : width;
+            if (!Covered(_inside, _depth, width, high)) return true;
+            if (kind == CaveKind.Town) Hole(width);
 
-            if (!LayOut(new(_inside, _depth, width, width, MathF.Atan2(_forward.Y, _forward.X)))) continue;
+            if (!LayOut(new(_inside, _depth, width, high, MathF.Atan2(_forward.Y, _forward.X)))) continue;
             var built = new Cave(id, seed, [.. _segments], _mouth, _forward, _setback) { Kind = kind };
             if (kind == CaveKind.Town && (built.Town = TownPlan.Fit(built)) is null) continue;
             cave = built;
             return true;
         }
         return _tried == attempts;
+    }
+
+    /// The mouth of a town: the same way in, but crooked, now narrow and now wide, as nobody digs.
+    void Hole(float width)
+    {
+        _segments.Clear();
+        var across = new Vector2(-_forward.Y, _forward.X);
+        float length = _setback + 60, side = RandomSide() > 0 ? 1 : -1;
+        int pieces = Math.Max(3, (int)(length / 34));
+        var from = new Tip(_mouth, _floor, Between(30, 38), HoleHeight, 0);
+        for (int i = 1; i <= pieces; i++)
+        {
+            float t = (float)i / pieces;
+            bool last = i == pieces;
+            var to = new Tip(_mouth + _forward * (length * t) + across * (last ? 0 : side * Between(5, 17)), _floor + (_depth - _floor) * t,
+                last ? width : Between(28, 54), last ? HoleHeight : Between(HoleHeight - 3, HoleHeight + 5), 0);
+            _segments.Add(Connect(from, to));
+            (from, side) = (to, -side);
+        }
     }
 
     /// The rooms and corridors of each kind. The dead end is always the last segment.
@@ -123,9 +162,9 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
         {
             if (n > LongestWay) return false;
             // It wanders to both sides of its course, narrows, widens and now and then opens into a chamber.
-            turn = Math.Clamp(turn + Between(-0.34f, 0.34f), -0.42f, 0.42f);
+            turn = Math.Clamp(turn + Between(-0.55f, 0.55f), -0.65f, 0.65f);
             bend += turn;
-            if (MathF.Abs(bend) > 0.85f) (bend, turn) = (MathF.CopySign(0.85f, bend), -turn / 2);
+            if (MathF.Abs(bend) > 1.15f) (bend, turn) = (MathF.CopySign(1.15f, bend), -turn / 2);
             var last = way[^1];
             float heading = entrance.Heading + bend, width = Between(36, 56), high = Between(34, 50);
             if (n == chamber) (width, high, chamber) = (Between(62, 80), Between(48, 60), n + _r.Next(6, 11));
@@ -177,7 +216,7 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
         return true;
     }
 
-    const float TownSlope = 0.36f, Steepest = 0.5f;
+    const float TownSlope = 0.46f, Steepest = 0.58f, HoleHeight = 36;
     const int LongestWay = 42;
 
     /// The highest level floor the great cavern can have there with its rock whole; null when that is under water.
@@ -272,7 +311,7 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
 
     bool Covered(Vector2 p, float floor, float width, float tall)
     {
-        if (Vector2.Dot(p - _face, _forward) < width + 30 && _segments.Count > 0 && p != _segments[0].B) return false; // no branch comes back outside
+        if (Vector2.Dot(p - _face, _forward) < width + 30 && _segments.Count > 0 && p != _inside) return false; // no branch comes back outside
         float ceiling = floor + 1.55f * tall + Cover;
         if (height(p.X, p.Y) < ceiling) return false;
         for (int i = 0; i < 12; i++)

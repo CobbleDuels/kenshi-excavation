@@ -338,7 +338,9 @@ public sealed class Cave : ICavity
         if (a > 0 && sideways < wide * 1.3f + 22) return null;
         float far = new Vector2(MathF.Max(a, 0), MathF.Max(sideways - wide + 6, 0)).Length();
         if (far <= 0 || far > SlopeReach) return null;
-        float floor = t.FloorA + (t.FloorB - t.FloorA) * Math.Clamp(inside / Vector2.Distance(t.A, t.B), 0, 1);
+        // The hole of a town is made of many pieces that go down alike.
+        float floor = TownHall is null ? t.FloorA + (t.FloorB - t.FloorA) * Math.Clamp(inside / Vector2.Distance(t.A, t.B), 0, 1)
+            : t.FloorA + (t.FloorB - t.FloorA) * Math.Clamp(inside, 0, Setback + 60) / Vector2.Dot(t.B - t.A, Forward);
         float skewed = 0.95f + 0.25f * MathF.Sin(x * 0.031f + z * 0.022f + _phase) + 0.12f * MathF.Sin(x * 0.083f - z * 0.067f + _phase * 2);
         return floor + far * skewed;
     }
