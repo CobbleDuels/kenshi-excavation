@@ -249,6 +249,7 @@ static class Net
         int owner = r.ReadInt32();
         string planner = r.ReadString();
         int index = r.ReadSByte();
+        if (index < -2 || index >= Shape.Known.Length) throw new InvalidDataException("Unknown excavation shape");
         float size = r.ReadSingle();
         float tallness = r.ReadSingle();
         var shape = index == -2 ? Shape.Stairs(size) : index == -1 ? Shape.Ramp(size) : Shape.Known[index].Scaled(size, tallness);
@@ -283,18 +284,35 @@ static class Net
     {
         string id = r.ReadString();
         int seed = r.ReadInt32();
-        byte kind = r.ReadByte();
+        byte flags = r.ReadByte();
+        var kind = (CaveKind)(flags & ~(IndoorTownFlag | RegionalTownFlag));
+        bool indoor = (flags & IndoorTownFlag) != 0, regional = (flags & RegionalTownFlag) != 0;
+        if (kind > CaveKind.Town || kind != CaveKind.Town && (indoor || regional) || regional && !indoor)
+            throw new InvalidDataException("Invalid excavation cave kind");
         var mouth = Vector(r);
         var forward = Vector(r);
         float setback = r.ReadSingle();
+        if (!MapPoint(mouth) || !(forward.LengthSquared() is > 0.5f and < 1.5f) || !(setback is >= 0 and <= 1024))
+            throw new InvalidDataException("Invalid excavation cave entrance");
         var segments = new Segment[Count(r, MaxSegments)];
         if (segments.Length == 0) throw new InvalidDataException("Empty excavation cave");
         for (int i = 0; i < segments.Length; i++)
-            segments[i] = new(Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-        var cave = new Cave(id, seed, segments, mouth, forward, setback)
-            { Kind = (CaveKind)(kind & ~(IndoorTownFlag | RegionalTownFlag)), IndoorTown = (kind & IndoorTownFlag) != 0 };
-        if ((kind & RegionalTownFlag) != 0) TownLayoutData.Read(cave, r);
+        {
+            var s = new Segment(Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+            if (!MapPoint(s.A) || !MapPoint(s.B) || s.A == s.B
+                || Vector2.DistanceSquared(s.A, mouth) > 8192 * 8192 || Vector2.DistanceSquared(s.B, mouth) > 8192 * 8192
+                || !Height(s.FloorA) || !Height(s.FloorB) || !Dimension(s.WidthA) || !Dimension(s.WidthB)
+                || !Dimension(s.HeightA) || !Dimension(s.HeightB))
+                throw new InvalidDataException("Invalid excavation cave segment");
+            segments[i] = s;
+        }
+        var cave = new Cave(id, seed, segments, mouth, forward, setback) { Kind = kind, IndoorTown = indoor };
+        if (regional) TownLayoutData.Read(cave, r);
         return cave;
+
+        static bool MapPoint(Vector2 p) => MathF.Abs(p.X) <= WorldLayout.WorldSize && MathF.Abs(p.Y) <= WorldLayout.WorldSize;
+        static bool Height(float value) => MathF.Abs(value) <= WorldLayout.MaxHeight;
+        static bool Dimension(float value) => value is > 0 and <= 1024;
     }
 
     static void Mask(BinaryWriter w, ReadOnlyMemory<byte> mask)

@@ -25,6 +25,10 @@ static class TownLife
     const double VendorHours = 24;
     const int ShopOpens = 7, ShopCloses = 19;
     const float KeeperDepth = 19;
+    static readonly string[] ShopPosts = ["shop-0", "shop-1", "shop-2", "shop-3"];
+    static readonly (string Name, string Template, int Lot)[] LegacyShops =
+        [("equipment", Residents.TownShop, 1), ("supplies", Supplies, 2), ("bar", Bar, 0)];
+    static readonly float[] RoadAngles = [0, -0.3f, 0.3f, -0.65f, 0.65f];
 
     enum Role { Vendor, Recruit, Resident, Guard, Patrol }
     readonly record struct Post(string Name, string Template, Role Role, int Count, Vector2 At, int Lot = -1);
@@ -35,13 +39,22 @@ static class TownLife
         if (world.SystemOf<TradeSystem>() is not { } trade) return;
         foreach (var cave in caves)
         {
-            if (cave.Town?.Identity is not { } town || cave.Groups.Count == 0) continue;
-            for (int i = 0; i < town.Posts.Length && i < cave.Furniture.Count; i++)
+            if (!cave.IndoorTown || cave.Groups.Count == 0) continue;
+            var town = cave.Town?.Identity;
+            foreach (var group in cave.Groups)
             {
-                var use = town.Posts[i].Use;
-                if (use is not (TownUse.Shop or TownUse.Bar)) continue;
-                string tag = Tag(cave, use == TownUse.Bar ? "bar" : $"shop-{i}");
-                if (cave.Groups.Find(g => g.Tag == tag) is not { } group || Find(world, mod, group) is not { State: PlatoonState.Loaded } p
+                int prefix = cave.Id.Length + Residents.TownTag.Length;
+                if (group.Tag.Length <= prefix) continue;
+                var name = group.Tag.AsSpan(prefix);
+                int i = name switch
+                {
+                    "bar" => town is null ? 0 : Array.FindIndex(town.Posts, p => p.Use == TownUse.Bar),
+                    "equipment" when town is null => 1,
+                    "supplies" when town is null => 2,
+                    ['s', 'h', 'o', 'p', '-', >= '0' and <= '3'] => name[^1] - '0',
+                    _ => -1
+                };
+                if ((uint)i >= cave.Furniture.Count || Find(world, mod, group) is not { State: PlatoonState.Loaded } p
                     || world.Squads.Find(p.SquadId) is not { } squad) continue;
                 string house = cave.Furniture[i];
                 // Keep vanilla's replaced-vendor check in sync with this mod-owned post. The town
@@ -49,8 +62,9 @@ static class TownLife
                 squad.ShopOwner = mod;
                 bool hasHome = cave.IsTown && squad.HomeBuilding?.Key == house
                     && world.Buildings.Find(house) is { Complete: true, Destroyed: false };
-                foreach (var (id, cold, at) in Members(world, p))
-                    cold.FormerVendor = !hasHome || world.Walkability.InteriorNear(at, 2) != house;
+                foreach (var id in squad.Members)
+                    if (world.Characters.TryResolveNext(id, out int slot) && world.Characters.Cold(slot) is { IsPlayer: false } cold)
+                        cold.FormerVendor = !hasHome || world.Walkability.InteriorNear(world.Characters.Next[slot].Position, 2) != house;
             }
         }
         foreach (var window in trade._windows)
@@ -69,28 +83,44 @@ static class TownLife
             : building.Front + building.Facing * 16 + town.Axis * 58;
     }
 
-    internal static void Update(World world, Cave cave, PopulationSystem population, string mod, Action<int, string> notice)
+    internal static void Update(World world, Cave cave, PopulationSystem population, DigWork digs, string mod,
+        Action<int, string> notice, ref (int Faction, Vector3 At)[]? playerSpots)
     {
         bool turn = world.Tick % 40 == (uint)cave.Seed % 40;
         if (!turn && (cave.Accessible || !cave.IsTown)) return;
-        var viewers = Players(world);
+        var viewers = playerSpots ??= Players(world);
         var identity = cave.Town?.Identity;
         float reach = identity is null ? Nearby : 1300 + 400 * identity.Scale;
-        var nearby = viewers.Where(p => FlatDistance(p.At, cave.Mouth) <= reach || cave.Holds(p.At)).ToArray();
-        if (nearby.Length == 0)
+        bool Near(Vector3 at) => FlatDistance(at, cave.Mouth) <= reach || cave.Holds(at);
+        int first = 0;
+        while (first < viewers.Length && !Near(viewers[first].At)) first++;
+        if (first == viewers.Length)
         {
             if (turn && cave.TownVisits > 0) StopStandIn(Visit);
             if (turn && cave.TownRaids > 0) StopStandIn(Raid);
             return;
         }
-        if (!cave.Accessible && cave.IsTown && cave.Passage.Check(world, cave) is { } pass) cave.Accessible = pass;
+        if (!cave.Accessible && cave.IsTown && cave.Passage.Check(world, cave) is { } pass)
+        {
+            if (!pass)
+            {
+                digs.CloseCave(world, cave);
+                return;
+            }
+            cave.Accessible = true;
+        }
         if (!turn) return;
         var data = population.Data;
         int faction = data.FactionIndex(identity?.Faction ?? Residents.TownFaction);
-        if (faction < 0 || data.IsPlayerFaction(world, faction)) return;
+        if (faction < 0 || data.IsPlayerFaction(world, faction))
+        {
+            if (cave.IsTown && RemoveParties(world, cave, mod)) CaveLife.MakeEmpty(world, cave, data, mod, -1, notice);
+            return;
+        }
 
+        if (cave.IsTown && cave.Groups.Count > 0) TownGround.Sweep(world, cave);
         string name = identity?.Name ?? TownPlaces.NameOf(cave.Seed);
-        foreach (var p in nearby)
+        foreach (var p in viewers.AsSpan(first))
         {
             if (!cave.Holds(p.At) && FlatDistance(p.At, cave.Mouth) >= 450) continue;
             if (!cave.IsTown) cave.Known[p.Faction] = "";
@@ -98,7 +128,38 @@ static class TownLife
                 notice(p.Faction, TownPlaces.IsPlaced(cave.Seed) ? $"Found {name}, an underground town. It is marked on the map{(TownCharacter.Hint(cave.Seed) is { Length: > 0 } hint ? "." + hint : "")}"
                     : "Found an underground town. It is marked on the map");
         }
-        if (!cave.Accessible || cave.Chambered && !Halls.TownAssets.IsCompletedSuccessfully || (cave.Town ??= TownPlan.Fit(cave)) is not { } town) return;
+        if (!cave.Accessible) return;
+        bool legacy = !cave.Chambered && cave.TownHall is null;
+        if (cave.IsTown && !legacy && !cave.Populated && Halls.TownAssets is not { IsCompleted: true }) return;
+        if (cave.IsTown && cave.Groups.Count + cave.TownPosts.Count > 0)
+        {
+            bool living = cave.Groups.Exists(group => Living(world, Find(world, mod, group)));
+            if (living) cave.EmptyChecks = 0;
+            else
+            {
+                if (++cave.EmptyChecks >= 4)
+                {
+                    foreach (var viewer in viewers.AsSpan(first))
+                        if (Near(viewer.At)) cave.Known[viewer.Faction] = "";
+                    CaveLife.MakeEmpty(world, cave, data, mod, viewers[first].Faction, notice);
+                }
+                return;
+            }
+        }
+        if (legacy)
+        {
+            if (cave.IsTown)
+            {
+                if (!cave.Populated) cave.Populated = Residents.Settle(world, cave, mod);
+                if (cave.Populated) Residents.Update(world, cave, mod);
+            }
+            return;
+        }
+        if (cave.Town is null)
+        {
+            if (Halls.TownAssets is not { IsCompletedSuccessfully: true } || (cave.Town = TownPlan.Fit(cave)) is null) return;
+        }
+        var town = cave.Town;
         if (!cave.IsTown)
         {
             Traffic(world, cave, town, population, mod, -1, faction, viewers, false);
@@ -114,17 +175,6 @@ static class TownLife
         var posts = Posts(world, cave, town, faction).ToArray();
         if (!cave.IndoorTown && cave.TownPosts.Count == 0) Residents.TownCounters(world, cave, town, faction);
         Adopt(world, cave, mod, posts);
-        bool livedHere = cave.Groups.Count > 0 || cave.TownPosts.Count > 0;
-        bool anyLiving = cave.Groups.Any(group => Living(world, Find(world, mod, group)));
-        if (livedHere && !anyLiving && ++cave.EmptyChecks >= 4)
-        {
-            foreach (int viewer in nearby.Select(p => p.Faction).Distinct())
-                cave.Known[viewer] = "";
-            CaveLife.MakeEmpty(world, cave, data, mod, nearby[0].Faction, notice);
-            return;
-        }
-        if (anyLiving) cave.EmptyChecks = 0;
-        if (livedHere && !anyLiving) return;
 
         // SpawnPlatoon needs a real origin. Prefer places without a town roaming pool.
         int home = data.Sites.Where(s => s.Town.RoamingSquads.Count == 0 && (s.Record.Type is TownType.NestMarker or TownType.Null))
@@ -132,7 +182,7 @@ static class TownLife
             ?? data.Sites.Where(s => s.Town.RoamingSquads.Count == 0)
                 .MinBy(s => FlatDistance(s.Position, cave.Mouth))?.Index
             ?? data.Sites.MinBy(s => FlatDistance(s.Position, cave.Mouth))?.Index ?? -1;
-        var eyes = Eyes(world);
+        Eye[]? eyes = null;
         int market = identity is { Market.Length: > 0 }
             ? data.Sites.FirstOrDefault(s => s.InstanceId == identity.Market)?.Index ?? home : home;
         foreach (var post in posts)
@@ -164,7 +214,7 @@ static class TownLife
                 }
                 if (world.GameHours - missing < hours) continue;
             }
-            if (IndoorSpawn(world, cave, town, post, viewers, eyes) is not { } at) continue;
+            if (IndoorSpawn(world, cave, town, post, viewers, eyes ??= Eyes(world)) is not { } at) continue;
             if (Spawn(world, population, mod, tag, faction, post.Template, post.Role == Role.Vendor ? market : home, at, post.Count) is not { } made) continue;
             if (group is not null)
             {
@@ -176,19 +226,34 @@ static class TownLife
             cave.TownPosts[post.Name] = -1;
         }
 
-        if (anyLiving)
+        if (cave.Groups.Count > 0)
         {
             Traffic(world, cave, town, population, mod, home, faction, viewers, false, eyes);
             if (Traffic(world, cave, town, population, mod, home, faction, viewers, true, eyes))
-                foreach (int viewer in nearby.Select(p => p.Faction).Distinct())
+                foreach (int viewer in viewers.Where(p => Near(p.At)).Select(p => p.Faction).Distinct())
                     notice(viewer, identity is null ? "Bandits are approaching the underground town" : $"Raiders are approaching {identity.Name}");
         }
 
         void StopStandIn(string role)
         {
-            if (world.Platoons.FindByTag(mod, Tag(cave, role)) is { State: PlatoonState.Unloaded, ModGoal: not null } p)
+            if (world.Platoons.FindByTag(mod, Tag(cave, role)) is not { State: PlatoonState.Unloaded } p) return;
+            if ((!cave.IsTown || world.GameHours >= (role == Raid ? cave.TownRaidUntil : cave.TownVisitUntil))
+                && !cave.InPlan(p.Position.X, p.Position.Y))
+                Release(world, p, mod);
+            else if (p.ModGoal is not null)
                 PopulationSystem.SendPlatoon(world, p.Id, mod, (Vector2?)null);
         }
+    }
+
+    internal static bool RemoveParties(World world, Cave cave, string mod)
+    {
+        if (world.SystemOf<PopulationSystem>() is not { } population) return false;
+        string prefix = cave.Id + Residents.TownTag;
+        var parties = world.Platoons.All.Where(p => p.ModTags.GetValueOrDefault(mod)?.StartsWith(prefix, StringComparison.Ordinal) == true).ToArray();
+        if (parties.Any(p => p.Pinned || p.State == PlatoonState.Activating || population.Data.IsPlayerFaction(world, p.Faction))) return false;
+        foreach (var party in parties)
+            if (!population.DespawnPlatoon(world, party.Id)) return false;
+        return true;
     }
 
     static IEnumerable<Post> Posts(World world, Cave cave, TownPlan town, int faction)
@@ -217,11 +282,12 @@ static class TownLife
                     }
                     bool bar = post.Use == TownUse.Bar;
                     UpdateShopDoor(world, cave.Furniture[i], faction, bar);
-                    yield return new(bar ? "bar" : $"shop-{i}", i == firstShop ? TownCharacter.Supplies(cave.Seed, post.Template) : post.Template, Role.Vendor, 1,
+                    yield return new(bar ? "bar" : i < ShopPosts.Length ? ShopPosts[i] : $"shop-{i}", i == firstShop ? TownCharacter.Supplies(cave.Seed, post.Template) : post.Template, Role.Vendor, 1,
                         Map(counter.Position) - lot.Facing * KeeperDepth, i);
                 }
                 else
                 {
+                    if (i >= cave.Furniture.Count || world.Buildings.Find(cave.Furniture[i]) is not { Destroyed: false }) continue;
                     yield return new($"home-{i}", post.Template, post.Use == TownUse.Tower ? Role.Guard : Role.Resident,
                         1 + identity.Scale, lot.Front + lot.Facing * 24, i);
                 }
@@ -230,8 +296,9 @@ static class TownLife
         }
         yield return new(Gate, Residents.TownGuards, Role.Guard, TownCharacter.Guards(cave.Seed), gate);
         yield return new(Patrol, Residents.TownGuards, Role.Patrol, TownCharacter.Guards(cave.Seed), town.At(45, 0));
-        foreach (var (name, template, lot) in new[] { ("equipment", Residents.TownShop, 1), ("supplies", TownCharacter.Supplies(cave.Seed, Supplies), 2), ("bar", Bar, 0) })
+        foreach (var (name, usual, lot) in LegacyShops)
         {
+            string template = name == "supplies" ? TownCharacter.Supplies(cave.Seed, usual) : usual;
             if (!cave.IndoorTown)
                 yield return new(name, template, Role.Vendor, 1, CounterAt(town, lot) + town.Axis * 19, lot);
             else if (ShopCounter(world, cave, town.Lots[lot], lot, faction) is { } counter)
@@ -253,9 +320,9 @@ static class TownLife
     {
         if (index >= cave.Furniture.Count || world.Buildings.Find(cave.Furniture[index]) is not { Complete: true, Destroyed: false } house)
             return null;
-        foreach (string id in cave.Furniture.Skip(cave.Town?.Identity is null ? 4 : cave.Town.Lots.Length))
-            if (world.Buildings.Find(id) is { Record: Residents.Counter } counter && counter.Parent == house.Id)
-                return counter;
+        for (int i = cave.Town?.Lots.Length ?? 4; i < cave.Furniture.Count; i++)
+            if (world.Buildings.Find(cave.Furniture[i]) is { Record: Residents.Counter } counter && counter.Parent == house.Id)
+                return counter is { Complete: true, Destroyed: false } ? counter : null;
 
         if (!NavigationSync.BuildingReady(house.Id, house.Position) || world.SystemOf<ConstructionSystem>() is not { } construction
             || construction.Data(Residents.Counter) is not { } plan) return null;
@@ -437,12 +504,13 @@ static class TownLife
         ref double due = ref (raid ? ref cave.TownRaid : ref cave.TownVisit);
         ref double until = ref (raid ? ref cave.TownRaidUntil : ref cave.TownVisitUntil);
         ref int waves = ref (raid ? ref cave.TownRaids : ref cave.TownVisits);
-        var random = new Random(unchecked(cave.Seed * 31 + waves * 7919 + (raid ? 83737 : 37861)));
         double now = world.GameHours;
+        var party = world.Platoons.FindByTag(mod, tag);
+        if (party is null && !cave.IsTown) return false;
+        if (party is null && due > now) return false;
         Vector3? exit = Roadside(world, cave, 138);
         Vector2 outside = exit is { } path ? Map(path) : cave.Mouth - cave.Forward * 138;
         Vector2 approach = Roadside(world, cave, 60) is { } entry ? Map(entry) : cave.Mouth;
-        var party = world.Platoons.FindByTag(mod, tag);
         if (party is { Dead: false })
         {
             var relations = population.Data.Relations;
@@ -493,6 +561,7 @@ static class TownLife
         }
         if (party is not null) Release(world, party, mod);
         if (!cave.IsTown) return false;
+        var random = new Random(unchecked(cave.Seed * 31 + waves * 7919 + (raid ? 83737 : 37861)));
         var identity = town.Identity;
         if (due == 0) due = now + Interval();
         if (now < due || cave.Barred(world)) return false;
@@ -517,7 +586,7 @@ static class TownLife
             due = now + 24;
             return false;
         }
-        var position = OutsideSpawn(world, cave, players, eyes ?? [], new Random(unchecked(cave.Seed ^ (int)world.Tick ^ (raid ? 13 : 23))));
+        var position = OutsideSpawn(world, cave, players, eyes ?? Eyes(world), new Random(unchecked(cave.Seed ^ (int)world.Tick ^ (raid ? 13 : 23))));
         if (position is not { } at) return false;
         int start = random.Next(candidates.Length);
         for (int i = 0; i < candidates.Length; i++)
@@ -685,7 +754,7 @@ static class TownLife
 
     static Vector3? Roadside(World world, Cave cave, float distance)
     {
-        foreach (float angle in (float[])[0, -0.3f, 0.3f, -0.65f, 0.65f])
+        foreach (float angle in RoadAngles)
             if (Ground(world, cave.Mouth + Cave.Outward(cave.Forward, angle) * distance) is { } at
                 && !world.Walkability.AwaitsMesh(at.X, at.Z)) return at;
         return null;
@@ -708,7 +777,11 @@ static class TownLife
 
     internal static void Read(Cave cave, BinaryReader r)
     {
-        for (int n = r.ReadInt32(); n > 0; n--) cave.TownPosts.Add(r.ReadString(), r.ReadDouble());
+        int posts = r.ReadInt32();
+        if (posts is < 0 or > 32) throw new InvalidDataException("Invalid underground town post count");
+        for (int n = 0; n < posts; n++)
+            if (!cave.TownPosts.TryAdd(r.ReadString(), r.ReadDouble()))
+                throw new InvalidDataException("Duplicate underground town post");
         cave.TownVisit = r.ReadDouble(); cave.TownVisitUntil = r.ReadDouble(); cave.TownVisits = r.ReadInt32();
         cave.TownRaid = r.ReadDouble(); cave.TownRaidUntil = r.ReadDouble(); cave.TownRaids = r.ReadInt32();
         cave.EmptyChecks = r.ReadInt32(); cave.TownPatrolLeg = r.ReadInt32();

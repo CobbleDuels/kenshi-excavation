@@ -44,8 +44,8 @@ sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots
 
         bool Place(string record, float along, int bank)
         {
-            if (Halls.Measure(record) is not { } size) return false;
-            DoorSpot door = Halls.Doors(record).FirstOrDefault();
+            if (Halls.TownSizeOf(record) is not { } size) return false;
+            DoorSpot door = Halls.TownDoors(record).FirstOrDefault();
             if (door.HalfWidth <= 0) return false;
             var outward = new Vector2(door.Outward.X, door.Outward.Z);
             if (outward.LengthSquared() < 0.5f) return false;
@@ -138,6 +138,7 @@ sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots
     static TownPlan? FitChambers(Cave cave)
     {
         var rooms = cave.Segments.Where(t => t.WidthA >= ChamberWidth).ToArray();
+        if (rooms.Length < 3) return null;
         var square = rooms[0];
         var center = (square.A + square.B) / 2;
         var side = Vector2.Normalize(square.B - square.A);
@@ -184,8 +185,8 @@ sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots
 
         bool Place(string record, Vector2 street, float floor, int bank, float frontage)
         {
-            if (Halls.Measure(record) is not { } size) return false;
-            var door = Halls.Doors(record).FirstOrDefault();
+            if (Halls.TownSizeOf(record) is not { } size) return false;
+            var door = Halls.TownDoors(record).FirstOrDefault();
             if (door.HalfWidth <= 0) return false;
             var outward = new Vector2(door.Outward.X, door.Outward.Z);
             if (outward.LengthSquared() < 0.5f) return false;

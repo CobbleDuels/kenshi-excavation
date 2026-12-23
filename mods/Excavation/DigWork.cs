@@ -261,9 +261,10 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     }
 
     /// A cave nobody can enter goes away, and its square is drawn again. false when the player is around.
-    bool CloseCave(World world, Cave c)
+    internal bool CloseCave(World world, Cave c)
     {
         if (Occupied(world, c, 200)) return false;
+        if (c.Kind == CaveKind.Town && !TownLife.RemoveParties(world, c, mod)) return false;
         world.SystemOf<CaveGuests>()?.Remove(world, c);
         if (world.SystemOf<Meitou.Simulation.Population.PopulationSystem>() is { } population)
             foreach (var g in c.Groups)
@@ -414,7 +415,6 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     public void SlowWorld(World world)
     {
-        TownLife.CheckVendors(world, Caves, mod);
         HoldGates(world);
         Migrate(world);
         var population = world.SystemOf<Meitou.Simulation.Population.PopulationSystem>();
@@ -429,7 +429,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         {
             _cells.Add(cell.Cell);
             if (cell.Cave is { } fresh && !Occupied(world, fresh) && world.Terrain.Patches.Count < WorldTerrain.MaxPatches
-                && !_digs.Any(d => d.Below is { } floor && (Meets(d.Plan, fresh) || Meets(floor.Cut(d.Plan.Forward), fresh))))
+                && !_digs.Any(d => (fresh.IsTown || d.Below is not null) && Meets(d.Plan, fresh)
+                    || d.Below is { } floor && Meets(floor.Cut(d.Plan.Forward), fresh)))
             {
                 Caves = [.. Caves, fresh];
                 var trench = fresh.Trench(terrain.ReadSamples);
@@ -437,11 +438,13 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             }
         }
         if (world.Tick % 60 == 0) UpdateReady(world);
+        (int Faction, Vector3 At)[]? townPlayers = null;
+        void NoticeFaction(int faction, string line) => Notice(world, faction, line);
         foreach (var c in Caves)
         {
             if (c.Kind == CaveKind.Town)
             {
-                if (population is not null) TownLife.Update(world, c, population, mod, (faction, line) => Notice(world, faction, line));
+                if (population is not null) TownLife.Update(world, c, population, this, mod, NoticeFaction, ref townPlayers);
                 continue;
             }
             if (!c.Accessible)
@@ -740,6 +743,18 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             if (c.Kind == CaveKind.Town)
             {
                 TownLife.Hash(c, ref h);
+                h.Add(c.Accessible ? 1 : 0);
+                h.Add(c.Furnished ? 1 : 0);
+                h.Add(c.LegacyFurniture ? 1 : 0);
+                h.Add(c.Furniture.Count);
+                foreach (string site in c.Furniture) h.Add(Rng.StableHash(site));
+                h.Add(c.Groups.Count);
+                foreach (var group in c.Groups)
+                {
+                    h.Add(Rng.StableHash(group.Tag));
+                    h.Add(Rng.StableHash(group.Behavior));
+                    h.Add(group.Patrols ? 1 : 0);
+                }
                 if (c.IndoorTown) h.Add(1);
                 if (c.RegionalTownHash is { } townHash)
                 {

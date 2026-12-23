@@ -59,7 +59,6 @@ public sealed class Cave : ICavity
     ulong? _townHash;
     internal byte[]? TownPayload => Town is { Identity: { } identity } plan ? _townPayload ??= TownLayoutData.Encode(plan, identity) : null;
     internal ulong? RegionalTownHash => TownPayload is { } payload ? _townHash ??= TownLayoutData.Hash(payload) : null;
-    internal long ShopWaitUntil;
     internal readonly SortedDictionary<string, double> TownPosts = new(StringComparer.Ordinal);
     internal double TownVisit, TownVisitUntil, TownRaid, TownRaidUntil;
     internal int TownVisits, TownRaids, TownPatrolLeg;
@@ -280,6 +279,20 @@ public sealed class Cave : ICavity
     }
 
     public bool InPlan(float x, float z) => !Outside(x, z) && OpenSkyDepth(x, z) > 0 && TopView(x, z, planOnly: true).D > 0;
+
+    internal bool CoversBuilding(Vector3 root, Vector3 center)
+    {
+        if (Outside(root.X, root.Z) || Inward(root.X, root.Z) < Setback + 52 || OpenSkyDepth(root.X, root.Z) <= 0) return false;
+        var column = TopView(root.X, root.Z, planOnly: true);
+        if (column.D <= 0) return false;
+        if (root.Y >= Heights.Min && root.Y <= Heights.Max)
+        {
+            if (Chambered) column.Floor = TownFloor(new(root.X, root.Z));
+            if (root.Y >= column.Floor - 1 && Section(column, root.X, root.Y, root.Z) > 0) return true;
+        }
+        return Inside(center) > 0;
+    }
+
     public float FloorAt(float x, float z) => TopView(x, z).Floor;
 
     public Vector3 FloorNormal(float x, float z) =>

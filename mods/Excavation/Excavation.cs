@@ -101,6 +101,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddUi(new CaveMap());
         c.AddUi(new BreachMap());
         CaveView.Install(c);
+        TownGround.Install(c, () => _layout, () => _activity);
         NavigationSync.Install(c);
         Hologram.Install(c);
         Stones.Install(c, () => _digWork?.PublishedDigs ?? _layout?.Digs ?? []);
@@ -383,6 +384,7 @@ public sealed class Excavation : IMod, IModDataPhase
         var snapshot = frame.Snapshot;
         if (frame.TitleOpen || snapshot.Extra<DigLayouts>() is not { } layout)
         {
+            TownLight.Hide(_c);
             _floors.Frame(frame, null);
             _sound.Stop();
             _caveSound.Stop();

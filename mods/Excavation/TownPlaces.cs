@@ -51,8 +51,10 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
 
     #region Names
 
-    static readonly string[] First = ["Low", "Dim", "Deep", "Hollow", "Blind", "Cold", "Lamp", "Root", "Salt", "Ash", "Rust", "Still", "Candle", "Bone", "Grey", "Moth"];
-    static readonly string[] Last = ["well", "gate", "rest", "market", "haven", "fold", "hearth", "ditch", "warren", "step", "cross", "side", "vault", "reach", "ford", "hall"];
+    static readonly string[] First = ["Low", "Dim", "Deep", "Hollow", "Blind", "Cold", "Lamp", "Root", "Salt", "Ash", "Rust", "Still", "Candle", "Bone", "Grey", "Moth",
+        "Black", "Iron", "Dust", "Ember", "Crooked", "Silent", "Lost", "Copper", "Old", "Bitter", "Narrow", "Thorn", "Drown", "Marrow", "Wind", "Tallow"];
+    static readonly string[] Last = ["well", "gate", "rest", "market", "haven", "fold", "hearth", "ditch", "warren", "step", "cross", "side", "vault", "reach", "ford", "hall",
+        "burrow", "hollow", "bend", "den", "cellar", "shaft", "mouth", "keep", "pit", "root", "drop", "arch", "court", "nest", "way", "lantern"];
 
     /// Settled with the world, not when a player walked by in an older save.
     internal static bool IsPlaced(int seed) => seed % 1000000 >= FirstSeed;
@@ -60,8 +62,9 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
     internal static string NameOf(int seed)
     {
         if (!IsPlaced(seed)) return CaveLife.TownName;
-        var r = new Random(unchecked(seed * 17 + 90001));
-        return First[r.Next(First.Length)] + Last[r.Next(Last.Length)];
+        // By the square of the map it is in: two towns of a world never share a name.
+        int n = seed / 1000000 * 397 % (First.Length * Last.Length);
+        return First[n / Last.Length] + Last[n % Last.Length];
     }
 
     #endregion
@@ -83,7 +86,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
             _planned = true;
             Plan();
         }
-        if (_done.Count < Sides * Sides && Halls.TownAssets.IsCompletedSuccessfully
+        if (_done.Count < Sides * Sides && Halls.TownAssets is { IsCompletedSuccessfully: true }
             && Residents.FitToRegion(world, data, default, CaveKind.Town) == CaveKind.Town) Advance(world, work, data);
         Approach(world, work);
     }

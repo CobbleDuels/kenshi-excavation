@@ -374,21 +374,35 @@ static class Halls
     static Lazy<Meitou.Simulation.Navigation.NavDoorGeometry>? _doors;
 
     static Task? _townAssets;
+    static readonly object TownAssetsGate = new();
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<(BuildingFootprint? Size, Meitou.Simulation.Locks.DoorSpot[] Doors)>>> TownLots = new();
 
-    /// The buildings of the towns, read apart the first time a town is thought of: before a world there is no install to read them from.
-    internal static Task TownAssets => _townAssets ??= Task.Run(() =>
+    internal static Task<(BuildingFootprint? Size, Meitou.Simulation.Locks.DoorSpot[] Doors)> TownLot(string record) =>
+        TownLots.GetOrAdd(record, static id => new(() => Task.Run(() => (TownSizeOf(id), TownDoors(id))))).Value;
+
+    /// Read the town buildings once an install is available.
+    internal static Task? TownAssets
     {
-        foreach (string record in TownPlan.Records)
+        get
         {
-            Measure(record);
-            foreach (var door in Doors(record)) { }
+            if (_c?.Terrain._host.Install is null) return null;
+            lock (TownAssetsGate) return _townAssets ??= Task.Run(() =>
+            {
+                foreach (string record in TownPlan.Records)
+                {
+                    TownSizeOf(record);
+                    TownDoors(record);
+                }
+                foreach (string record in TownFurnishing.Records) TownSizeOf(record);
+            });
         }
-        foreach (string record in TownFurnishing.Records) Measure(record);
-    });
+    }
 
     internal static void Prepare(ModContext c)
     {
         _c = c;
+        _townAssets = null;
+        TownLots.Clear();
         _footprints = new(() => new(c.Terrain._host.Install!, c.Data, null));
         _doors = new(() => new(c.Terrain._host.Install!, c.Data));
     }
@@ -398,6 +412,26 @@ static class Halls
 
     /// Any building's size, once the game has it.
     internal static BuildingFootprint? Measure(string record) => _footprints!.Value.Wait(record);
+
+    internal static BuildingFootprint? TownSizeOf(string record)
+    {
+        if (_c?.Terrain._host.Install is null || _c.Data.Find(record) is not { Type: Meitou.Data.Fcs.FcsRecordType.Building }) return null;
+        try { return Measure(record); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Meitou.Data.Ogre.OgreFormatException)
+        {
+            return null;
+        }
+    }
+
+    internal static Meitou.Simulation.Locks.DoorSpot[] TownDoors(string record)
+    {
+        if (_c?.Terrain._host.Install is null) return [];
+        try { return Doors(record).ToArray(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Meitou.Data.Ogre.OgreFormatException)
+        {
+            return [];
+        }
+    }
     internal static BuildingBuildData? BuildData(string record) => _c.Data.Find(record) is { } r ? BuildingBuildData.From(r) : null;
     internal static IReadOnlyList<(Vector3[] Vertices, int[] Indices)> Walls(string record) => _footprints!.Value.Mesh(record, false);
     /// The doors of a building, seen from its own origin.
@@ -553,6 +587,11 @@ public sealed partial class DigWork
                 continue;
             }
             var pieces = fit.All.ToArray();
+            if (pieces.Any(piece => Caves.Any(c => c.IsTown && Meets(piece.Plan, c))))
+            {
+                Notice(world, b.Owner, "The rock cannot be opened into an underground town");
+                continue;
+            }
             if (_digs.Count + pieces.Length > Net.MaxDigs || world.Terrain.Patches.Count + _digs.Count(o => !o.Started) + pieces.Length > WorldTerrain.MaxPatches)
             {
                 Notice(world, b.Owner, "The land can't take more digs");

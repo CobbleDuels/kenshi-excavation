@@ -55,12 +55,14 @@ static class TownLayoutData
         {
             posts[i] = new((TownUse)Count(r.ReadByte(), (int)TownUse.Tower), r.ReadString());
             string record = r.ReadString();
-            var position = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-            var rotation = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-            lots[i] = new(record, position, rotation, Vector(), Vector(), Vector(), Vector(), Vector(), r.ReadSingle(), Vector());
+            var position = new Vector3(Scalar(), Scalar(), Scalar());
+            var rotation = new Quaternion(Scalar(), Scalar(), Scalar(), Scalar());
+            if (!(rotation.LengthSquared() is > 0.5f and < 1.5f))
+                throw new InvalidDataException("Invalid underground town rotation");
+            lots[i] = new(record, position, rotation, Vector(), Vector(), Vector(), Vector(), Vector(), Scalar(), Vector());
         }
         int rooms = Count(r.ReadByte(), 7);
-        if (rooms != cave.Segments.Count(t => t.WidthA >= TownPlan.ChamberWidth))
+        if (rooms < 2 || rooms != cave.Segments.Count(t => t.WidthA >= TownPlan.ChamberWidth))
             throw new InvalidDataException("Invalid underground town chambers");
         var uses = new byte[rooms];
         for (int i = 0; i < rooms; i++) uses[i] = (byte)Count(r.ReadByte(), 6);
@@ -69,7 +71,12 @@ static class TownLayoutData
         var identity = new TownIdentity(size, region, ambience, faction, market, style, name, guard, posts, uses, Crews(), Crews(), wanted);
         cave.Town = TownPlan.RegionalPlan(cave, identity, lots, lamps);
 
-        Vector2 Vector() => new(r.ReadSingle(), r.ReadSingle());
+        Vector2 Vector() => new(Scalar(), Scalar());
+        float Scalar()
+        {
+            float value = r.ReadSingle();
+            return float.IsFinite(value) ? value : throw new InvalidDataException("Invalid underground town coordinate");
+        }
         TownCrew[] Crews()
         {
             var crews = new TownCrew[Count(r.ReadUInt16(), 1024)];
