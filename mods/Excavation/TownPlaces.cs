@@ -169,7 +169,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
         for (int n = s.Vast && s.Tried <= VastTries ? VastSteps : 1; !s.Candidate.Advance($"{DigWork.CavePrefix}{s.Seed}", out cave);)
             if (--n <= 0) return;
         s.Candidate = null;
-        if (cave is null || Scatterer.UnderTown(data, cave) || work.IsBlocked(world, cave)) return;
+        if (cave is null || Scatterer.UnderTown(data, cave) || work.IsBlocked(world, cave) || Stones.Blocks(cave)) return;
         Finish(cave);
 
         void Finish(Cave? town)

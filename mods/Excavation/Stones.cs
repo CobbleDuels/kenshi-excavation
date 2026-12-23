@@ -41,8 +41,47 @@ static class Stones
         return false;
     }
 
+    /// One that stands beside a cave can be so large that its body reaches down into it and shuts the way.
+    static bool Reaches(ZoneGeometryGatherer at, FoliageObstacles.FoliageObstacle o)
+    {
+        if (o.Collision is null || at._map.Edits?.Current is not { } edits) return false;
+        var (column, row) = WorldLayout.ToSample(o.Position.X, o.Position.Z);
+        const int far = (int)Far * 2 / WorldLayout.SampleSpacing;
+        var ours = edits.All.Where(p => p.Id.StartsWith(_prefix, StringComparison.Ordinal)
+            && p.Touches((int)column - far, (int)row - far, (int)column + far, (int)row + far)).ToArray();
+        if (ours.Length == 0 || at._collision.Get(o.Collision) is not { } stone) return false;
+        foreach (var chunk in stone.Shapes)
+        {
+            Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+            foreach (var v in chunk.Vertices)
+            {
+                var m = Vector3.Transform(v, o.Transform);
+                (min, max) = (Vector3.Min(min, m), Vector3.Max(max, m));
+            }
+            if (min.X > max.X) continue;
+            var (ax, az) = WorldLayout.ToSample(min.X, min.Z);
+            var (bx, bz) = WorldLayout.ToSample(max.X, max.Z);
+            int c0 = (int)MathF.Round((float)Math.Min(ax, bx)), c1 = (int)MathF.Round((float)Math.Max(ax, bx));
+            int r0 = (int)MathF.Round((float)Math.Min(az, bz)), r1 = (int)MathF.Round((float)Math.Max(az, bz));
+            foreach (var patch in ours)
+            {
+                if (!patch.Touches(c0, r0, c1 + 1, r1 + 1)) continue;
+                for (int r = r0; r <= r1; r++)
+                    for (int c = c0; c <= c1; c++)
+                    {
+                        if (!patch.TryGet(c, r, out _)) continue;
+                        var (wx, wz) = WorldLayout.FromSample(c, r);
+                        var (x, z) = ((float)wx, (float)wz);
+                        float floor = at.TerrainHeight(x, z);
+                        if (min.Y < floor + 25 && max.Y > floor && at._map.HeightAt(x, z, TerrainPatches.Empty) - floor > 60) return true;
+                    }
+            }
+        }
+        return false;
+    }
+
     static bool Stays(ZoneGeometryGatherer __instance, FoliageObstacles.FoliageObstacle o) =>
-        !Fell(__instance, o.Position) && !InTheWay(_digs(), o.Position, o.Transform, o.Walkable ? null : o.Collision, __instance._collision);
+        !Fell(__instance, o.Position) && !Reaches(__instance, o) && !InTheWay(_digs(), o.Position, o.Transform, o.Walkable ? null : o.Collision, __instance._collision);
 
     static bool InTheWay(DigView[] digs, Vector3 at, in Matrix4x4 transform, string? collision, CollisionCache shapes)
     {
@@ -82,18 +121,126 @@ static class Stones
     /// and stand far beyond the dig, so they can't leave with the soil: their inside stays closed to people.
     internal static bool Blocks(Plan plan, Func<float, float> floorAt)
     {
-        const float head = 18; // what people need above the floor
         const float step = 9;
-        if (_data is not { } data || _install() is not { } install) return false;
-        var shapes = _shapes ??= new(install);
-        var middle = plan.ToMap(new((plan.Shape.Start + plan.Shape.End) / 2, 0));
-        var features = _features ??= MapFeatureFile.Open(install);
-        var zone = WorldLayout.ZoneOf(middle.X, middle.Y);
         Vector2 a = plan.ToMap(new(plan.Shape.Start, -plan.Shape.Reach)), b = plan.ToMap(new(plan.Shape.End, plan.Shape.Reach));
-        Vector2 low = Vector2.Min(a, b), high = Vector2.Max(a, b);
-        var near = new List<Vector3[]>();
-        for (int z = zone.Y - 1; z <= zone.Y + 1; z++)
-            for (int x = zone.X - 1; x <= zone.X + 1; x++)
+        var near = Rocks(Vector2.Min(a, b), Vector2.Max(a, b));
+        if (near.Count == 0) return false;
+
+        int free = 0, closed = 0;
+        for (float x = plan.Shape.Start - 36; x <= plan.Shape.End; x += step)
+        {
+            float half = MathF.Max(plan.Shape.HalfWidthAt(MathF.Max(x, plan.Shape.Start)) - 9, 0), floor = floorAt(x);
+            int open = 0;
+            for (float y = -half; y <= half; y += step)
+            {
+                if (Closed(near, plan.ToMap(new(x, y)), floor)) closed++;
+                else open++;
+            }
+            free += open;
+            if (open < 2 && half >= step) return true; // no way past it
+        }
+        return closed > free;
+    }
+
+    /// The same for a town, before the world gets it: from the mouth, can people walk to every part of it around those rocks, and is there room
+    /// for its houses? A town cut off would stand empty for good.
+    internal static bool Blocks(Cave town)
+    {
+        const float step = 9;
+        Vector2 low = new(float.MaxValue), high = new(float.MinValue);
+        foreach (var s in town.Segments)
+        {
+            Vector2 wide = new(MathF.Max(s.WidthA, s.WidthB));
+            low = Vector2.Min(low, Vector2.Min(s.A, s.B) - wide);
+            high = Vector2.Max(high, Vector2.Max(s.A, s.B) + wide);
+        }
+        var near = Rocks(low, high);
+        if (near.Count == 0) return false;
+
+        int columns = (int)((high.X - low.X) / step) + 3, rows = (int)((high.Y - low.Y) / step) + 3;
+        var floors = new float[columns * rows];
+        var depth = new float[columns * rows]; // how far inside a segment: the one that holds the point best gives its floor
+        foreach (var s in town.Segments)
+        {
+            var line = s.B - s.A;
+            float wide = MathF.Max(s.WidthA, s.WidthB), length = line.LengthSquared();
+            var (i0, j0) = Cell(Vector2.Min(s.A, s.B) - new Vector2(wide));
+            var (i1, j1) = Cell(Vector2.Max(s.A, s.B) + new Vector2(wide));
+            for (int j = j0; j <= j1; j++)
+                for (int i = i0; i <= i1; i++)
+                {
+                    var p = Point(i, j);
+                    float t = length < 1 ? 0 : Math.Clamp(Vector2.Dot(p - s.A, line) / length, 0, 1);
+                    float inside = float.Lerp(s.WidthA, s.WidthB, t) * 0.8f - Vector2.Distance(p, s.A + line * t);
+                    if (inside <= depth[j * columns + i]) continue;
+                    depth[j * columns + i] = inside;
+                    floors[j * columns + i] = float.Lerp(s.FloorA, s.FloorB, t);
+                }
+        }
+
+        // 0 rock around the cave, 1 floor, 2 one of the huge rocks, 3 walked.
+        var state = new byte[columns * rows];
+        int floor = 0, closed = 0;
+        for (int k = 0; k < state.Length; k++)
+        {
+            if (depth[k] <= 0) continue;
+            floor++;
+            bool shut = Closed(near, Point(k % columns, k / columns), floors[k]);
+            if (shut) closed++;
+            state[k] = (byte)(shut ? 2 : 1);
+        }
+        if (closed > floor / 10) return true;
+        if (closed == 0) return false;
+
+        var queue = new Queue<int>();
+        Walk(Nearest(town.Segments[0].A));
+        while (queue.TryDequeue(out int k))
+        {
+            Walk(k - 1);
+            Walk(k + 1);
+            Walk(k - columns);
+            Walk(k + columns);
+        }
+        return !Array.TrueForAll(town.Segments, s => Reached(s.A) && Reached(s.B));
+
+        (int, int) Cell(Vector2 p) => (Math.Clamp((int)((p.X - low.X) / step) + 1, 1, columns - 2), Math.Clamp((int)((p.Y - low.Y) / step) + 1, 1, rows - 2));
+        Vector2 Point(int i, int j) => low + new Vector2(i - 1, j - 1) * step;
+        bool Reached(Vector2 p) => state[Nearest(p)] == 3;
+
+        // The free cell closest to the point, a few cells around it.
+        int Nearest(Vector2 p)
+        {
+            var (i, j) = Cell(p);
+            int best = j * columns + i;
+            float far = float.MaxValue;
+            for (int y = Math.Max(1, j - 5); y <= Math.Min(rows - 2, j + 5); y++)
+                for (int x = Math.Max(1, i - 5); x <= Math.Min(columns - 2, i + 5); x++)
+                    if (Free(y * columns + x) && Vector2.DistanceSquared(Point(x, y), p) is var d && d < far) (best, far) = (y * columns + x, d);
+            return best;
+        }
+
+        // People keep some distance from a rock.
+        bool Free(int k) => state[k] is 1 or 3 && state[k - 1] != 2 && state[k + 1] != 2 && state[k - columns] != 2 && state[k + columns] != 2;
+
+        void Walk(int k)
+        {
+            if (state[k] != 1 || !Free(k)) return;
+            state[k] = 3;
+            queue.Enqueue(k);
+        }
+    }
+
+    readonly record struct Rock(Vector2 Min, Vector2 Max, float Top, Vector3[] Faces);
+
+    static List<Rock> Rocks(Vector2 low, Vector2 high)
+    {
+        var near = new List<Rock>();
+        if (_data is not { } data || _install() is not { } install) return near;
+        var shapes = _shapes ??= new(install);
+        var features = _features ??= MapFeatureFile.Open(install);
+        ZoneCoordinate from = WorldLayout.ZoneOf(low.X, low.Y), to = WorldLayout.ZoneOf(high.X, high.Y);
+        for (int z = Math.Min(from.Y, to.Y) - 1; z <= Math.Max(from.Y, to.Y) + 1; z++)
+            for (int x = Math.Min(from.X, to.X) - 1; x <= Math.Max(from.X, to.X) + 1; x++)
             {
                 int index = z * WorldLayout.ZoneCount + x;
                 if (x < 0 || z < 0 || x >= WorldLayout.ZoneCount || z >= WorldLayout.ZoneCount || index >= features.Zones.Count) continue;
@@ -105,49 +252,42 @@ static class Stones
                     foreach (var chunk in rock.Shapes)
                     {
                         var points = Array.ConvertAll(chunk.Vertices, v => Vector3.Transform(v, place));
-                        if (points.Length == 0 || points.Max(p => p.X) < low.X || points.Min(p => p.X) > high.X
-                            || points.Max(p => p.Z) < low.Y || points.Min(p => p.Z) > high.Y) continue;
-                        near.Add([.. chunk.Indices.Select(i => points[i])]);
+                        if (points.Length == 0) continue;
+                        Vector2 min = new(points.Min(p => p.X), points.Min(p => p.Z)), max = new(points.Max(p => p.X), points.Max(p => p.Z));
+                        if (max.X < low.X || min.X > high.X || max.Y < low.Y || min.Y > high.Y) continue;
+                        near.Add(new(min, max, points.Max(p => p.Y), [.. chunk.Indices.Select(i => points[i])]));
                     }
                 }
             }
-        if (near.Count == 0) return false;
+        return near;
+    }
 
-        int free = 0, closed = 0;
-        for (float x = plan.Shape.Start - 36; x <= plan.Shape.End; x += step)
-        {
-            float half = MathF.Max(plan.Shape.HalfWidthAt(MathF.Max(x, plan.Shape.Start)) - 9, 0), floor = floorAt(x);
-            int open = 0;
-            for (float y = -half; y <= half; y += step)
-            {
-                var at = plan.ToMap(new(x, y));
-                if (near.Exists(rock => Closed(rock, at, floor))) closed++;
-                else open++;
-            }
-            free += open;
-            if (open < 2 && half >= step) return true; // no way past it
-        }
-        return closed > free;
+    static bool Closed(List<Rock> near, Vector2 at, float floor)
+    {
+        foreach (var rock in near)
+            if (at.X >= rock.Min.X && at.X <= rock.Max.X && at.Y >= rock.Min.Y && at.Y <= rock.Max.Y && rock.Top > floor && Closed(rock.Faces, at, floor)) return true;
+        return false;
+    }
 
-        // Straight up from the floor: under its top means inside it.
-        static bool Closed(Vector3[] rock, Vector2 at, float floor)
+    // Straight up from the floor: under its top means inside it.
+    static bool Closed(Vector3[] rock, Vector2 at, float floor)
+    {
+        const float head = 18; // what people need above the floor
+        float nearest = float.MaxValue;
+        bool top = false;
+        for (int i = 0; i + 2 < rock.Length; i += 3)
         {
-            float nearest = float.MaxValue;
-            bool top = false;
-            for (int i = 0; i + 2 < rock.Length; i += 3)
-            {
-                Vector3 a = rock[i], b = rock[i + 1], c = rock[i + 2];
-                float area = (b.X - a.X) * (c.Z - a.Z) - (b.Z - a.Z) * (c.X - a.X);
-                if (MathF.Abs(area) < 1e-6f) continue;
-                float u = ((b.X - at.X) * (c.Z - at.Y) - (b.Z - at.Y) * (c.X - at.X)) / area;
-                float v = ((c.X - at.X) * (a.Z - at.Y) - (c.Z - at.Y) * (a.X - at.X)) / area;
-                float w = 1 - u - v;
-                if (u < 0 || v < 0 || w < 0) continue;
-                float y = u * a.Y + v * b.Y + w * c.Y;
-                if (y > floor + 1 && y < nearest) (nearest, top) = (y, area < 0);
-            }
-            return nearest < float.MaxValue && (top || nearest < floor + head);
+            Vector3 a = rock[i], b = rock[i + 1], c = rock[i + 2];
+            float area = (b.X - a.X) * (c.Z - a.Z) - (b.Z - a.Z) * (c.X - a.X);
+            if (MathF.Abs(area) < 1e-6f) continue;
+            float u = ((b.X - at.X) * (c.Z - at.Y) - (b.Z - at.Y) * (c.X - at.X)) / area;
+            float v = ((c.X - at.X) * (a.Z - at.Y) - (c.Z - at.Y) * (a.X - at.X)) / area;
+            float w = 1 - u - v;
+            if (u < 0 || v < 0 || w < 0) continue;
+            float y = u * a.Y + v * b.Y + w * c.Y;
+            if (y > floor + 1 && y < nearest) (nearest, top) = (y, area < 0);
         }
+        return nearest < float.MaxValue && (top || nearest < floor + head);
     }
 
     /// The zone without the grass and bushes that would come up through the floor of a gate or a tower. What the paths go around stays.
