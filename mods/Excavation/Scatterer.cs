@@ -82,6 +82,7 @@ sealed class Scatterer(ModTerrain terrain)
         s.Candidate ??= Try(world, data, s, caves);
         if (s.Candidate is { } place && !place.Advance($"{DigWork.CavePrefix}{s.Seed}", out cave)) return null;
         s.Candidate = null;
+        if (cave is { } built && IsLarge(built.Kind) && NearLarge(caves, built.Mouth)) cave = null;
         if (cave is null && ++s.Tried < Tries) return null;
         _search = null;
         return (s.Cell, cave);
@@ -127,11 +128,17 @@ sealed class Scatterer(ModTerrain terrain)
         // Facing the steepest climb: a wall, when there is one.
         var forward = Enumerable.Range(0, 12).Select(a => new Vector2(MathF.Cos(a * MathF.PI / 6), MathF.Sin(a * MathF.PI / 6)))
             .MaxBy(d => ground.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
+        bool roomForTown = (caves.Count + 1) / Excavation.CavesPerTown > caves.Count(o => o.Kind == CaveKind.Town);
+        var drawn = roomForTown ? Excavation.PickKind(s.Seed, town: true) : s.Kind;
         // The last tries accept a small cave, which fits almost any relief.
-        var kind = Residents.FitToRegion(world, data, p, s.Tried < OwnKindTries ? s.Kind : s.Tried < HideoutTries ? CaveKind.Hideout : CaveKind.Empty);
-        // Faction camps and ruins are rare: never two in the same area.
-        if (kind is CaveKind.Base or CaveKind.Ruin && caves.Any(o => o.Kind is CaveKind.Base or CaveKind.Ruin && Vector2.Distance(o.Mouth, p) < BetweenLarge))
+        var kind = Residents.FitToRegion(world, data, p, s.Tried < OwnKindTries ? drawn : s.Tried < HideoutTries ? CaveKind.Hideout : CaveKind.Empty);
+        if (IsLarge(kind) && NearLarge(caves, p))
             kind = Residents.FitToRegion(world, data, p, CaveKind.Den);
         return new(p, forward, ground, new(s.Seed, kind, ground.HeightAt));
     }
+
+    static bool IsLarge(CaveKind kind) => kind is CaveKind.Town or CaveKind.Base or CaveKind.Ruin;
+
+    static bool NearLarge(IReadOnlyList<Cave> caves, Vector2 p) =>
+        caves.Any(o => IsLarge(o.Kind) && Vector2.DistanceSquared(o.Mouth, p) < BetweenLarge * BetweenLarge);
 }

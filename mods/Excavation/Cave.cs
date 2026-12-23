@@ -9,7 +9,7 @@ public readonly record struct Segment(Vector2 A, Vector2 B, float FloorA, float 
 
 /// A whole cave as a single volume: its segments blend, so bends, rooms and forks have no seams.
 /// "Height" is half the height of the section, as in Tunnel: the ceiling sits at 1.55 times it.
-public enum CaveKind : byte { Den, Empty, Hideout, Base, Ruin }
+public enum CaveKind : byte { Den, Empty, Hideout, Base, Ruin, Town }
 
 /// "Patrols" walks between the rooms; the others stand guard where they are.
 public sealed record Group(string Tag, string Behavior, bool Patrols) { public int Platoon = -1, Squad = -1, Misses; public bool Searched; }
@@ -44,6 +44,7 @@ public sealed class Cave : ICavity
 
     /// Game hour when it was cleared, and how many times the next residents have been picked.
     public double ClearedAt = -1;
+    internal bool IsTown => Kind == CaveKind.Town && ClearedAt < 0;
     public int Waves;
     public bool Furnished; // already has the residents' furniture
     public bool Accessible; // already checked that people can get in
@@ -477,6 +478,7 @@ public sealed class Cave : ICavity
     /// The cave belongs to the first faction of players that builds in it, for as long as something of theirs stands there.
     internal void Claim(World world)
     {
+        if (IsTown) return;
         int heir = -1;
         foreach (var site in world.Buildings.All)
         {

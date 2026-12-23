@@ -342,8 +342,11 @@ public sealed class Excavation : IMod, IModDataPhase
 
     #endregion
 
-    /// Out of every ten: three dens, three empty, two hideouts, one faction camp and one ruin. Where a large one does not fit, a small one opens.
-    internal static CaveKind PickKind(int seed) => new Random(seed * 13 + 5).Next(10) switch
+    internal const int CavesPerTown = 12;
+
+    /// A rare town where there is room for one. Otherwise keep the original mix of natural caves.
+    internal static CaveKind PickKind(int seed, bool town = false) => town && new Random(unchecked(seed * 31 + 7639)).Next(CavesPerTown) == 0
+        ? CaveKind.Town : new Random(seed * 13 + 5).Next(10) switch
     {
         < 3 => CaveKind.Den, < 6 => CaveKind.Empty, < 8 => CaveKind.Hideout, 8 => CaveKind.Base, _ => CaveKind.Ruin,
     };
