@@ -27,7 +27,8 @@ public sealed class Sculpture(Vector3 start, int nx, int ny, int nz, float cell)
     /// "belongs" picks the faces by the inner end of the edge they cross, when the surface is shared between meshes: the piece that holds that point
     /// always reaches it. The middle of the edge can be closer to a neighbor whose grid ends before it, and then nobody would draw the face.
     /// "inward" turns the faces to the positive side, like the walls of a cave; otherwise outward, like a stone.
-    public Mesh Mesh(Vector3 origin, bool inward, Func<Vector3, Vector3, Vector3> normal, Func<Vector3, bool>? belongs = null, Vector2? tiling = null)
+    public Mesh Mesh(Vector3 origin, bool inward, Func<Vector3, Vector3, Vector3> normal, Func<Vector3, bool>? belongs = null,
+        Vector2? tiling = null, Func<Vector3, Vector3, (Vector2 Uv, Vector3 Tangent)>? project = null)
     {
         var points = new Vector3[Field.Length];
         var has = new bool[Field.Length];
@@ -80,9 +81,11 @@ public sealed class Sculpture(Vector3 start, int nx, int ny, int nz, float cell)
             Mesh.Vertex P(int n)
             {
                 var m = points[n] + origin;
-                var (uv, tangent) = axis.Y >= axis.X && axis.Y >= axis.Z ? (new Vector2(m.X, m.Z), Vector3.UnitX)
+                var nrm = normal(m, flat);
+                var (uv, tangent) = project is not null ? project(m, nrm)
+                    : axis.Y >= axis.X && axis.Y >= axis.Z ? (new Vector2(m.X, m.Z), Vector3.UnitX)
                     : axis.X > axis.Z ? (new Vector2(m.Z, -m.Y), Vector3.UnitZ) : (new Vector2(m.X, -m.Y), Vector3.UnitX);
-                return new(points[n], normal(m, flat), tangent, tiling is { } scale ? uv * scale : uv / TextureSize);
+                return new(points[n], nrm, tangent, tiling is { } scale ? uv * scale : uv / TextureSize);
             }
         }
     }
@@ -99,9 +102,8 @@ public sealed class Sculpture(Vector3 start, int nx, int ny, int nz, float cell)
     }
 
     /// The smooth normal of the field, or that of the face when the two disagree.
-    public static Vector3 Normal(Func<float, float, float, float> fieldAt, Vector3 m, Vector3 flat, float sense)
+    public static Vector3 Normal(Func<float, float, float, float> fieldAt, Vector3 m, Vector3 flat, float sense, float e = 4)
     {
-        const float e = 4;
         var g = sense * new Vector3(fieldAt(m.X + e, m.Y, m.Z) - fieldAt(m.X - e, m.Y, m.Z), fieldAt(m.X, m.Y + e, m.Z) - fieldAt(m.X, m.Y - e, m.Z),
             fieldAt(m.X, m.Y, m.Z + e) - fieldAt(m.X, m.Y, m.Z - e));
         return g.LengthSquared() < 1e-6f || Vector3.Dot(g, flat) <= 0 ? Vector3.Normalize(flat) : Vector3.Normalize(g);
