@@ -29,7 +29,7 @@
 | <img src="docs/images/camp.jpg" alt="A faction camp under a tent inside a cave"> | <img src="docs/images/bones.jpg" alt="A cave full of bones and fog"> |
 | **Find who lives there.** Animal dens, bandit hideouts, faction camps, ruins and a few whole towns. Each cave looks and sounds like its region: moss in the swamps, sand in the deserts, ash in the Ashlands. | **Make it yours.** Clear a cave, build inside, and dig on from its walls. |
 
-- **Build on several levels**, joined by stairs or ramps inside the rock.
+- **Build on several levels**, joined by stairs or ramps inside the rock, or one room right under another.
 - **Put whole buildings underground.** Place one inside a dig or a cave and the rock opens a hall deep enough for it.
 - **Let the mountain hold your walls.** Towers set into a slope and gates across a cave mouth get the rock closed around them.
 - **Fight for iron.** Some caves end in a rich vein that runs out, and factions come for it.

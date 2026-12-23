@@ -148,10 +148,10 @@ public sealed class Excavation : IMod, IModDataPhase
             ? CaveView.AimPoint(aimRay.Origin, aimRay.Direction)
             : frame.MovePoint(frame.Pointer);
         bool below = false;
-        if (!cancel && !below && Defend(frame, at, clicked)) return;
+        if (!cancel && Defend(frame, at, clicked)) return;
         bool free = frame.Ctrl, ramp = DigMode.Tool == Tool.Ramp, down = DigMode.Tool == Tool.Down;
         DigView? under = null;
-        if ((!below && !free) || cancel)
+        if (!free || cancel)
         {
             // Pointing at the floor picks the piece; pointing at the wall snaps another one to it.
             if (ray is { } r)
@@ -170,10 +170,10 @@ public sealed class Excavation : IMod, IModDataPhase
         }
 
         int people = frame.Selected.Count;
-        // One level down from the middle of a room is a room under it; from a wall it is a room past the stairs.
-        Vector2 onFloor = default;
-        if (!cancel && DigMode.Level < 0 && under is { Finished: true, Below: null } && ray is { } straight && Snapping.OnFloor(under, straight.Origin, straight.Direction) is { } spot)
-            (below, down, onFloor, under) = (true, true, spot, null);
+        // One level down from the floor of a room is a room under it; from a wall it is a room past the stairs.
+        var upper = cancel || free || DigMode.Level >= 0 || at is not { } hit ? null : Digs.FirstOrDefault(d => d is { Finished: true, Below: null, IsRamp: false, Downward: false, Breach: null, Plan.Shape.IsStairs: false }
+            && d.Owner == _faction && MathF.Abs(hit.Y - d.Floor) < 5 && d.Plan.Contains(hit.X, hit.Z));
+        if (upper is not null) (below, down, under) = (true, true, null);
         if (under is not null)
         {
             PointAtPiece(frame, under, people, clicked);
@@ -200,14 +200,8 @@ public sealed class Excavation : IMod, IModDataPhase
             DigMode.Aim = ("Point past a wall of your base to reach another level", true);
             return;
         }
-        Vector2 point = below ? onFloor : snap?.Point ?? new(at!.Value.X, at.Value.Z);
-        var neighbor = snap?.Neighbor;
-        if (below)
-            neighbor = Digs.Where(d => d is { Started: true, Finished: true, Below: null, IsRamp: false, Breach: null }
-                    && d.Owner == _faction && Vector2.DistanceSquared(FloorLink.Center(d.Plan), point) <= FloorLink.MaxDistance * FloorLink.MaxDistance)
-                .OrderByDescending(d => character is { } selected && MathF.Abs(selected.Position.Y - d.Floor) <= 10
-                    && d.IsOpenAt(new(selected.Position.X, selected.Position.Z)))
-                .ThenBy(d => Vector2.DistanceSquared(point, FloorLink.Center(d.Plan))).FirstOrDefault();
+        Vector2 point = snap?.Point ?? new(at!.Value.X, at.Value.Z);
+        var neighbor = upper ?? snap?.Neighbor;
         var near = character ?? characters.MinBy(p => Vector2.DistanceSquared(new(p.Position.X, p.Position.Z), point));
         if (near is null || Vector2.Distance(new(near.Position.X, near.Position.Z), point) > Planner.MaxReach)
         {
