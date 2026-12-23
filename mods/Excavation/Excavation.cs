@@ -74,6 +74,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
         c.AddSystem("breaches", _ => new BreachSource(), anchor);
+        Ore.Install(c);
         DigMode.Install(c);
         Guide.Install(c);
         Pickaxe.Install(c);

@@ -77,6 +77,16 @@ public sealed class Cave : ICavity
     /// The end of the branch that leads nowhere.
     public Vector3 DeadEnd => FloorPoint(Segments[^1].A);
 
+    /// A few steps before it, clear of the iron.
+    public Vector3 BeforeDeadEnd
+    {
+        get
+        {
+            var (end, before) = (Segments[^1].A, Segments[^2].A);
+            return FloorPoint(Vector2.Distance(before, end) < 1 ? end : end + Vector2.Normalize(before - end) * 60);
+        }
+    }
+
     Vector3 FloorPoint(Vector2 p) => new(p.X, FloorAt(p.X, p.Y), p.Y);
 
     readonly Vector2 _min, _max;

@@ -181,6 +181,13 @@ static class Residents
                 beasts.RemoveAll(t => residents.Any(p => p.TemplateId == t.Model));
                 people.RemoveAll(t => residents.Any(p => p.Faction == data.FactionIndex(t.Faction)));
             }
+            // Whoever knows of the iron comes for it before anyone else.
+            var coveting = world.SystemOf<Ore>()?.Coveting(cave.Id) ?? [];
+            if (people.Exists(t => coveting.Contains(t.Faction)))
+            {
+                people.RemoveAll(t => !coveting.Contains(t.Faction));
+                beasts.Clear();
+            }
             var (animal, majors) = cave.Kind switch { CaveKind.Den => (60, 8), CaveKind.Empty => (50, 10), CaveKind.Hideout => (30, 15), CaveKind.Ruin => (35, 25), _ => (20, 50) };
             int random = r.Next(100);
             Crew none = default;
@@ -306,7 +313,7 @@ static class Residents
         int largest = Enumerable.Range(0, rooms.Length).MaxBy(i => radii[i]);
         bool rich = cave.Kind is CaveKind.Ruin or CaveKind.Base;
         if (wave == 0 || r.Next(rich ? 2 : 5) == 0)
-            DropItems(Rare[r.Next(Rare.Length)], 1, cave.DeadEnd, 6);
+            DropItems(Rare[r.Next(Rare.Length)], 1, Ore.AmountIn(cave) > 0 ? cave.BeforeDeadEnd : cave.DeadEnd, 6);
         for (int i = 0; i < rooms.Length && budget > 0; i++)
         {
             if (wave > 0 && r.Next(3) == 0) continue;

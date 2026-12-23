@@ -25,12 +25,12 @@ namespace Excavation;
 /// Camera, click and feet follow the same volume: only what was dug counts.
 static class CaveView
 {
-    const string Prefix = "excavation|", OpenSky = "-outside.mesh", OutsideStone = "-stone-outside.mesh";
+    internal const string Prefix = "excavation|", OpenSky = "-outside.mesh", OutsideStone = "-stone-outside.mesh";
 
     static readonly TerrainEditLayer Layer = new(); // the terrain patches, minus the tunnels
     static readonly FieldInfo? Edits = AccessTools.Field(typeof(TerrainHeightmap), "<Edits>k__BackingField");
     static bool _drawCavities;
-    static readonly string Root = Path.Combine(Path.GetTempPath(), "excavation-mod"), Folder = Path.Combine(Root, Environment.ProcessId.ToString()); // one per running game
+    internal static readonly string Root = Path.Combine(Path.GetTempPath(), "excavation-mod"), Folder = Path.Combine(Root, Environment.ProcessId.ToString()); // one per running game
     static readonly FieldInfo? Host = Hooks.UniqueField(typeof(CameraSync), typeof(GameHost));
     const int LoadingFrames = 600; // at most
     static readonly Vector2[] Sides = [new(5, 0), new(-5, 0), new(0, 5), new(0, -5)];

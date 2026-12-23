@@ -130,6 +130,21 @@ static class Net
         return new(digs, caves);
     });
 
+    internal static void WriteOre(BinaryWriter w, OreRocks value)
+    {
+        w.Write((ushort)value.Rocks.Length);
+        foreach (var o in value.Rocks) { w.Write(o.Cave); w.Write(o.At.X); w.Write(o.At.Y); w.Write(o.At.Z); w.Write(o.Turn); w.Write(o.Left); }
+    }
+
+    internal static OreRocks ReadOre(BinaryReader r)
+    {
+        var rocks = new OreRock[Count(r, MaxCaves)];
+        for (int i = 0; i < rocks.Length; i++) rocks[i] = new(r.ReadString(), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), r.ReadSingle(), r.ReadInt32());
+        return new(rocks);
+    }
+
+    internal static readonly ISnapshotExtraCodec<OreRocks> OreCodec = new Extra<OreRocks>(WriteOre, ReadOre);
+
     internal static readonly ISnapshotExtraCodec<DigActivity> ActivityCodec = new Extra<DigActivity>((w, value) =>
     {
         w.Write((ushort)value.Progress.Count);
