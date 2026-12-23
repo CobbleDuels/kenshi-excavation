@@ -48,7 +48,7 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
     OreRocks? _published;
 
     /// How much iron a cave starts with. About one in three has none.
-    internal static int AmountIn(Cave c) => (uint)c.Seed / 7 % 3 == 0 ? 0 : 150 + (int)((uint)c.Seed / 21 % 8) * 50;
+    internal static int AmountIn(Cave c) => c.Kind == CaveKind.Town || (uint)c.Seed / 7 % 3 == 0 ? 0 : 150 + (int)((uint)c.Seed / 21 % 8) * 50;
 
     internal bool HasIron(string cave) => _rocks.TryGetValue(cave, out var rock) && rock.Left > 0;
 

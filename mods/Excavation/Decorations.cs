@@ -89,7 +89,7 @@ static class Decorations
 
             var deep = c.Rooms.MaxBy(s => Vector2.DistanceSquared(new(s.X, s.Z), c.Mouth));
             if (c.Kind is CaveKind.Den or CaveKind.Empty) Skeleton(new(deep.X, deep.Z), 50);
-            if (Ore.AmountIn(c) == 0) Skeleton(new(c.DeadEnd.X, c.DeadEnd.Z), 12);
+            if (c.Kind != CaveKind.Town && Ore.AmountIn(c) == 0) Skeleton(new(c.DeadEnd.X, c.DeadEnd.Z), 12);
         }
 
         /// Stones against the wall, sometimes with a stalagmite, a column or stalactites.

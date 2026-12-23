@@ -18,6 +18,10 @@ static class Residents
     const string AttackAll = "47957-rebirth.mod", AttackEnemies = "96361-rebirth.mod";
     const string RobotSpiders = "62778-rebirth.mod", Guards = "55647-rebirth.mod", AncientMachines = "42085-rebirth.mod", Savages = "3943-gamedata.base";
     const string DustBandits = "1302-gamedata.base", DustFaction = "200-gamedata.base";
+    const string TownFaction = "1233-gamedata.base", TownGuards = "98561-rebirth.mod", TownFolk = "1125-gamedata.base";
+    const string TownShop = "44856-rebirth.mod", TownRecruits = "50563-Dialogue.mod", TownIdle = "3011-gamedata.base";
+    const string Counter = "3469-otto.mod", Table = "3471-otto.mod";
+    internal const string TownTag = "/town/";
 
     static readonly HashSet<string> Bandits =
     [
@@ -133,6 +137,7 @@ static class Residents
             Arrive(incoming);
             return true;
         }
+        if (cave.Kind == CaveKind.Town) return SettleTown();
 
         cave.Furnished = cave.Kind is not (CaveKind.Den or CaveKind.Empty);
         switch (cave.Kind)
@@ -179,6 +184,55 @@ static class Residents
         cave.LootWave = 0;
         return true;
 
+        bool SettleTown()
+        {
+            var hall = Planned(rooms[largest]);
+            var side = new Vector2(-cave.Forward.Y, cave.Forward.X);
+            if (r.Next(2) == 0) side = -side;
+            // Keep the doorway and the middle of the hall free to walk through.
+            var counter = hall + side * 58;
+            var shopkeeper = counter + side * 30;
+            // The vendor template stocks its own squad shop beside the counter.
+            if (!MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, shopkeeper, 4)
+                && !MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false)) return false;
+
+            var post = cave.Mouth + cave.Forward * (cave.Setback + 42) + side * 18;
+            int guards = r.Next(2, 4);
+            if (!MoveIn(new(TownGuards, TownFaction), 0, guards, TownIdle, false, post, 8))
+                MoveIn(new(TownGuards, TownFaction), 0, guards, TownIdle, false);
+            MoveIn(new(TownRecruits, TownFaction), largest, 2, TownIdle, false, hall - side * 60, 10);
+
+            Build(Counter, counter, MathF.Atan2(side.X, side.Y));
+            var lamps = post - cave.Forward * 28;
+            Build(Torch, lamps, 0);
+            Build(Torch, lamps - side * 36, 0);
+            for (int i = 0; i < rooms.Length; i++)
+            {
+                var center = Planned(rooms[i]);
+                float radius = radii[i], a = r.NextSingle() * MathF.Tau;
+                if (i > 0 && i != largest) MoveIn(new(TownFolk, TownFaction), i, 3, TownIdle, false);
+                int lights = i == largest ? 8 : 6;
+                for (int j = 0; j < lights; j++)
+                    Build(j % 2 == 0 ? Campfire : LargeTorch, center + Toward(a + j * MathF.Tau / lights) * radius * 0.74f, a);
+                if (i == largest)
+                {
+                    Build(Table, hall - side * 42 + cave.Forward * 32, a);
+                    Build(Barrels, counter + cave.Forward * 34, a);
+                    continue;
+                }
+                Build(Table, center + Toward(a + 0.6f) * radius * 0.5f, a);
+                Build(Barrels, center + Toward(a + 2.6f) * radius * 0.68f, a);
+                if (i == 0) continue;
+                Build(LargeTent, center + Toward(a + 4.6f) * radius * 0.52f, a);
+                Build(Bed, center + Toward(a + 3.6f) * radius * 0.52f, a);
+                Build(Bed, center + Toward(a + 5.6f) * radius * 0.52f, a);
+            }
+            cave.Furnished = true;
+            return true;
+
+            void Build(string piece, Vector2 spot, float spin) => Assemble(piece, TownFaction, spot, spin, 16);
+        }
+
         // Ancient robots don't come back; otherwise the size of the cave favors whoever fits it, and always people or animals of this region.
         void Arrive(Wave incoming)
         {
@@ -200,7 +254,7 @@ static class Residents
                 people.AddRange(coveting.Where(f => !people.Exists(t => t.Faction == f.Key)).Select(f => new Crew(f.Value, f.Key)));
                 beasts.Clear();
             }
-            var (animal, majors) = cave.Kind switch { CaveKind.Den => (60, 8), CaveKind.Empty => (50, 10), CaveKind.Hideout => (30, 15), CaveKind.Ruin => (35, 25), _ => (20, 50) };
+            var (animal, majors) = cave.Kind switch { CaveKind.Den => (60, 8), CaveKind.Empty or CaveKind.Town => (50, 10), CaveKind.Hideout => (30, 15), CaveKind.Ruin => (35, 25), _ => (20, 50) };
             int random = r.Next(100);
             Crew none = default;
             var crew = random < animal && beasts.Count > 0 ? Pick(beasts, t => t.Weight, none) : PickKind(random >= 100 - majors, none);
@@ -241,13 +295,16 @@ static class Residents
             return fallback;
         }
 
-        void MoveIn(Crew crew, int room, int count, string behavior, bool patrols)
+        bool MoveIn(Crew crew, int room, int count, string behavior, bool patrols, Vector2? at = null, float? radius = null)
         {
             // Some of the game's groups come out of the draw empty; then another one of the same faction goes in.
             int id = -1;
-            foreach (var t in beasts.Concat(people).Where(t => t.Faction == crew.Faction && beasts.Contains(t) == beasts.Contains(crew)).OrderBy(_ => r.Next()).Prepend(crew))
+            var alternatives = cave.IsTown ? Enumerable.Empty<Crew>()
+                : beasts.Concat(people).Where(t => t.Faction == crew.Faction && beasts.Contains(t) == beasts.Contains(crew)).OrderBy(_ => r.Next());
+            foreach (var t in alternatives.Prepend(crew))
             {
-                id = population.SpawnPlatoon(world, data.FactionIndex(t.Faction), t.Model, 0, wave?.FromOutside ?? Planned(rooms[room]), 0, wave?.FromOutside is null ? radii[room] * 0.6f : 120, maxMembers: count);
+                id = population.SpawnPlatoon(world, data.FactionIndex(t.Faction), t.Model, 0, at ?? wave?.FromOutside ?? Planned(rooms[room]), 0,
+                    radius ?? (wave?.FromOutside is null ? radii[room] * 0.6f : 120), maxMembers: count);
                 if (id < 0) continue;
                 crew = t;
                 break;
@@ -255,12 +312,14 @@ static class Residents
             if (id >= 0)
             {
                 // Held by the mod, so the game does not send it wandering between towns off screen; the tag finds it again after loading.
-                string tag = $"{cave.Id}/{(wave is null ? "" : $"{cave.Waves + 1}.")}{cave.Groups.Count}";
+                string prefix = cave.IsTown ? TownTag : "/";
+                string tag = $"{cave.Id}{prefix}{(wave is null ? "" : $"{cave.Waves + 1}.")}{cave.Groups.Count}";
                 if (cave.Groups.Count == 0) (cave.Who, cave.Animal) = Name(data, crew.Model, data.FactionIndex(crew.Faction));
                 PopulationSystem.HoldPlatoon(world, id, mod, true);
                 world.Platoons.Find(id)!.ModTags[mod] = tag;
                 cave.Groups.Add(new(tag, behavior, patrols) { Platoon = id });
             }
+            return id >= 0;
         }
 
         void SetUpCamp(string faction, int room, int beds, bool headquarters)
@@ -442,7 +501,7 @@ static class Residents
         Vector3[]? patrolPoints = null;
         // Every other day, the patrols go out by day to hunt or rob nearby; at night everyone comes back.
         int hour = world.Hour, day = (int)(world.GameHours / 24);
-        bool exit = cave.Kind != CaveKind.Ruin && hour is >= 8 and < 18 && (cave.Seed + day) % 2 == 0;
+        bool exit = !cave.IsTown && cave.Kind != CaveKind.Ruin && hour is >= 8 and < 18 && (cave.Seed + day) % 2 == 0;
         // In a fight over the cave, each side looks for whoever still stands on the other.
         var rivals = new List<(int Faction, Vector3 Where)>();
         var owners = cave.Groups.Select(g => world.Platoons.Find(g.Platoon)).OfType<Meitou.Simulation.Factions.Platoon>().ToList();
@@ -463,6 +522,7 @@ static class Residents
                 group.Squad = squad.Id;
                 world.Defer(new SetSquadPackages(squad.Id, [new SquadPackage(0, group.Behavior)]) { Tick = world.Tick + 1 });
             }
+            if (cave.IsTown) continue;
             foreach (var id in squad.Members)
             {
                 if (!world.Characters.TryResolveNext(id, out int slot)) continue;
@@ -504,6 +564,16 @@ static class Residents
     /// The kind drawn, changed when nobody in the region could live there: with no faction or bandit it becomes a ruin or a den, with no animal it stays empty.
     public static CaveKind FitToRegion(World world, PopulationData data, Vector2 spot, CaveKind kind)
     {
+        if (kind == CaveKind.Town)
+        {
+            int faction = data.FactionIndex(TownFaction);
+            if (faction >= 0 && !data.IsPlayerFaction(world, faction)
+                && data.Ai.Package(TownIdle) is not null
+                && data.Db.Find(TownShop) is { Type: FcsRecordType.SquadTemplate } shop && SquadTemplate.From(shop).HasShop
+                && data.Db.Find(TownGuards) is { Type: FcsRecordType.SquadTemplate }
+                && data.Db.Find(TownFolk) is { Type: FcsRecordType.SquadTemplate }) return kind;
+            kind = CaveKind.Base;
+        }
         var (beasts, people, _) = OfRegion(data, spot, world);
         return kind switch
         {

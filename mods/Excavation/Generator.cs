@@ -83,6 +83,7 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
                 return Corridor(entrance, _r.Next(3, 7), 0.5f) is { } e1 && Room(e1, Between(88, 104), Between(54, 64)) is { } e2 && DeadEnd(Leave(e2, null));
 
             case CaveKind.Base:
+            case CaveKind.Town:
                 // Guardhouse, the hall, and the quarters around it.
                 return Corridor(entrance, _r.Next(3, 6), 0.4f) is { } b1 && Room(b1) is { } guardhouse
                     && Corridor(Leave(guardhouse, Between(-0.8f, 0.8f)), _r.Next(5, 10), 0.5f) is { } b2 && Room(b2, Between(145, 165), Between(78, 88)) is { } hall

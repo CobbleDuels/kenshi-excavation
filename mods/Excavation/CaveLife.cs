@@ -15,6 +15,7 @@ static class CaveLife
 {
     const float Discover = 450; // how close to the mouth someone has to come to find a cave
     const float Nearby = 1500, GiveUpDistance = 3000, TownRange = 25000;
+    internal const string TownName = "Underground town";
 
     public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify)
     {
@@ -41,10 +42,10 @@ static class CaveLife
         foreach (int faction in ore?.Escaped(world, c, data, mod) ?? [])
             if (c.Owner >= 0) notify(c.Owner, $"{data.Db.Find(data.FactionId(faction) ?? "")?.Name} got away and know about the iron in your cave");
 
-        SettleFight(world, c, data, mod, Witnesses);
+        if (!c.IsTown) SettleFight(world, c, data, mod, Witnesses);
         bool beaten = true;
         foreach (var g in c.Groups)
-            if (!IsBeaten(world, c, g, mod, inside))
+            if (c.IsTown ? TownGroupAlive(world, g, mod) : !IsBeaten(world, c, g, mod, inside))
             {
                 if (beaten && Platoon(world, g, mod) is { } owner) (c.Who, c.Animal) = Residents.Name(data, owner.TemplateId, owner.Faction);
                 beaten = false;
@@ -54,16 +55,16 @@ static class CaveLife
         {
             if (within.Contains(faction))
             {
-                c.Known[faction] = c.Who;
+                c.Known[faction] = c.IsTown ? TownName : c.Who;
                 ore?.See(c.Id, faction);
             }
-            else if (members.Exists(p => Distance(p, c.Mouth) < Discover) && c.Known.TryAdd(faction, "?"))
-                notify(faction, "Found a cave. It is marked on the map");
+            else if (members.Exists(p => Distance(p, c.Mouth) < Discover) && c.Known.TryAdd(faction, c.IsTown ? TownName : "?"))
+                notify(faction, c.IsTown ? "Found an underground town. It is marked on the map" : "Found a cave. It is marked on the map");
         }
 
         bool occupied = c.Groups.Count > 0;
         ore?.Mine(world, c.Id, occupied && !beaten && !c.Animal);
-        if (occupied)
+        if (occupied || c.IsTown)
         {
             c.EmptyChecks = beaten ? c.EmptyChecks + 1 : 0;
             foreach (var g in c.Groups) g.Misses = Platoon(world, g, mod) is null ? g.Misses + 1 : 0;
@@ -73,7 +74,7 @@ static class CaveLife
                 int cleared = (inside ? within : close).OrderBy(f => factions[f].Min(p => Distance(p, c.Mouth))).DefaultIfEmpty(-1).First();
                 MakeEmpty(world, c, data, mod, cleared, notify);
             }
-            if (beaten) return;
+            if (beaten || c.IsTown) return;
         }
         if (c.ClearedAt < 0) c.ClearedAt = world.GameHours;
         if (days <= 0) return;
@@ -144,6 +145,13 @@ static class CaveLife
 
     static Platoon? Platoon(World world, Group g, string mod) => world.Platoons.Find(g.Platoon) ?? world.Platoons.FindByTag(mod, g.Tag);
 
+    // A wounded or carried resident still lives here.
+    static bool TownGroupAlive(World world, Group group, string mod) =>
+        Platoon(world, group, mod) is { Dead: false } p
+        && (p.State != PlatoonState.Loaded || world.Squads.Find(p.SquadId) is not { } squad
+            || squad.Members.Any(id => world.Characters.TryResolveNext(id, out int slot) && world.Characters.Next[slot].Alive
+                && world.Characters.Cold(slot) is { IsPlayer: false, Medical: not { Dead: true } }));
+
     /// Nobody in the group defends the cave anymore: dead, jailed, too far away, or all down with the player in there.
     static bool IsBeaten(World world, Cave c, Group g, string mod, bool playerInside)
     {
@@ -203,12 +211,18 @@ static class CaveLife
                 previous = p.Faction;
                 Release(world, c, g, p, mod);
             }
+        bool wasTown = c.IsTown;
         string who = c.Who;
         bool animal = c.Animal;
         c.Groups.Clear();
         (c.Who, c.Animal, c.ClearedAt, c.EmptyChecks, c.ClearedFaction) = ("", false, world.GameHours, 0, faction);
         if (faction < 0) return;
         c.Known[faction] = "";
+        if (wasTown)
+        {
+            notify(faction, "Underground town deserted");
+            return;
+        }
         notify(faction, c.Owner == faction ? $"Your cave is safe again: {who} beaten" : $"Cave cleared: {who} beaten");
 
         // One cave less to rob caravans: the closest town hears about it.
@@ -272,6 +286,11 @@ sealed class CaveMap : IUiExtension
             var c = layout.Caves[i];
             if (i >= options.Survey.Length || options.Survey[i] is not { } survey || survey.Id != c.Id
                 || !survey.Known.TryGetValue(faction, out string? known)) continue;
+            if (c.Kind == CaveKind.Town && known == CaveLife.TownName)
+            {
+                yield return new(c.Mouth, "SmallPlace", Green, known, known, 0, 0.8f);
+                continue;
+            }
             var (group, color, row) = survey.Owner == faction ? ("Outpost", Green, "Yours") : known switch
             {
                 "" => ("SmallPlace", Grey, "Empty"), "?" => ("SmallPlace", Yellow, "Unexplored"), _ => ("Nest", Red, known),

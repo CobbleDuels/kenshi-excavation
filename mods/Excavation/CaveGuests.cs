@@ -32,6 +32,7 @@ sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IStateHashed
 
     public void Update(World world, Cave c, PopulationSystem population)
     {
+        if (c.IsTown) return;
         bool turn = world.Tick % Every == (uint)c.Seed % Every;
         if (!turn && _guests.GetValueOrDefault(c.Id, Guest.Spent) != Guest.Pending) return;
         bool empty = c.Accessible && c.Groups.Count == 0 && c.Owner < 0;
@@ -44,7 +45,7 @@ sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IStateHashed
         bool tracked = _guests.TryGetValue(c.Id, out var state);
         if (tracked && state == Guest.Spent) return false;
         bool captive = c.Kind is CaveKind.Hideout or CaveKind.Base;
-        if (!HasGuest(c) || !captive && c.Kind is not (CaveKind.Empty or CaveKind.Den)) return false;
+        if (!HasGuest(c) || !captive && c.Kind is not (CaveKind.Empty or CaveKind.Den or CaveKind.Town)) return false;
 
         string tag = GuestTag(c);
         var p = world.Platoons.FindByTag(mod, tag);

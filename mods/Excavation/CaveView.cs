@@ -680,7 +680,9 @@ static class CaveView
         {
             var rooms = c.Rooms;
             if (Vector3.Distance(c.Origin, _eye) > c.Reach + 1200) continue;
-            foreach (var (s, radius) in rooms.Zip(c.Radii)) _c.KeepEffect(Fog, EffectAnchor.At(s + new Vector3(0, 6, 0)).Scaled(0.15f * MathF.Sqrt(MoodOf(c).Fog) * radius / 80), 8, MoodOf(c).Haze);
+            var mood = MoodOf(c);
+            float fog = (c.Kind == CaveKind.Town ? 0.06f : 0.15f) * MathF.Sqrt(mood.Fog);
+            foreach (var (s, radius) in rooms.Zip(c.Radii)) _c.KeepEffect(Fog, EffectAnchor.At(s + new Vector3(0, 6, 0)).Scaled(fog * radius / 80), 8, mood.Haze);
             if (MoodOf(c).Flakes)
                 foreach (var s in rooms) _c.KeepEffect(Flakes, EffectAnchor.At(s + new Vector3(0, 60, 0)).Scaled(0.7f), 8);
             if (c.Kind is CaveKind.Den or CaveKind.Empty) _c.KeepEffect(Flies, EffectAnchor.At(rooms.MaxBy(s => Vector2.DistanceSquared(new(s.X, s.Z), c.Mouth)) + new Vector3(0, 10, 0)), 8);
@@ -991,6 +993,7 @@ static class CaveView
         Vector4 Paint(Vector3 p, Vector3 n, bool rock)
         {
             float light = 1, far = float.MaxValue, natural = 0, open = 0;
+            float darkness = cavity is Cave { Kind: CaveKind.Town } ? Darkness * 0.72f : Darkness;
             foreach (var v in group)
             {
                 if (v.Entrance is { } e) far = MathF.Min(far, Vector2.Distance(new(p.X, p.Z), e.Point));
@@ -998,7 +1001,7 @@ static class CaveView
                 far = MathF.Min(far, Vector2.Distance(new(p.X, p.Z), cave.Mouth));
                 natural = MathF.Max(natural, Mood.Step(-45, 0, cave.Field(p)));
             }
-            if (Darkness > 0)
+            if (darkness > 0)
             {
                 // Corners: how much of the way out from the wall is still empty, at three distances.
                 Span<float> reach = [7, 20, 48];
@@ -1013,7 +1016,7 @@ static class CaveView
                 }
                 float corner = 0.4f + 0.6f * open, crack = 0.86f + 0.14f * Mood.Noise(p / 9);
                 float day = MathF.Exp(-MathF.Max(0, far - 90) * (mood?.Gloom ?? 1) / 330);
-                light = Math.Clamp(1 + Darkness * (corner * crack * (1 - natural * 0.36f * (1 - day)) - 1), 0.12f, 1);
+                light = Math.Clamp(1 + darkness * (corner * crack * (1 - natural * 0.36f * (1 - day)) - 1), 0.12f, 1);
             }
             var tone = new Vector3(light);
             if (mood is null) return new(tone, 1);

@@ -21,6 +21,7 @@ sealed class CaveSound(ModStreams streams)
     readonly List<(double When, Vector3 At)> _splashes = [];
     string? _cave;
     Vector3[] _spots = [];
+    Random _dice = new(0);
     int _world = -1;
     double _clock, _nextTrace;
 
@@ -65,40 +66,42 @@ sealed class CaveSound(ModStreams streams)
         if (cave is null) { Fade(0); return; }
 
         var mood = CaveView.MoodOf(cave);
+        float quiet = cave.Kind == CaveKind.Town ? 0.3f : 1;
         bool inside = CaveView.Around(eye) is not null;
         float db = 20 * MathF.Log10(Math.Clamp(volume, 0.0001f, 1));
         if (_cave != cave.Id)
         {
             _cave = cave.Id;
             _spots = Spots(cave);
-            for (int i = 0; i < _next.Length; i++) _next[i] = _clock + 2 + Random.Shared.NextDouble() * 6;
+            _dice = new(unchecked(cave.Seed * 31 + 17));
+            for (int i = 0; i < _next.Length; i++) _next[i] = _clock + 2 + _dice.NextDouble() * 6;
         }
 
         // Deeper means closer to the drone and further from the wind.
         var mouth = new Vector3(cave.Mouth.X, cave.FloorAt(cave.Mouth.X, cave.Mouth.Y) + 25, cave.Mouth.Y);
         float deep = inside ? Mood.Step(60, 420, Vector3.Distance(eye, mouth)) : 0;
         Keep(Bed.Kind.Wind, mood.Wind * (inside ? 1 : 0.5f), mouth, -17, 760);
-        Keep(Bed.Kind.Drone, mood.Drone * (inside ? 0.25f + 0.75f * deep : 0.2f), inside ? eye : mouth, -19, 400);
+        Keep(Bed.Kind.Drone, quiet * mood.Drone * (inside ? 0.25f + 0.75f * deep : 0.2f), inside ? eye : mouth, -19, 400);
         Keep(Bed.Kind.Surf, mood.Surf * (inside ? 1 - 0.55f * deep : 0.4f), mouth, -15, 1400);
-        Keep(Bed.Kind.Insects, mood.Insects * (inside ? 1 - 0.6f * deep : 0.6f), mouth, -27, 900);
+        Keep(Bed.Kind.Insects, quiet * mood.Insects * (inside ? 1 - 0.6f * deep : 0.6f), mouth, -27, 900);
 
         if (!inside || _clips is not { IsCompletedSuccessfully: true } || _spots.Length == 0) return;
         Now(Kind.Drop, mood.Drips, -13, 520);
         Now(Kind.Pebbles, mood.Trickle * 0.8f, -17, 700);
         Now(Kind.Trickle, mood.Trickle, -23, 450);
-        Now(Kind.Groan, 0.28f * mood.Drone, -17, 1600);
+        Now(Kind.Groan, quiet * 0.28f * mood.Drone, -17, 1600);
         Now(Kind.Creak, mood.Metal + (cave.Kind == CaveKind.Ruin ? 1.2f : 0), -21, 1200);
-        Now(Kind.Chirp, mood.Insects * 3, -29, 420);
-        Now(Kind.Whisper, mood.Whispers * 0.7f, -25, 700);
+        Now(Kind.Chirp, quiet * mood.Insects * 3, -29, 420);
+        Now(Kind.Whisper, quiet * mood.Whispers * 0.7f, -25, 700);
 
         void Now(Kind kind, float perMinute, float level, float reach)
         {
             if (perMinute <= 0 || _clock < _next[(int)kind]) return;
             // Uneven gaps, now and then a long one.
-            double gap = -Math.Log(1 - 0.98 * Random.Shared.NextDouble()) * 60 / perMinute;
+            double gap = -Math.Log(1 - 0.98 * _dice.NextDouble()) * 60 / perMinute;
             _next[(int)kind] = _clock + Math.Max(kind == Kind.Drop ? 0.35 : 4, gap);
             if (_voices.Count >= VoiceLimit) return;
-            var random = Random.Shared;
+            var random = _dice;
             // Far things are heard from the dark end; small ones from somewhere around the listener.
             var near = kind is Kind.Groan or Kind.Creak or Kind.Whisper
                 ? _spots.Where(s => Vector3.Distance(s, eye) > 160).ToArray() : [.. _spots.Where(s => Vector3.Distance(s, eye) < reach * 0.8f)];
