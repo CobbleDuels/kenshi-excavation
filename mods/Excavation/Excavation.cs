@@ -387,6 +387,7 @@ public sealed class Excavation : IMod, IModDataPhase
         foreach (var t in snapshot.Treaties)
             if (t.Treaty == FactionTreaty.War && (t.First == _faction || t.Second == _faction)) _enemies.Add(t.First == _faction ? t.Second : t.First);
         CaveView.Darkness = _settings.Darkness;
+        if (!frame.Paused) CaveView.Flow((float)frame.Seconds);
         CaveView.Draw(layout.Digs, layout.Caves);
         _caveSound.Frame(frame, _settings.CaveSound, layout.Caves, at => _c.PlayEffect("50920-Newwworld.mod", at));
         if (_activity is { } activity)
