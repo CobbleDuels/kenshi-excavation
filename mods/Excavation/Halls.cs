@@ -21,7 +21,7 @@ static class Halls
     const float Tallest = 12;
     const float MaxStep = 14; // between two points of the terrain, still a slope people climb
     const int Choices = 12; // halls looked at before giving up
-    internal const float Deepest = 216;
+    internal const float Deepest = 252;
     const float Lowest = 110; // water sits at 100
     const int MostWays = 3;
     internal const string TooLow = "The mountain is too low here for this building", Uneven = "The cave floor drops too much here for this building",
@@ -101,9 +101,12 @@ static class Halls
                     foreach (var shape in Shape.AroundBuildings)
                         Fitting(shape, forward, false);
             Ground? ground = null;
-            foreach (var (hall, depth, _) in halls.Select(h => (h.Hall, Depth: height is { } y && sunk ? floor - y : Depth(h.Hall), h.Cost)).Where(h => h.Depth <= Deepest)
+            // A rough look at the mountain puts them in order; only those tried are measured in full.
+            foreach (var (hall, rough, _) in halls.OrderBy(h => h.Cost).Take(4 * Choices).Select(h => (h.Hall, Depth: height is { } y && sunk ? floor - y : Depth(h.Hall, 4), h.Cost)).Where(h => h.Depth <= Deepest)
                 .OrderBy(h => h.Cost * (1 + h.Depth / 100)).Take(Choices))
             {
+                float depth = height is not null && sunk ? rough : Depth(hall, 1);
+                if (depth > Deepest) continue;
                 float bottom = WorldLayout.RawToHeight(WorldLayout.HeightToRaw(floor - depth));
                 if (bottom < Lowest) continue;
                 var low = hall with { Floor = bottom };
@@ -116,9 +119,9 @@ static class Halls
             return null;
         }
 
-        float Depth(Tunnel hall)
+        float Depth(Tunnel hall, int coarse)
         {
-            float missing = MathF.Max(uneven ? dip : 0, Missing(hall, mountain));
+            float missing = MathF.Max(uneven ? dip : 0, Missing(hall, mountain, coarse));
             return missing <= 0 ? 0 : MathF.Ceiling(missing / Step) * Step;
         }
 
@@ -162,13 +165,13 @@ static class Halls
     }
 
     /// How much rock is missing over the roof; none when negative.
-    static float Missing(Tunnel hall, Func<float, float, float> mountain)
+    static float Missing(Tunnel hall, Func<float, float, float> mountain, int coarse = 1)
     {
         float most = float.MinValue;
-        for (float x = 0; x <= hall.Plan.Shape.End; x += Step)
+        for (float x = 0; x <= hall.Plan.Shape.End; x += Step * coarse)
         {
             var (wide, high) = hall.Section(x);
-            for (float side = -1; side <= 1; side += 0.2f)
+            for (float side = -1; side <= 1; side += coarse > 1 ? 0.5f : 0.2f)
             {
                 var p = hall.Plan.ToMap(new(x, side * wide));
                 float roof = hall.Ceiling(p.X, p.Y) - high + high * MathF.Sqrt(MathF.Max(0, 1 - side * side));
@@ -218,7 +221,7 @@ static class Halls
     /// The floors around a building as people walk them, a point every terrain sample, to know that nobody is cut off by a deeper hall.
     sealed class Ground
     {
-        const int Radius = 26, Side = 2 * Radius + 1, Slack = 8; // a few corners left over between two pieces don't matter
+        const int Radius = 36, Side = 2 * Radius + 1, Slack = 8; // a few corners left over between two pieces don't matter
         readonly Vector2 _center;
         readonly float[] _before = new float[Side * Side];
         readonly bool[] _reached;
@@ -266,8 +269,12 @@ static class Halls
         float[] With(float[] floors, Tunnel piece)
         {
             var after = (float[])floors.Clone();
-            for (int i = 0; i < after.Length; i++)
-                if (Point(i) is var p && piece.InPlan(p.X, p.Y) && piece.FloorAt(p.X, p.Y) is var floor && !(floor >= after[i])) after[i] = floor;
+            var corners = piece.Corners.Select(p => (p - _center) / Step).ToArray();
+            int x0 = Math.Max((int)corners.Min(p => p.X) + Radius - 1, 0), x1 = Math.Min((int)corners.Max(p => p.X) + Radius + 1, Side - 1);
+            int z0 = Math.Max((int)corners.Min(p => p.Y) + Radius - 1, 0), z1 = Math.Min((int)corners.Max(p => p.Y) + Radius + 1, Side - 1);
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                    if (Point(z * Side + x) is var p && piece.InPlan(p.X, p.Y) && piece.FloorAt(p.X, p.Y) is var floor && !(floor >= after[z * Side + x])) after[z * Side + x] = floor;
             return after;
         }
 
@@ -282,7 +289,7 @@ static class Halls
                 if (seen[i]) left++;
                 else lost++;
             }
-            return left > 0 || lost == 0 ? lost : int.MaxValue;
+            return left > 0 ? lost : int.MaxValue;
         }
 
         /// The slopes that keep the hall joined to every place around it; null when no way does.
@@ -291,13 +298,15 @@ static class Halls
             var ways = new List<Tunnel>();
             var floors = With(_before, hall);
             int lost = Lost(floors, hall);
-            var choices = lost <= Slack ? [] : Slopes().ToArray();
+            List<Tunnel> choices = lost <= Slack ? [] : [.. Slopes()];
             while (lost > Slack)
             {
                 (Tunnel Way, float[] Floors, int Lost)? best = null;
                 foreach (var way in choices)
                     if (With(floors, way) is var after && Lost(after, hall) is var still && still < (best?.Lost ?? lost)) best = (way, after, still);
                 if (best is not { } found || ways.Count == MostWays) return null;
+                choices.Remove(found.Way);
+                if (Stones.Blocks(found.Way.Plan, x => found.Way.Ramp!.Value.At(x, found.Way.Floor))) continue; // slow to find out, so only for the one that would be dug
                 ways.Add(found.Way);
                 (floors, lost) = (found.Floors, found.Lost);
             }
@@ -326,8 +335,7 @@ static class Halls
                             var shape = new Plan(Shape.Stairs(length), start, -outward, 18, 18);
                             var way = new Tunnel(shape, top, length + 4, Ramp: Levels.Slope(shape, top, hall.Floor - top));
                             if (Missing(way, mountain) > 0 || Array.Exists(buildings, b => way.InPlan(b.X, b.Z) && MathF.Abs(b.Y - way.FloorAt(b.X, b.Z)) > 3)
-                                || Array.Exists(digs, d => DigWork.Meets(shape, d.Plan) && (!share(d.Owner) || d.Downward || d.IsRamp))
-                                || Stones.Blocks(shape, x => way.Ramp!.Value.At(x, top))) continue;
+                                || Array.Exists(digs, d => DigWork.Meets(shape, d.Plan) && (!share(d.Owner) || d.Downward || d.IsRamp))) continue;
                             yield return way;
                             break;
                         }
