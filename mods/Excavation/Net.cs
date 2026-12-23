@@ -27,6 +27,7 @@ static class Net
     const int MaxCaves = 1024, MaxSegments = 1024, MaxFactions = 4096;
     // Old snapshots use only the low bits for CaveKind.
     const byte IndoorTownFlag = 128;
+    const byte RegionalTownFlag = 64;
     const int MaxIdLength = 10; // digits of a dig id
 
     internal static void Install(ModContext c)
@@ -265,13 +266,17 @@ static class Net
 
     static void WriteCave(BinaryWriter w, Cave c)
     {
-        w.Write(c.Id); w.Write(c.Seed); w.Write((byte)((byte)c.Kind | (c.IndoorTown ? IndoorTownFlag : 0))); Vector(w, c.Mouth); Vector(w, c.Forward); w.Write(c.Setback);
+        var payload = c.TownPayload;
+        w.Write(c.Id); w.Write(c.Seed);
+        w.Write((byte)((byte)c.Kind | (c.IndoorTown ? IndoorTownFlag : 0) | (payload is null ? 0 : RegionalTownFlag)));
+        Vector(w, c.Mouth); Vector(w, c.Forward); w.Write(c.Setback);
         w.Write((ushort)c.Segments.Length);
         foreach (var s in c.Segments)
         {
             Vector(w, s.A); Vector(w, s.B);
             w.Write(s.FloorA); w.Write(s.FloorB); w.Write(s.WidthA); w.Write(s.WidthB); w.Write(s.HeightA); w.Write(s.HeightB);
         }
+        if (payload is not null) w.Write(payload);
     }
 
     static Cave ReadCave(BinaryReader r)
@@ -286,7 +291,10 @@ static class Net
         if (segments.Length == 0) throw new InvalidDataException("Empty excavation cave");
         for (int i = 0; i < segments.Length; i++)
             segments[i] = new(Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-        return new(id, seed, segments, mouth, forward, setback) { Kind = (CaveKind)(kind & ~IndoorTownFlag), IndoorTown = (kind & IndoorTownFlag) != 0 };
+        var cave = new Cave(id, seed, segments, mouth, forward, setback)
+            { Kind = (CaveKind)(kind & ~(IndoorTownFlag | RegionalTownFlag)), IndoorTown = (kind & IndoorTownFlag) != 0 };
+        if ((kind & RegionalTownFlag) != 0) TownLayoutData.Read(cave, r);
+        return cave;
     }
 
     static void Mask(BinaryWriter w, ReadOnlyMemory<byte> mask)

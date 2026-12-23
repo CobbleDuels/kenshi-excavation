@@ -57,7 +57,7 @@ static class Decorations
             if (mood.Wet > 0.3f) Puddles();
             if (Springs.Of(c, mood) is { } spring && !dug(spring.Foot + new Vector3(0, 8, 0), spring.Reach)) Pool(spring);
         }
-        if (c.Chambered) { Growth(); Puddles(); }
+        if (c.Chambered && c.Town?.Identity is null) { Growth(); Puddles(); }
         Residents();
         Threshold();
         return [.. parts.Where(p => !p.Value.Empty).Select(p => new Part(p.Value, p.Key.Item1, p.Key.Item2))];
@@ -221,6 +221,8 @@ static class Decorations
         /// What grows in caves of this region, in patches.
         void Growth()
         {
+            bool regional = c.Town?.Identity is not null;
+            int chamberPlants = 0, budget = mood.Wet > 0.6f ? 28 : mood.Wet > 0 ? 12 : 4;
             foreach (var plant in mood.Plants)
             {
                 // The way in shows what the cave is like before the first room does.
@@ -229,12 +231,23 @@ static class Decorations
                 float largest = MathF.Max(max.X - min.X, MathF.Max(max.Y - min.Y, max.Z - min.Z));
                 foreach (var t in c.Segments)
                 {
+                    bool chamber = regional && t.WidthA >= TownPlan.ChamberWidth;
                     float length = Vector2.Distance(t.A, t.B), wide = (t.WidthA + t.WidthB) / 2;
-                    float expected = plant.Each * (length + 2 * wide) / 100;
+                    float expected = chamber ? plant.Each * mood.Wet : plant.Each * (length + 2 * wide) / 100;
                     for (int i = (int)(expected + r.NextSingle()); i > 0; i--)
                     {
-                        var p = Vector2.Lerp(t.A, t.B, r.NextSingle()) + Toward(Between(0, MathF.Tau)) * wide * MathF.Sqrt(r.NextSingle());
-                        if (c.Chambered && Vector2.DistanceSquared(p, c.Mouth) > (c.Setback + 150) * (c.Setback + 150)) continue;
+                        var point = Vector2.Lerp(t.A, t.B, r.NextSingle());
+                        var direction = Toward(Between(0, MathF.Tau));
+                        float radius = chamber ? Between(0.88f, 1.3f) : MathF.Sqrt(r.NextSingle());
+                        var p = point + direction * wide * radius;
+                        if (c.Chambered && !chamber && Vector2.DistanceSquared(p, c.Mouth) > (c.Setback + 150) * (c.Setback + 150)) continue;
+                        if (chamber)
+                        {
+                            if (chamberPlants >= budget || plant.Light || plant.Glows || TownPlan.KeepClear(c, p, plant.Large)) continue;
+                            Grow(p);
+                            chamberPlants++;
+                            continue;
+                        }
                         if (plant.Light && r.NextSingle() > MathF.Exp(-Vector2.Distance(p, c.Mouth) / 260)) continue;
                         for (int n = plant.Glows || plant.Spot != Mood.Spot.Floor ? r.Next(1, 3) : r.Next(2, 6); n > 0; n--) Grow(p + Toward(Between(0, MathF.Tau)) * Between(0, 26));
                     }

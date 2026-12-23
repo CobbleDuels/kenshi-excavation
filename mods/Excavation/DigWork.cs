@@ -21,7 +21,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 15; // of what goes into the save
+    const int Format = 16; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
     const int MaxOrdersPerTick = 16; // dig plans and wall orders, each
     internal const string CavePrefix = "cave-"; // ids of the natural caves
@@ -67,6 +67,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        TownLife.CheckVendors(world, Caves, mod);
         if (_cuts.Count > 0)
         {
             ApplyTerrain(world, _cuts);
@@ -413,6 +414,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     public void SlowWorld(World world)
     {
+        TownLife.CheckVendors(world, Caves, mod);
         HoldGates(world);
         Migrate(world);
         var population = world.SystemOf<Meitou.Simulation.Population.PopulationSystem>();
@@ -739,6 +741,15 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             {
                 TownLife.Hash(c, ref h);
                 if (c.IndoorTown) h.Add(1);
+                if (c.RegionalTownHash is { } townHash)
+                {
+                    h.Add(townHash);
+                    foreach (var s in c.Segments)
+                    {
+                        h.Add(s.A); h.Add(s.B); h.Add(s.FloorA); h.Add(s.FloorB);
+                        h.Add(s.WidthA); h.Add(s.WidthB); h.Add(s.HeightA); h.Add(s.HeightB);
+                    }
+                }
             }
             h.Add(c.LootWave ?? -1);
             foreach (var (faction, name) in c.Known)

@@ -4,7 +4,7 @@ using Meitou.Simulation.Navigation;
 
 namespace Excavation;
 
-sealed record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots)
+sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots)
 {
     const float Way = 26, Frontage = 104, Bay = 310;
     internal const float HalfWidth = 450, SectionHeight = 144, Spine = 2 * Bay;

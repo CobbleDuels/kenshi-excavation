@@ -150,7 +150,10 @@ sealed class Scatterer(ModTerrain terrain)
         var kind = Residents.FitToRegion(world, data, p, s.Tried < OwnKindTries ? drawn : s.Tried < HideoutTries ? CaveKind.Hideout : CaveKind.Empty);
         if (IsLarge(kind) && NearLarge(caves, p))
             kind = Residents.FitToRegion(world, data, p, CaveKind.Den);
-        return new(p, forward, ground, new(s.Seed, kind, ground.HeightAt));
+        return new(p, forward, ground, new(s.Seed, kind, ground.HeightAt)
+        {
+            Region = kind == CaveKind.Town ? mouth => TownRegion.At(data, mouth) : null,
+        });
     }
 
     static bool IsLarge(CaveKind kind) => kind is CaveKind.Town or CaveKind.Base or CaveKind.Ruin;

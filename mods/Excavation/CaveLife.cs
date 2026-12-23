@@ -291,7 +291,7 @@ sealed class CaveMap : IUiExtension
             var c = layout.Caves[i];
             if (i >= options.Survey.Length || options.Survey[i] is not { } survey || survey.Id != c.Id
                 || !survey.Known.TryGetValue(faction, out string? known)) continue;
-            if (c.Kind == CaveKind.Town && known == CaveLife.TownName)
+            if (c.Kind == CaveKind.Town && known == (c.Town?.Identity?.Name ?? CaveLife.TownName))
             {
                 yield return new(c.Mouth, "SmallPlace", Green, known, known, 0, 0.8f);
                 continue;

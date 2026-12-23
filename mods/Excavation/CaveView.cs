@@ -54,7 +54,7 @@ static class CaveView
     /// The drawn cavity a point is in, for sound: null in the open.
     public static ICavity? Around(Vector3 p) => TunnelAt(p);
 
-    public static Mood MoodOf(Cave c) => Moods.GetOrAdd((c.Id, c.Mouth), _ => Mood.At(c.Mouth.X, c.Mouth.Y, () =>
+    public static Mood MoodOf(Cave c) => c.Town?.Identity is { } identity ? Mood.For(identity.Ambience) : Moods.GetOrAdd((c.Id, c.Mouth), _ => Mood.At(c.Mouth.X, c.Mouth.Y, () =>
     {
         var areas = WeatherAreas.Load(_c.Terrain._host.Install!);
         return Meitou.Data.Gameplay.BiomeMap.Create(Meitou.Data.Gameplay.BiomeGroupData.LoadAll(_c.Data), areas);

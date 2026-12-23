@@ -55,6 +55,10 @@ public sealed class Cave : ICavity
     internal bool Chambered => Kind == CaveKind.Town && _square >= 0;
     internal bool IndoorTown { get; set; }
     internal TownPlan? Town;
+    byte[]? _townPayload;
+    ulong? _townHash;
+    internal byte[]? TownPayload => Town is { Identity: { } identity } plan ? _townPayload ??= TownLayoutData.Encode(plan, identity) : null;
+    internal ulong? RegionalTownHash => TownPayload is { } payload ? _townHash ??= TownLayoutData.Hash(payload) : null;
     internal long ShopWaitUntil;
     internal readonly SortedDictionary<string, double> TownPosts = new(StringComparer.Ordinal);
     internal double TownVisit, TownVisitUntil, TownRaid, TownRaidUntil;
@@ -620,6 +624,8 @@ public sealed class Cave : ICavity
         {
             TownLife.Write(this, w);
             w.Write(IndoorTown);
+            w.Write(TownPayload is not null);
+            if (TownPayload is { } payload) w.Write(payload);
         }
     }
 
@@ -662,6 +668,7 @@ public sealed class Cave : ICavity
         {
             TownLife.Read(cave, r);
             cave.IndoorTown = version >= 15 && r.ReadBoolean();
+            if (version >= 16 && r.ReadBoolean()) TownLayoutData.Read(cave, r);
         }
         return cave;
 
