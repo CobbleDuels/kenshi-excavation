@@ -423,8 +423,11 @@ static class TownLife
         if (cave.IndoorTown && post.Role == Role.Vendor && !Outdoors(post) && world.Buildings.Find(cave.Furniture[post.Lot]) is { } house)
         {
             shopGoal = ShopFloor(world, house, post.At);
+            // The game stocks a keeper with a home only from that home's stock containers, and ours has none: the shop has to be made first.
+            bool stocked = squad.Shop is not null || world.SystemOf<TradeSystem>()?.TemplateOf(squad.TemplateId) is null;
+            if (!stocked && squad.HomeBuilding is not null) AiSystem.SetHome(squad, null);
             // The cave saves the lot's construction ID, even when the population loader cannot resolve a mod-built home in the origin town.
-            if (squad.HomeBuilding?.Key != house.Id)
+            if (stocked && squad.HomeBuilding?.Key != house.Id)
             {
                 var lot = town.Lots[post.Lot];
                 var spot = shopGoal ?? new Vector3(post.At.X, house.Position.Y, post.At.Y);
