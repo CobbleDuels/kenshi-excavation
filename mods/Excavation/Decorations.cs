@@ -35,6 +35,7 @@ static class Decorations
     public static Part[] From(Cave c, Func<float, float, float> terrain, string folder, string cliff, Func<Vector3, float, bool> dug, Func<Vector3, bool> taken, Mood mood, Signs signs, List<Vector3> glows)
     {
         var r = new Random(c.Seed * 31 + 7);
+        if (c.Chambered && c.Town is null) c.Town = TownPlan.Fit(c);
         var parts = new Dictionary<(string, bool), Mesh>();
         Vector2 forward = c.Forward, side = new(-forward.Y, forward.X);
         float plane = MathF.Max(c.Setback - 18, 0);
@@ -56,6 +57,7 @@ static class Decorations
             if (mood.Wet > 0.3f) Puddles();
             if (Springs.Of(c, mood) is { } spring && !dug(spring.Foot + new Vector3(0, 8, 0), spring.Reach)) Pool(spring);
         }
+        if (c.Chambered) { Growth(); Puddles(); }
         Residents();
         Threshold();
         return [.. parts.Where(p => !p.Value.Empty).Select(p => new Part(p.Value, p.Key.Item1, p.Key.Item2))];
@@ -69,7 +71,7 @@ static class Decorations
                 float length = ab.Length();
                 if (length < 5) continue;
                 Vector2 d = ab / length, n = new(-d.Y, d.X);
-                for (float s = Between(0, 14); s < length; s += Between(12, 26))
+                for (float s = Between(0, 14); s < length; s += c.Chambered ? Between(30, 49) : Between(12, 26))
                     for (int l = -1; l <= 1; l += 2)
                     {
                         var p = t.A + d * s;
@@ -88,7 +90,7 @@ static class Decorations
                 float times = radius / 80;
                 for (float a = Between(0, 0.3f); a < MathF.Tau; a += Between(0.12f, 0.3f) / times)
                     if (Wall(center, Toward(a), radius * 1.6f + 30) is { } wall) AgainstWall(wall, Toward(a));
-                for (int i = (int)(r.Next(5, 10) * times * times); i > 0; i--)
+                for (int i = c.Chambered ? 0 : (int)(r.Next(5, 10) * times * times); i > 0; i--)
                 {
                     var p = center + Toward(Between(0, MathF.Tau)) * Between(0, radius * 0.95f);
                     if (c.Clearance(p.X, p.Y) > 14) Stalactites(p, 30);
@@ -107,7 +109,7 @@ static class Decorations
             float random = r.NextSingle(), floor = c.FloorAt(wall.X, wall.Y);
             if (random < 0.55f)
             {
-                float e = Between(1f, 2.6f);
+                float e = c.Chambered ? Between(0.42f, 0.95f) : Between(1f, 2.6f);
                 Place(Stone(Stones), cliff, true, At(wall + outward * Between(1, 8), floor + Between(-2, 4) * e), e, RandomSpin());
                 if (r.Next(2) == 0) Place(Stone(Stones), cliff, true, At(wall - outward * 4 + Turn(outward) * Between(-22, 22), floor), e * 0.5f, RandomSpin());
             }
@@ -232,6 +234,7 @@ static class Decorations
                     for (int i = (int)(expected + r.NextSingle()); i > 0; i--)
                     {
                         var p = Vector2.Lerp(t.A, t.B, r.NextSingle()) + Toward(Between(0, MathF.Tau)) * wide * MathF.Sqrt(r.NextSingle());
+                        if (c.Chambered && Vector2.DistanceSquared(p, c.Mouth) > (c.Setback + 150) * (c.Setback + 150)) continue;
                         if (plant.Light && r.NextSingle() > MathF.Exp(-Vector2.Distance(p, c.Mouth) / 260)) continue;
                         for (int n = plant.Glows || plant.Spot != Mood.Spot.Floor ? r.Next(1, 3) : r.Next(2, 6); n > 0; n--) Grow(p + Toward(Between(0, MathF.Tau)) * Between(0, 26));
                     }
@@ -264,6 +267,7 @@ static class Decorations
                     }
                     if (clearance < 2) return;
                     var spot = At(p, c.FloorAt(p.X, p.Y) - min.Y * scale - 0.6f);
+                    if (c.Chambered && TownPlan.KeepClear(c, p, Vector3.Max(Vector3.Abs(min), Vector3.Abs(max)).Length() * scale)) return;
                     Place(model, plant.Material, true, spot, scale, Align(c.FloorNormal(p.X, p.Y)) * turn);
                     if (plant.Glows && !dug(spot + new Vector3(0, 6, 0), 6)) glows.Add(spot + new Vector3(0, max.Y * scale, 0));
                 }
@@ -315,11 +319,21 @@ static class Decorations
         {
             const float step = 5;
             foreach (var t in c.Segments)
-                for (int i = r.Next(0, 2 + (int)(2 * mood.Wet)); i > 0; i--)
+                for (int i = c.Chambered ? r.Next(0, 2) : r.Next(0, 2 + (int)(2 * mood.Wet)); i > 0; i--)
                 {
-                    var p = Vector2.Lerp(t.A, t.B, r.NextSingle()) + Toward(Between(0, MathF.Tau)) * MathF.Min(t.WidthA, t.WidthB) * 0.6f * r.NextSingle();
-                    if (c.Clearance(p.X, p.Y) < 16 || c.Inward(p.X, p.Y) < plane + 20) continue;
-                    float reach = Between(14, 34), level = c.FloorAt(p.X, p.Y) + Between(0.5f, 0.9f), seed = Between(0, 900);
+                    var p = Vector2.Lerp(t.A, t.B, r.NextSingle());
+                    if (c.Chambered)
+                    {
+                        var direction = t.B - t.A;
+                        var bank = Vector2.Normalize(Turn(direction)) * (r.Next(2) == 0 ? -1 : 1);
+                        if (Wall(p, bank, MathF.Max(t.WidthA, t.WidthB) * 1.6f) is not { } wall) continue;
+                        p = wall - bank * Between(12, 19);
+                    }
+                    else p += Toward(Between(0, MathF.Tau)) * MathF.Min(t.WidthA, t.WidthB) * 0.6f * r.NextSingle();
+                    if (c.Clearance(p.X, p.Y) < (c.Chambered ? 8 : 16) || c.Inward(p.X, p.Y) < plane + 20) continue;
+                    float reach = c.Chambered ? Between(7, 12) : Between(14, 34);
+                    if (TownPlan.KeepClear(c, p, reach)) continue;
+                    float level = c.FloorAt(p.X, p.Y) + Between(0.5f, 0.9f), seed = Between(0, 900);
                     if (dug(At(p, level + 6), reach)) continue;
                     var sheet = new Mesh();
                     for (float x = -reach; x < reach; x += step)
@@ -465,7 +479,7 @@ static class Decorations
                     points[j * sides + i] = mid + new Vector3(d.X, 0, d.Y);
                 }
             }
-            if (taken(foot) || dug(foot + new Vector3(0, tall * 0.2f, 0), radius) || dug(foot + new Vector3(0, tall * 0.7f, 0), radius)) return;
+            if (TownPlan.KeepClear(c, new(foot.X, foot.Z), radius * 2) || taken(foot) || dug(foot + new Vector3(0, tall * 0.2f, 0), radius) || dug(foot + new Vector3(0, tall * 0.7f, 0), radius)) return;
             for (int j = 0; j < rings; j++)
                 for (int i = 0; i < sides; i++)
                 {
@@ -485,6 +499,12 @@ static class Decorations
 
         void Place(Mesh model, string material, bool inside, Vector3 spot, float scale, Quaternion spin)
         {
+            if (c.Chambered && (inside || c.Inward(spot.X, spot.Z) >= -25))
+            {
+                var (min, max) = model.Bounds;
+                float reach = Vector3.Max(Vector3.Abs(min), Vector3.Abs(max)).Length() * scale;
+                if (TownPlan.KeepClear(c, new(spot.X, spot.Z), reach)) return;
+            }
             if (taken(spot) || inside && dug(spot + new Vector3(0, 6, 0), material == cliff ? 14 * scale : 6)) return;
             MeshFor(material, inside).Append(model, Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(spin) * Matrix4x4.CreateTranslation(spot - c.Origin),
                 material == cliff ? scale * 0.35f : 1);

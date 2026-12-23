@@ -191,7 +191,6 @@ static class Residents
         {
             if ((cave.Town ??= TownPlan.Fit(cave)) is not { } town) return false;
             int owner = data.FactionIndex(TownFaction);
-            var shop = town.Lots[0];
             if (cave.Furniture.Count == 0)
             {
                 var plans = town.Lots.Select(lot => digs.Data(lot.Record)).ToArray();
@@ -204,30 +203,67 @@ static class Residents
                 return false;
             }
 
+            var shop = town.Lots[0];
             string shopId = cave.Furniture[0];
             if (cave.ShopWaitUntil == 0) cave.ShopWaitUntil = world.Tick + (long)MathF.Ceiling(8 / world.TickSeconds);
             if (world.Tick < cave.ShopWaitUntil && !NavigationSync.BuildingReady(shopId, shop.Position)) return false;
-            var post = cave.Mouth + cave.Forward * (cave.Setback + 42);
-            var side = new Vector2(-cave.Forward.Y, cave.Forward.X);
-            Build(Torch, post - cave.Forward * 22 + side * 22);
-            Build(Torch, post - cave.Forward * 22 - side * 22);
+            if (cave.Chambered)
+            {
+                foreach (var lamp in town.Lamps) Build(Torch, lamp);
+                foreach (var room in town.Chambers.Skip(3))
+                {
+                    var center = TownPlan.Street(room);
+                    var bank = town.Side * ((cave.Seed & 1) == 0 ? 1 : -1);
+                    float yaw = MathF.Atan2(bank.X, bank.Y);
+                    switch ((int)(room.WidthA - TownPlan.ChamberWidth))
+                    {
+                        case 3:
+                            Build(Campfire, center + bank * 48);
+                            Build(Bed, center + bank * 55 - town.Axis * 29, yaw);
+                            Build(Bed, center + bank * 55 + town.Axis * 29, yaw);
+                            break;
+                        case 4:
+                            Build(Table, center + bank * 47, yaw);
+                            Build(Barrels, center + bank * 54 + town.Axis * 30, yaw);
+                            break;
+                        case 5:
+                            Build(Boxes, center + bank * 48, yaw);
+                            Build(Barrels, center + bank * 55 - town.Axis * 27, yaw);
+                            break;
+                        case 6:
+                            Build(Table, center + bank * 47, yaw);
+                            Build(Boxes, center + bank * 54 - town.Axis * 31, yaw);
+                            Build(Torch, center + bank * 56 + town.Axis * 32);
+                            break;
+                    }
+                }
+            }
+            else
+            {
+                var post = cave.Mouth + cave.Forward * (cave.Setback + 42);
+                var side = new Vector2(-cave.Forward.Y, cave.Forward.X);
+                Build(Torch, post - cave.Forward * 22 + side * 22);
+                Build(Torch, post - cave.Forward * 22 - side * 22);
 
-            var market = shop.Front - town.Axis * 74 + shop.Facing * 32;
-            Build(Table, market, MathF.Atan2(town.Side.X, town.Side.Y));
-            Build(Barrels, market - town.Axis * 28, MathF.Atan2(town.Side.X, town.Side.Y));
-            Build(Table, market + shop.Facing * 9 - town.Axis * 56, MathF.Atan2(town.Side.X, town.Side.Y));
-            foreach (var lot in town.Lots)
-                Build(LargeTorch, lot.Front + lot.Facing * 11 + town.Axis * 26);
-            for (int i = -4; i <= 4; i++)
-                Build(LargeTorch, town.At(i * 105, (i % 2 == 0 ? 1 : -1) * 45));
-            for (float along = Vector2.Dot(post - town.Center, town.Axis) + 90; along < -470; along += 105)
-                Build(LargeTorch, town.At(along, 21));
+                var market = shop.Front - town.Axis * 74 + shop.Facing * 32;
+                Build(Table, market, MathF.Atan2(town.Side.X, town.Side.Y));
+                Build(Barrels, market - town.Axis * 28, MathF.Atan2(town.Side.X, town.Side.Y));
+                Build(Table, market + shop.Facing * 9 - town.Axis * 56, MathF.Atan2(town.Side.X, town.Side.Y));
+                foreach (var lot in town.Lots)
+                    Build(LargeTorch, lot.Front + lot.Facing * 11 + town.Axis * 26);
+                for (int i = -4; i <= 4; i++)
+                    Build(LargeTorch, town.At(i * 105, (i % 2 == 0 ? 1 : -1) * 45));
+                for (float along = Vector2.Dot(post - town.Center, town.Axis) + 90; along < -470; along += 105)
+                    Build(LargeTorch, town.At(along, 21));
+            }
             cave.Furnished = true;
             return true;
 
             void Build(string piece, Vector2 spot, float spin = 0)
             {
-                if (cave.Clearance(spot.X, spot.Y) < 18 || digs.Data(piece) is not { } plan) return;
+                float margin = cave.Chambered && piece == Torch ? 12 : 18;
+                if (cave.Clearance(spot.X, spot.Y) < margin || digs.Data(piece) is not { } plan) return;
+                if (cave.Chambered && TownPlan.InWay(cave, spot, piece == Torch ? 8 : 15)) return;
                 var at = new Vector3(spot.X, cave.FloorAt(spot.X, spot.Y), spot.Y);
                 BuildSite(plan, new(piece, at, Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin)));
             }

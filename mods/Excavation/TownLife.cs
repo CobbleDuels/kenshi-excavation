@@ -27,7 +27,8 @@ static class TownLife
     internal static Vector2 CounterAt(TownPlan town, int lot)
     {
         var building = town.Lots[lot];
-        return building.Front + building.Facing * 33 + town.Axis * 42;
+        return town.Chambers.Length == 0 ? building.Front + building.Facing * 33 + town.Axis * 42
+            : building.Front + building.Facing * 16 + town.Axis * 58;
     }
 
     internal static void Update(World world, Cave cave, PopulationSystem population, string mod, Action<int, string> notice)
@@ -55,7 +56,7 @@ static class TownLife
             else if (cave.Known.TryAdd(p.Faction, CaveLife.TownName))
                 notice(p.Faction, "Found an underground town. It is marked on the map");
         }
-        if (!cave.Accessible || (cave.Town ??= TownPlan.Fit(cave)) is not { } town) return;
+        if (!cave.Accessible || cave.Chambered && !Halls.TownAssets.IsCompletedSuccessfully || (cave.Town ??= TownPlan.Fit(cave)) is not { } town) return;
         if (!cave.IsTown)
         {
             Traffic(world, cave, town, population, mod, -1, faction, viewers, false);
@@ -195,12 +196,13 @@ static class TownLife
         {
             group.Squad = squad.Id;
             squad.HomeCentre = post.Role == Role.Patrol ? town.Center : post.At;
-            squad.HomeRadius = post.Role == Role.Patrol ? 550 : 85;
+            squad.HomeRadius = post.Role == Role.Patrol ? cave.Chambered ? cave.Reach * 2 : 550 : 85;
             world.Defer(new SetSquadPackages(squad.Id, [new SquadPackage(0, group.Behavior)]) { Tick = world.Tick + 1 });
         }
 
-        Vector2[] circuit = post.Role == Role.Patrol
-            ? [town.At(-325, 0), town.At(-325, 55), town.At(325, 55), town.At(325, 0), town.At(325, -55), town.At(-325, -55)] : [];
+        Vector2[] circuit = post.Role != Role.Patrol ? [] : cave.Chambered ? town.Circuit
+            : [town.At(-325, 0), town.At(-325, 55), town.At(325, 55), town.At(325, 0), town.At(325, -55), town.At(-325, -55)];
+        if (circuit.Length > 0 && (uint)cave.TownPatrolLeg >= circuit.Length) cave.TownPatrolLeg = 0;
         if (circuit.Length > 0 && world.Characters.TryResolveNext(squad.Leader, out int leader)
             && FlatDistance(world.Characters.Next[leader].Position, circuit[cave.TownPatrolLeg]) <= 28)
             cave.TownPatrolLeg = (cave.TownPatrolLeg + 1) % circuit.Length;
@@ -284,7 +286,8 @@ static class TownLife
                             .SelectMany(p => Members(world, p)).Where(m => cave.Holds(m.At) && m.Cold.Medical is { Incapacitated: false }).ToArray()
                         : [];
                     Vector3? target = leaving ? exit
-                        : Floor(world, cave, raid ? town.Center : town.Lots[0].Front + town.Lots[0].Facing * 45);
+                        : Floor(world, cave, raid ? town.Center : cave.Chambered ? TownPlan.Street(town.Chambers[3])
+                            : town.Lots[0].Front + town.Lots[0].Facing * 45);
                     foreach (var m in members)
                     {
                         if (!CanWalk(m.Cold)) continue;

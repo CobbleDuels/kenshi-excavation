@@ -373,11 +373,21 @@ static class Halls
     static Lazy<BuildingFootprints>? _footprints;
     static Lazy<Meitou.Simulation.Navigation.NavDoorGeometry>? _doors;
 
+    internal static Task TownAssets { get; private set; } = Task.CompletedTask;
+
     internal static void Prepare(ModContext c)
     {
         _c = c;
         _footprints = new(() => new(c.Terrain._host.Install!, c.Data, null));
         _doors = new(() => new(c.Terrain._host.Install!, c.Data));
+        TownAssets = Task.Run(() =>
+        {
+            foreach (string record in TownPlan.Records)
+            {
+                Measure(record);
+                foreach (var door in Doors(record)) { }
+            }
+        });
     }
 
     /// The size of a building that may need a hall; null for the rest.

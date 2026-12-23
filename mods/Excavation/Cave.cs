@@ -49,6 +49,10 @@ public sealed class Cave : ICavity
     public double ClearedAt = -1;
     internal bool IsTown => Kind == CaveKind.Town && ClearedAt < 0;
     internal Segment? TownHall => Kind == CaveKind.Town && Segments[^1].WidthA == TownPlan.HalfWidth ? Segments[^1] : null;
+    // The square is the first of the wide segments at the end of a new town.
+    // Old towns ended in one segment of width 450 and keep their original field.
+    readonly int _square;
+    internal bool Chambered => Kind == CaveKind.Town && _square >= 0;
     internal TownPlan? Town;
     internal long ShopWaitUntil;
     internal readonly SortedDictionary<string, double> TownPosts = new(StringComparer.Ordinal);
@@ -66,7 +70,7 @@ public sealed class Cave : ICavity
     IEnumerable<Segment> WideSegments => Segments.Where(t => t.WidthA >= 60);
 
     /// The center of each room, on the floor.
-    public Vector3[] Rooms => [.. WideSegments.Select(t => FloorPoint((t.A + t.B) / 2))];
+    public Vector3[] Rooms => [.. WideSegments.Select(t => FloorPoint(Chambered ? TownPlan.Street(t) : (t.A + t.B) / 2))];
 
     /// Half the width of each room, in the same order.
     public float[] Radii => [.. WideSegments.Select(t => t.WidthA)];
@@ -101,10 +105,21 @@ public sealed class Cave : ICavity
 
     readonly Vector2 _min, _max;
     readonly float _phase;
+    // The floor of a town has one height at every point, even around a fork.
+    const float TownGrade = 0.57f;
+    readonly (Vector2 Axis, float Length, float Slope, float Spread)[] _townGrades = [];
 
     public Cave(string id, int seed, Segment[] segments, Vector2 mouth, Vector2 forward, float setback)
     {
         (Id, Seed, Segments, Mouth, Forward, Setback) = (id, seed, segments, mouth, forward, setback);
+        _square = Array.FindIndex(segments, t => t.WidthA == TownPlan.SquareWidth && t.WidthB == TownPlan.SquareEnd);
+        if (_square >= 0)
+            _townGrades = segments.Take(_square).Select(t =>
+            {
+                var delta = t.B - t.A;
+                float length = delta.Length(), slope = (t.FloorB - t.FloorA) / length;
+                return (delta / length, length, slope, slope / MathF.Sqrt(MathF.Max(0.0001f, TownGrade * TownGrade - slope * slope)));
+            }).ToArray();
         _phase = seed % 1000 * 0.37f;
         (_min, _max) = (new(float.MaxValue), new(float.MinValue));
         foreach (var t in segments)
@@ -124,7 +139,7 @@ public sealed class Cave : ICavity
     public (float Min, float Max) Heights { get; }
 
     /// Seen from above: distance to the wall (positive inside), floor, half width and half height.
-    (float D, float Floor, float Width, float Height) TopView(float x, float z)
+    (float D, float Floor, float Width, float Height) TopView(float x, float z, bool planOnly = false)
     {
         var p = new Vector2(x, z);
         float largest = float.MinValue;
@@ -146,7 +161,7 @@ public sealed class Cave : ICavity
             if (missing > 120) continue;
             ref readonly var s = ref Segments[i];
             sum += MathF.Exp(-missing / Blend);
-            float w = MathF.Exp(-missing / 18);
+            float w = MathF.Exp(-missing / (Chambered ? 9 : 18));
             weights += w;
             floor += w * (s.FloorA + (s.FloorB - s.FloorA) * spot[i]);
             width += w * (s.WidthA + (s.WidthB - s.WidthA) * spot[i]);
@@ -159,7 +174,46 @@ public sealed class Cave : ICavity
             float level = Math.Clamp((d[^1] - 20) / 50, 0, 1);
             ground += (hall.FloorA - ground) * level * level * (3 - 2 * level);
         }
+        if (Chambered)
+        {
+            if (!planOnly) ground = TownFloor(p);
+            wrinkles += 10 * MathF.Sin(x * 0.023f + z * 0.017f + _phase) * MathF.Sin(z * 0.033f - _phase);
+        }
+        if (Chambered && largest > 0) wrinkles *= Math.Clamp(1 - largest / 45, 0, 1);
         return (largest + Blend * MathF.Log(sum) + wrinkles, ground, width / weights, height / weights);
+    }
+
+    /// Intersect the grades allowed by the passages and the flat shelves of the chambers.
+    /// The midpoint of these two envelopes has the same slope bound as either envelope.
+    float TownFloor(Vector2 p)
+    {
+        float low = float.NegativeInfinity, high = float.PositiveInfinity;
+        for (int i = _square; i < Segments.Length; i++)
+        {
+            var t = Segments[i];
+            var ab = t.B - t.A;
+            float u = Math.Clamp(Vector2.Dot(p - t.A, ab) / ab.LengthSquared(), 0, 1);
+            float outside = MathF.Max(0, Vector2.Distance(p, t.A + u * ab) - (MathF.Min(t.WidthA, t.WidthB) - 10));
+            float rise = TownGrade * outside;
+            low = MathF.Max(low, t.FloorA - rise);
+            high = MathF.Min(high, t.FloorA + rise);
+        }
+        for (int i = 0; i < _square; i++)
+        {
+            var t = Segments[i];
+            var (axis, length, slope, spread) = _townGrades[i];
+            var delta = p - t.A;
+            float along = Vector2.Dot(delta, axis);
+            float across = MathF.Abs(delta.X * axis.Y - delta.Y * axis.X);
+            float reach = TownGrade * across;
+            if (MathF.Max(t.FloorA, t.FloorB) - reach <= low && MathF.Min(t.FloorA, t.FloorB) + reach >= high) continue;
+
+            float up = Math.Clamp(along - across * spread, 0, length);
+            float down = Math.Clamp(along + across * spread, 0, length);
+            high = MathF.Min(high, t.FloorA + slope * up + TownGrade * new Vector2(along - up, across).Length());
+            low = MathF.Max(low, t.FloorA + slope * down - TownGrade * new Vector2(along - down, across).Length());
+        }
+        return (low + high) / 2;
     }
 
     public float Inward(float x, float z) => Vector2.Dot(new Vector2(x, z) - Mouth, Forward);
@@ -184,7 +238,7 @@ public sealed class Cave : ICavity
     }
 
     /// Distance to the wall, in plan: positive where people walk.
-    public float Clearance(float x, float z) => TopView(x, z).D;
+    public float Clearance(float x, float z) => TopView(x, z, planOnly: true).D;
 
     /// The ceiling as sculpted.
     public float? CeilingAt(float x, float z)
@@ -212,7 +266,15 @@ public sealed class Cave : ICavity
         return MathF.Min(MathF.Min(Section(c, m.X, m.Y, m.Z), m.Y - c.Floor), OpenSkyDepth(m.X, m.Z));
     }
 
-    public bool InPlan(float x, float z) => !Outside(x, z) && OpenSkyDepth(x, z) > 0 && TopView(x, z).D > 0;
+    internal bool LotColumn(Vector2 p, float floor, float? top)
+    {
+        var c = TopView(p.X, p.Y);
+        if (MathF.Abs(c.Floor - floor) > 0.25f || OpenSkyDepth(p.X, p.Y) < 5
+            || Section(c, p.X, floor + 20, p.Y) < 5) return false;
+        return top is not { } roof || Section(c, p.X, floor + roof + 8, p.Y) >= 5;
+    }
+
+    public bool InPlan(float x, float z) => !Outside(x, z) && OpenSkyDepth(x, z) > 0 && TopView(x, z, planOnly: true).D > 0;
     public float FloorAt(float x, float z) => TopView(x, z).Floor;
 
     public Vector3 FloorNormal(float x, float z) =>
@@ -226,29 +288,75 @@ public sealed class Cave : ICavity
 
     public bool NearMouth(Vector3 p) => Vector2.Distance(new(p.X, p.Z), Mouth) < Setback + 200;
 
+    ushort[]? _townCut;
+
+    /// Calculate the new town's cut during search. The patch still reads the current terrain when applied.
+    internal IEnumerable<int> PrepareTownTrench()
+    {
+        var (column, row, columns, rows) = TrenchFrame();
+        var cut = new ushort[columns * rows];
+        Array.Fill(cut, ushort.MaxValue);
+        for (int z = 0; z < rows; z++)
+        {
+            for (int x = 0; x < columns; x++)
+                if (CutHeight(column + x, row + z) is { } raw) cut[z * columns + x] = raw;
+            yield return z;
+        }
+        _townCut = cut;
+    }
+
     /// The trench people walk in.
     public TerrainPatch Trench(Func<int, int, int, int, ushort[]> read)
+    {
+        var (column, row, columns, rows) = TrenchFrame();
+        var samples = read(column, row, columns, rows);
+        var changed = new bool[samples.Length];
+        var cut = _townCut;
+        _townCut = null;
+        for (int n = 0; n < samples.Length; n++)
+        {
+            ushort? raw = cut is not null ? cut[n] : CutHeight(column + n % columns, row + n / columns);
+            if (raw is not { } fresh || fresh >= samples[n]) continue;
+            (samples[n], changed[n]) = (fresh, true);
+        }
+        return new TerrainPatch(Id, column, row, columns, rows, samples, changed);
+    }
+
+    (int Column, int Row, int Columns, int Rows) TrenchFrame()
     {
         var clearance = new Vector2(IsRamp ? SlopeReach : 0);
         var (c0, l0) = WorldLayout.ToSample(MathF.Min(_min.X, Mouth.X - clearance.X), MathF.Min(_min.Y, Mouth.Y - clearance.Y));
         var (c1, l1) = WorldLayout.ToSample(MathF.Max(_max.X, Mouth.X + clearance.X), MathF.Max(_max.Y, Mouth.Y + clearance.Y));
         int column = (int)Math.Floor(c0), row = (int)Math.Floor(l0);
-        int columns = (int)Math.Ceiling(c1) - column + 1, rows = (int)Math.Ceiling(l1) - row + 1;
-        var samples = read(column, row, columns, rows);
-        var changed = new bool[samples.Length];
-        for (int n = 0; n < samples.Length; n++)
+        return (column, row, (int)Math.Ceiling(c1) - column + 1, (int)Math.Ceiling(l1) - row + 1);
+    }
+
+    ushort? CutHeight(int column, int row)
+    {
+        var (x, z) = WorldLayout.FromSample(column, row);
+        var point = new Vector2((float)x, (float)z);
+        if (Inward(point.X, point.Y) < -1) return null;
+        // Outside the blended cut there is no floor to calculate.
+        if (Chambered && Inward(point.X, point.Y) > Setback + 52)
         {
-            var (x, z) = WorldLayout.FromSample(column + n % columns, row + n / columns);
-            if (Inward((float)x, (float)z) < -1) continue;
-            var p = TopView((float)x, (float)z);
-            float? height = p.D >= -Margin ? p.Floor : null;
-            if (Crumbled((float)x, (float)z) is { } soil) height = height is { } a ? MathF.Min(a, soil) : soil;
-            if (height is not { } fresh) continue;
-            ushort raw = WorldLayout.HeightToRaw(fresh);
-            if (raw >= samples[n]) continue;
-            (samples[n], changed[n]) = (raw, true);
+            bool near = false;
+            float reach = Margin + 17 + Blend * MathF.Log(Segments.Length);
+            foreach (var t in Segments)
+                if (NearCut(t, point, reach)) { near = true; break; }
+            if (!near) return null;
         }
-        return new TerrainPatch(Id, column, row, columns, rows, samples, changed);
+        var p = TopView(point.X, point.Y, planOnly: Chambered);
+        float? height = p.D >= -Margin ? Chambered ? TownFloor(point) : p.Floor : null;
+        if (Crumbled(point.X, point.Y) is { } soil) height = height is { } a ? MathF.Min(a, soil) : soil;
+        return height is { } fresh ? WorldLayout.HeightToRaw(fresh) : null;
+
+        static bool NearCut(Segment t, Vector2 p, float margin)
+        {
+            var ab = t.B - t.A;
+            float u = Math.Clamp(Vector2.Dot(p - t.A, ab) / ab.LengthSquared(), 0, 1);
+            float reach = MathF.Max(t.WidthA, t.WidthB) + margin;
+            return Vector2.DistanceSquared(p, t.A + u * ab) <= reach * reach;
+        }
     }
 
     /// Only the part of the trench open to the sky in front of the mouth, which is also drawn.
@@ -297,6 +405,7 @@ public sealed class Cave : ICavity
 
     Mesh Surface(bool closed)
     {
+        if (Chambered) return TownSurface(closed);
         float cell = TownHall is null ? Cell : 12;
         int nx = (int)((_max.X - _min.X) / cell) + 2, nz = (int)((_max.Y - _min.Y) / cell) + 2;
         int ny = (int)((Heights.Max - Heights.Min + 2 * cell) / cell) + 2;
@@ -321,6 +430,68 @@ public sealed class Cave : ICavity
             : Sculpture.Normal((x, y, z) => Section(TopView(x, z), x, y, z), m, flat, 1);
     }
 
+    internal const float TownCell = 16;
+
+    /// Each tile owns its edges; the two extra columns let adjacent tiles compute the same vertices.
+    Mesh TownSurface(bool closed)
+    {
+        const int tile = 12, halo = 1;
+        const float cell = TownCell, span = tile * cell;
+        var mesh = new Mesh();
+        var first = new Vector2(MathF.Floor(_min.X / span), MathF.Floor(_min.Y / span));
+        var last = new Vector2(MathF.Floor(_max.X / span), MathF.Floor(_max.Y / span));
+        const int samples = tile + 1 + 2 * halo;
+        var columns = new (float D, float Floor, float Width, float Height)[samples, samples];
+        for (int z = (int)first.Y; z <= last.Y; z++)
+            for (int x = (int)first.X; x <= last.X; x++)
+            {
+                var lo = new Vector2(x * span, z * span);
+                var mid = lo + new Vector2(span / 2);
+                if (!Segments.Any(s => Close(s, mid, span * 0.708f + cell * 1.5f))) continue;
+                float low = float.MaxValue, high = float.MinValue;
+                for (int k = 0; k < samples; k++)
+                    for (int i = 0; i < samples; i++)
+                    {
+                        var p = lo + cell * new Vector2(i - halo, k - halo);
+                        var c = columns[i, k] = TopView(p.X, p.Y);
+                        if (c.D < -(c.Width * 0.48f + 32)) continue;
+                        low = MathF.Min(low, c.Floor);
+                        high = MathF.Max(high, c.Floor + 1.55f * c.Height + 28);
+                    }
+                if (low > high) continue;
+                low = MathF.Floor(low / cell) * cell - 2 * cell;
+                int ny = (int)MathF.Ceiling((high - low) / cell) + 2;
+                var sculpture = new Sculpture(new(lo.X - cell, low, lo.Y - cell), samples, ny, samples, cell);
+                for (int k = 0; k < samples; k++)
+                    for (int i = 0; i < samples; i++)
+                    {
+                        var p = sculpture.At(i, 0, k);
+                        var c = columns[i, k];
+                        float open = closed ? OpenSkyDepth(p.X, p.Z) : float.MaxValue;
+                        for (int j = 0; j < ny; j++)
+                        {
+                            float y = low + j * cell;
+                            sculpture.Field[sculpture.I(i, j, k)] = MathF.Min(MathF.Min(Section(c, p.X, y, p.Z), y - c.Floor), open);
+                        }
+                    }
+                mesh.Append(sculpture.Mesh(Origin, true, closed ? (_, flat) => flat : Normal, Owns, ownLowerEdge: true), Matrix4x4.Identity);
+
+                Vector3 Normal(Vector3 m, Vector3 flat) => Sculpture.Normal(sculpture.Sample, m, flat, 1);
+                // A crossed edge belongs to the tile containing its lower grid endpoint.
+                bool Owns(Vector3 p) => p.X >= lo.X && p.X < lo.X + span && p.Z >= lo.Y && p.Z < lo.Y + span;
+            }
+        return closed ? mesh : mesh.Clip(p => OpenSkyDepth(p.X + Origin.X, p.Z + Origin.Z));
+
+        static bool Close(Segment t, Vector2 p, float padding)
+        {
+            var ab = t.B - t.A;
+            float u = Math.Clamp(Vector2.Dot(p - t.A, ab) / MathF.Max(ab.LengthSquared(), 0.001f), 0, 1);
+            float reach = MathF.Max(t.WidthA, t.WidthB) * 1.55f + 65 + padding;
+            return Vector2.DistanceSquared(p, t.A + u * ab) <= reach * reach;
+        }
+
+    }
+
     #region Entrance on open ground
 
     /// Does the entrance go down a ramp instead of through a mountain wall?
@@ -342,7 +513,7 @@ public sealed class Cave : ICavity
         float far = new Vector2(MathF.Max(a, 0), MathF.Max(sideways - wide + 6, 0)).Length();
         if (far <= 0 || far > SlopeReach) return null;
         // The hole of a town is made of many pieces that go down alike.
-        float floor = TownHall is null ? t.FloorA + (t.FloorB - t.FloorA) * Math.Clamp(inside / Vector2.Distance(t.A, t.B), 0, 1)
+        float floor = TownHall is null && !Chambered ? t.FloorA + (t.FloorB - t.FloorA) * Math.Clamp(inside / Vector2.Distance(t.A, t.B), 0, 1)
             : t.FloorA + (t.FloorB - t.FloorA) * Math.Clamp(inside, 0, Setback + 60) / Vector2.Dot(t.B - t.A, Forward);
         float skewed = 0.95f + 0.25f * MathF.Sin(x * 0.031f + z * 0.022f + _phase) + 0.12f * MathF.Sin(x * 0.083f - z * 0.067f + _phase * 2);
         return floor + far * skewed;

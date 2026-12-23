@@ -15,7 +15,8 @@ sealed record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots)
         ["3384-TwoStorey.mod", "4092-TwoStorey.mod"],
     ];
 
-    internal sealed record Lot(string Record, Vector3 Position, Quaternion Rotation, Vector2 Door, Vector2 Facing, Vector2 Front)
+    internal sealed record Lot(string Record, Vector3 Position, Quaternion Rotation, Vector2 Door, Vector2 Facing, Vector2 Front,
+        Vector2 Min = default, Vector2 Max = default, float Top = 0, Vector2 Along = default)
     {
         internal Vector2 Inward(float distance) => Door - Facing * distance;
     }
@@ -25,6 +26,7 @@ sealed record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots)
 
     internal static TownPlan? Fit(Cave cave)
     {
+        if (cave.Chambered) return FitChambers(cave);
         if (cave.TownHall is not { } hall) return null;
         var center = (hall.A + hall.B) / 2;
         var axis = Vector2.Normalize(hall.B - hall.A);
@@ -108,6 +110,174 @@ sealed record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots)
         }
 
         Vector2 Map(Vector2 p) => center + axis * p.X + side * p.Y;
+    }
+
+    internal const float ChamberWidth = 80, SquareWidth = 220, SquareEnd = 211, SquareHeight = 138;
+    internal static IEnumerable<string> Records => new[] { Saloon, Tallhouse, Houses[0][1], Houses[1][1] };
+
+    internal static Segment Form(int index, Vector2 center, Vector2 axis, int seed)
+    {
+        var side = new Vector2(-axis.Y, axis.X);
+        int bank = (seed & 1) == 0 ? 1 : -1;
+        return index switch
+        {
+            0 => new(center - side * 213, center + side * 213, 0, 0, SquareWidth, SquareEnd, SquareHeight, SquareHeight),
+            1 => House(bank, 133, 74),
+            2 => House(bank, 133, 80),
+            _ => new(center - side * 24, center + side * 24, 0, 0, ChamberWidth + index, ChamberWidth - 4 + index, 40, 43)
+        };
+
+        Segment House(int hand, float wide, float high) =>
+            new(center - side * (hand * 12), center + side * (hand * 275), 0, 0, wide, wide - 5, high, high);
+    }
+
+    internal Segment[] Chambers { get; init; } = [];
+    internal Vector2[] Circuit { get; init; } = [];
+    internal Vector2[] Lamps { get; init; } = [];
+
+    static TownPlan? FitChambers(Cave cave)
+    {
+        var rooms = cave.Segments.Where(t => t.WidthA >= ChamberWidth).ToArray();
+        var square = rooms[0];
+        var center = (square.A + square.B) / 2;
+        var side = Vector2.Normalize(square.B - square.A);
+        var axis = new Vector2(side.Y, -side.X);
+        int hand = (cave.Seed & 1) == 0 ? 1 : -1;
+        var lots = new List<Lot>(4);
+        if (!Place(Saloon, center, square.FloorA, hand, 73)
+            || !Place(Tallhouse, center, square.FloorA, -hand, 73)
+            || !Place(Houses[0][1], Street(rooms[1]), rooms[1].FloorA, hand, 51)
+            || !Place(Houses[1][1], Street(rooms[2]), rooms[2].FloorA, hand, 51)) return null;
+
+        var patrol = rooms.Select(Street).ToArray();
+        var circuit = patrol.Concat(patrol.Skip(1).SkipLast(1).Reverse()).ToArray();
+        var lamps = new List<Vector2>();
+        float since = 85;
+        foreach (var t in cave.Segments)
+        {
+            if (t.WidthA >= ChamberWidth) break;
+            float length = Vector2.Distance(t.A, t.B);
+            since += length;
+            if (since < 158 || length < 15) continue;
+            var p = (t.A + t.B) / 2;
+            if (cave.Inward(p.X, p.Y) < cave.Setback + 35) continue;
+            var direction = (t.B - t.A) / length;
+            var bank = new Vector2(-direction.Y, direction.X) * (lamps.Count % 2 == 0 ? 1 : -1);
+            p += bank * 27;
+            if (lamps.Any(l => Vector2.DistanceSquared(l, p) < 125 * 125) || !Light(p)) continue;
+            since = 0;
+        }
+        Light(center - axis * 118 + side * 36);
+        Light(center + axis * 118 - side * 36);
+
+        return new(center, axis, [.. lots]) { Chambers = rooms, Circuit = circuit, Lamps = [.. lamps] };
+
+        bool Light(Vector2 p)
+        {
+            if (cave.Clearance(p.X, p.Y) < 13 || InWay(cave, p, 8) || lots.Any(l => NearLot(l, p, 12))) return false;
+            lamps.Add(p);
+            return true;
+        }
+
+        bool Place(string record, Vector2 street, float floor, int bank, float frontage)
+        {
+            if (Halls.Measure(record) is not { } size) return false;
+            var door = Halls.Doors(record).FirstOrDefault();
+            if (door.HalfWidth <= 0) return false;
+            var outward = new Vector2(door.Outward.X, door.Outward.Z);
+            if (outward.LengthSquared() < 0.5f) return false;
+            var facing = -bank * side;
+            var spin = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Heading(facing) - Heading(outward));
+            var turnedDoor = Turn(new(door.Centre.X, door.Centre.Z), spin);
+            var min = new Vector2(float.MaxValue);
+            var max = new Vector2(float.MinValue);
+            foreach (var p in size.Hull)
+            {
+                var q = Turn(p, spin);
+                var local = new Vector2(Vector2.Dot(q, axis), Vector2.Dot(q, side));
+                min = Vector2.Min(min, local);
+                max = Vector2.Max(max, local);
+            }
+            float front = bank > 0 ? min.Y : -max.Y;
+            var offset = new Vector2(-Vector2.Dot(turnedDoor, axis), bank * (frontage - front));
+            var pos = street + axis * offset.X + side * offset.Y;
+            lots.Add(new(record, new(pos.X, floor, pos.Y), spin, pos + turnedDoor, facing, street - facing * frontage, min, max, size.YMax, axis));
+            return true;
+        }
+    }
+
+    internal static Vector2 Street(Segment room) => room.WidthA == SquareWidth || room.WidthA < 100
+        ? (room.A + room.B) / 2 : room.A + Vector2.Normalize(room.B - room.A) * 12;
+
+    internal static IEnumerable<bool> LotRows(Cave cave, Lot lot)
+    {
+        var axis = lot.Along;
+        var side = new Vector2(-axis.Y, axis.X);
+        var at = new Vector2(lot.Position.X, lot.Position.Z);
+        var lo = lot.Min - new Vector2(Way);
+        var hi = lot.Max + new Vector2(Way);
+        int nx = (int)MathF.Ceiling((hi.X - lo.X) / 12), nz = (int)MathF.Ceiling((hi.Y - lo.Y) / 12);
+        for (int z = 0; z <= nz; z++)
+        {
+            for (int x = 0; x <= nx; x++)
+            {
+                var local = Vector2.Lerp(lo, hi, new Vector2(x / (float)nx, z / (float)nz));
+                var p = at + axis * local.X + side * local.Y;
+                bool within = local.X >= lot.Min.X - 5 && local.X <= lot.Max.X + 5
+                    && local.Y >= lot.Min.Y - 5 && local.Y <= lot.Max.Y + 5;
+                if (!cave.LotColumn(p, lot.Position.Y, within ? lot.Top : null))
+                {
+                    yield return false;
+                    yield break;
+                }
+            }
+            yield return true;
+        }
+    }
+
+    internal static bool NearLot(Lot lot, Vector2 p, float padding)
+    {
+        var axis = lot.Along;
+        var side = new Vector2(-axis.Y, axis.X);
+        var offset = p - new Vector2(lot.Position.X, lot.Position.Z);
+        // The bounds are in the town's frame, independently of which way the door faces.
+        var q = new Vector2(Vector2.Dot(offset, axis), Vector2.Dot(offset, side));
+        return Vector2.DistanceSquared(p, lot.Door) < (padding + 27) * (padding + 27)
+            || Vector2.DistanceSquared(p, lot.Front) < (padding + 27) * (padding + 27)
+            || q.X >= lot.Min.X - padding && q.X <= lot.Max.X + padding
+                && q.Y >= lot.Min.Y - padding && q.Y <= lot.Max.Y + padding;
+    }
+
+    internal static bool KeepClear(Cave cave, Vector2 point, float radius)
+    {
+        if (!cave.Chambered) return false;
+        float clearance = cave.Clearance(point.X, point.Y);
+        if (clearance > 26 || clearance < -radius - 8) return true;
+        if (cave.Town is { } town && town.Lots.Any(l => NearLot(l, point, radius + Way))) return true;
+        return InWay(cave, point, radius);
+    }
+
+    internal static bool InWay(Cave cave, Vector2 point, float radius)
+    {
+        float reach = 13 + radius;
+        foreach (var t in cave.Segments)
+        {
+            if (t.WidthA >= ChamberWidth)
+            {
+                var center = Street(t);
+                var axis = Vector2.Normalize(new Vector2(t.B.Y - t.A.Y, t.A.X - t.B.X));
+                if (Near(center - axis * t.WidthA, center + axis * t.WidthA)) return true;
+            }
+            else if (Near(t.A, t.B)) return true;
+        }
+        return false;
+
+        bool Near(Vector2 a, Vector2 b)
+        {
+            var ab = b - a;
+            float along = Math.Clamp(Vector2.Dot(point - a, ab) / ab.LengthSquared(), 0, 1);
+            return Vector2.DistanceSquared(point, a + along * ab) < reach * reach;
+        }
     }
 
     static float Heading(Vector2 p) => MathF.Atan2(p.X, p.Y);

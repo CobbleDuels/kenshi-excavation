@@ -25,6 +25,7 @@ static class Springs
 
     static Spring? Find(Cave c, Mood mood)
     {
+        if (c.Chambered) return null; // Towns leave the lanes to the walkers and keep water in the wall pockets.
         var r = new Random(c.Seed * 131 + 29);
         float often = mood.Covers == Mood.Cover.Dust ? 0 : mood.Wet > 0.3f ? 0.35f + 0.5f * mood.Wet : 0.15f; // in dry land, a find
         if (r.NextSingle() >= often || c.Rooms.Length == 0) return null;
