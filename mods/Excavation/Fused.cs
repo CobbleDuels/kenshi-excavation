@@ -383,7 +383,8 @@ sealed class Fused
 
     static int _made;
     static volatile Fused[] _standing = [];
-    static readonly Dictionary<string, (Fused Fused, Task<Drawn> Drawn, TerrainPatch? Land)> Holes = [];
+    static readonly Dictionary<string, (Fused Fused, Task<Drawn> Drawn, TerrainPatch? Land, ICavity? Mouth, Tunnel[] Neighbors)> Holes = [];
+    static (TerrainPatches? Patches, long Buildings, DigView[]? Digs, Cave[]? Caves) _followed;
 
     /// The one at this place, counting the building in hand.
     internal static Fused? At(float x, float z, float margin = 0)
@@ -418,8 +419,11 @@ sealed class Fused
             .Where(d => d.IsCompletedSuccessfully).Select(d => d.Result.Hole);
 
     /// The buildings whose piece of terrain is out, as this player's game has them.
-    internal static void Follow(WorldSnapshot snapshot, TerrainPatches patches, string mod, string folder)
+    internal static void Follow(WorldSnapshot snapshot, TerrainPatches patches, TerrainPatches visible, string mod, string folder, DigView[] digs, Cave[] caves)
     {
+        var now = (patches, snapshot.BuildingsRevision, digs, caves);
+        if (_followed == now) return;
+        _followed = now;
         string prefix = mod + "/" + Prefix;
         if (!patches.All.Any(p => p.Id.StartsWith(prefix, StringComparison.Ordinal)))
         {
@@ -427,22 +431,28 @@ sealed class Fused
             return;
         }
         var ids = patches.All.Where(p => p.Id.StartsWith(prefix, StringComparison.Ordinal)).Select(p => p.Id[prefix.Length..]).ToHashSet(StringComparer.Ordinal);
-        if (_standing.Length == ids.Count && Array.TrueForAll(_standing, f => ids.Contains(f.Id) && ReferenceEquals(Holes[f.Id].Land, patches.Find(mod + "/" + WayPrefix + f.Id)))) return;
+        var tunnels = digs.Where(d => d.Below is null).Select(d => d.Tunnel).OfType<Tunnel>().ToArray();
         var standing = new List<Fused>();
         foreach (var b in snapshot.Buildings)
         {
             if (!ids.Contains(b.Id) || Halls.BuildData(b.Record) is not { } data || SizeOf(data, b.Record) is not { } size) continue;
+            if (data.IsWallGate && (b.Destroyed || b.Stowed || b.Carrier is not null)) continue;
             var hull = size.Place(b.Position, b.Rotation);
             var land = patches.Find(mod + "/" + WayPrefix + b.Id);
-            if (!Holes.TryGetValue(b.Id, out var made) || !ReferenceEquals(made.Land, land) || made.Fused.Floor != b.Position.Y || !made.Fused.Hull.SequenceEqual(hull))
+            var mouth = MouthOf(hull, caves, tunnels);
+            var (host, neighbors) = data.IsWallGate && mouth is not null ? RoofSpaces(hull, mouth, tunnels) : (mouth, []);
+            if (!Holes.TryGetValue(b.Id, out var made) || !ReferenceEquals(made.Land, land) || !Equals(made.Mouth, host)
+                || !made.Neighbors.SequenceEqual(neighbors)
+                || made.Fused.Floor != b.Position.Y || !made.Fused.Hull.SequenceEqual(hull))
             {
                 var f = new Fused { Id = b.Id, Hull = hull, Floor = b.Position.Y, Top = b.Position.Y + MathF.Max(size.YMax, 30) + 4 };
                 var (record, position, rotation) = (b.Record, b.Position, b.Rotation);
-                Holes[b.Id] = made = (f, CaveView.Later(() => f.Carve(record, position, rotation, land, folder)), land);
+                bool gate = data.IsWallGate;
+                Holes[b.Id] = made = (f, CaveView.Later(() => f.Carve(record, position, rotation, land, folder, host, gate, visible, neighbors)), land, host, neighbors);
             }
             standing.Add(made.Fused);
         }
-        _standing = [.. standing];
+        if (!standing.SequenceEqual(_standing)) _standing = [.. standing];
     }
 
     const int Turns = 72; // directions the outline is taken in
@@ -527,12 +537,133 @@ sealed class Fused
 
     static Vector2 Toward(int turn) => new(MathF.Cos(turn * MathF.Tau / Turns), MathF.Sin(turn * MathF.Tau / Turns));
 
+    const float RoofCell = 7, RoofShoulder = 54, RoofTail = 132, RoofBury = 18, RoofRelief = 8;
+
+    /// Keep only the stretch of each dig that can reach the arch.
+    static (ICavity Host, Tunnel[] Neighbors) RoofSpaces(Vector2[] hull, ICavity mouth, Tunnel[] tunnels)
+    {
+        var center = new Vector2(hull.Average(p => p.X), hull.Average(p => p.Y));
+        float reach = hull.Max(p => Vector2.Distance(center, p)) + Vector2.Distance(center, mouth.Wall.Point) + RoofTail + RoofShoulder;
+        var neighbors = new List<Tunnel>();
+        foreach (var dig in tunnels)
+        {
+            if (Equals(dig, mouth)) continue;
+            var p = dig.Plan.ToShape(center.X, center.Y);
+            var shape = dig.Plan.Shape;
+            float half = shape.CircleRadius > 0 ? shape.CircleRadius : shape.Boxes.Max(b => b.HalfWidth);
+            if (MathF.Abs(p.Y) < reach + half && p.X + reach > dig.Start && p.X - reach < dig.End)
+                neighbors.Add(Limit(dig));
+        }
+        return (mouth is Tunnel host ? Limit(host) : mouth, [.. neighbors]);
+
+        Tunnel Limit(Tunnel dig)
+        {
+            float end = MathF.Min(dig.End, dig.Plan.ToShape(center.X, center.Y).X + reach + 4 * RoofCell);
+            return end < dig.End ? dig with { End = end } : dig;
+        }
+    }
+
+    /// The arch above the passage, with its feet and tail in the terrain.
+    Mesh Roof(string record, Vector3 position, Quaternion rotation, float[][] outline, ICavity mouth, Func<float, float, float> height, Vector2 tiling, Tunnel[] tunnels)
+    {
+        const float cell = RoofCell, shoulder = RoofShoulder, tail = RoofTail, bury = RoofBury, relief = RoofRelief;
+        var doors = Halls.Doors(record).ToArray();
+        if (doors.Length == 0) return new();
+        var center = Center;
+        var (point, into) = mouth.Wall;
+        Vector2 side = new(-into.Y, into.X);
+        float header = float.MinValue, leaf = float.MaxValue, left = 0, right = 0;
+        foreach (var door in doors)
+        {
+            var at = position + Vector3.Transform(door.Centre, rotation);
+            var offset = new Vector2(at.X, at.Z) - center;
+            float across = Vector2.Dot(offset, side);
+            left = MathF.Max(left, door.HalfWidth - across);
+            right = MathF.Max(right, door.HalfWidth + across);
+            leaf = MathF.Min(leaf, Vector2.Dot(offset, into));
+            header = MathF.Max(header, at.Y + door.HalfHeight);
+        }
+        float clear = header + 2;
+        var profile = outline[Math.Clamp((int)((header - Floor) / Layer), 0, outline.Length - 1)];
+        var rim = Enumerable.Range(0, Turns).Select(t => Toward(t) * profile[t]).ToArray();
+        float front = MathF.Max(leaf - Skin, rim.Min(p => Vector2.Dot(p, into)) + Skin);
+        float wall = Vector2.Dot(point - center, into);
+        float back = MathF.Max(wall, rim.Max(p => Vector2.Dot(p, into)));
+        float crown = clear + Math.Clamp(16 + (Top - header) * 0.18f, 18, 31);
+        float leftEdge = MathF.Max(left + 2 * cell, Hull.Max(p => Vector2.Dot(center - p, side))) + shoulder;
+        float rightEdge = MathF.Max(right + 2 * cell, Hull.Max(p => Vector2.Dot(p - center, side))) + shoulder;
+        float end = back + tail;
+        for (float a = back; a <= end - 4 * cell; a += cell)
+        {
+            var p = center + into * a;
+            if (height(p.X, p.Y) >= crown + bury) { end = a + 4 * cell; break; }
+        }
+        Vector2[] corners = [At(front, -leftEdge), At(front, rightEdge), At(end, -leftEdge), At(end, rightEdge)];
+        float x0 = corners.Min(p => p.X) - 2 * cell, z0 = corners.Min(p => p.Y) - 2 * cell;
+        int nx = Span(corners.Max(p => p.X) + 2 * cell - x0), nz = Span(corners.Max(p => p.Y) + 2 * cell - z0);
+        var columns = new (float Edge, float Bottom, float Top, float Noise, float Headroom, Tunnel[]? Digs)[nx * nz];
+        float lo = clear, hi = crown;
+        for (int k = 0; k < nz; k++)
+            for (int i = 0; i < nx; i++)
+            {
+                Vector2 p = new(x0 + i * cell, z0 + k * cell);
+                float a = Vector2.Dot(p - center, into), s = Vector2.Dot(p - center, side);
+                if (a <= front || a >= end || s <= -leftEdge || s >= rightEdge) continue;
+                float passage = s < 0 ? left : right, edge = s < 0 ? leftEdge : rightEdge;
+                float bank = MathF.Abs(s) - passage - cell;
+                float flank = Smooth(bank / (edge - passage - cell - shoulder * 0.4f));
+                float rear = Smooth((a - back) / (end - back));
+                float ground = height(p.X, p.Y);
+                float noise = Rough(p.X, p.Y);
+                float lip = front + relief * (0.5f + 0.5f * noise);
+                float border = MathF.Min(a - lip, MathF.Min(end - a, edge - MathF.Abs(s)));
+                bool host = a >= wall && mouth.InPlan(p.X, p.Y);
+                float backClear = host ? mouth.FloorAt(p.X, p.Y) + clear - Floor : ground - bury;
+                float bottom = float.Lerp(float.Lerp(clear, backClear, rear), MathF.Min(ground - bury, clear - bury), flank);
+                float foot = ground - bury * 0.5f;
+                float top = float.Lerp(crown + noise * relief, foot, flank * flank);
+                float headroom = host ? MathF.Max(backClear, MathF.Min(mouth.Ceiling(p.X, p.Y), foot)) : float.NegativeInfinity;
+                top = float.Lerp(top, foot, rear);
+                if (host) top = MathF.Max(top, headroom + 2 * cell);
+                var nearby = tunnels.Length == 0 ? [] : tunnels.Where(t => t.InPlan(p.X, p.Y)).ToArray();
+                columns[k * nx + i] = (border, bottom, top, noise, headroom, nearby);
+                (lo, hi) = (MathF.Min(lo, bottom), MathF.Max(hi, top));
+            }
+        float y0 = lo - 2 * cell;
+        int ny = Span(hi + 2 * cell - y0);
+        var stone = new Sculpture(new(x0, y0, z0), nx, ny, nz, cell);
+        for (int k = 0; k < nz; k++)
+            for (int i = 0; i < nx; i++)
+            {
+                var (edge, bottom, top, noise, headroom, nearby) = columns[k * nx + i];
+                for (int j = 0; j < ny; j++)
+                {
+                    var p = stone.At(i, j, k);
+                    float f = -cell;
+                    if (nearby is not null)
+                    {
+                        float strata = relief * 0.45f * MathF.Sin(p.Y * 0.15f + 2 * noise);
+                        f = MathF.Min(MathF.Min(edge, edge + strata), MathF.Min(p.Y - bottom, top - p.Y + strata));
+                        if (f > -cell && p.Y < headroom + cell) f = MathF.Min(f, MathF.Max(-mouth.Field(p), p.Y - headroom));
+                        if (f > -cell)
+                            foreach (var dig in nearby) f = MathF.Min(f, -dig.Field(p));
+                    }
+                    stone.Field[stone.I(i, j, k)] = f;
+                }
+            }
+        return stone.Mesh(new(center.X, Floor, center.Y), false, (p, flat) => Sculpture.Normal(stone.Sample, p, flat, -1), tiling: tiling);
+
+        Vector2 At(float along, float across) => center + into * along + side * across;
+        static int Span(float width) => (int)MathF.Ceiling(width / cell) + 1;
+    }
+
     /// The hole in the mountain, and the rock seen where the building does not fill it.
-    Drawn Carve(string record, Vector3 position, Quaternion rotation, TerrainPatch? land, string folder)
+    Drawn Carve(string record, Vector3 position, Quaternion rotation, TerrainPatch? land, string folder, ICavity? mouth, bool gate, TerrainPatches visible, Tunnel[] tunnels)
     {
         const float below = -40;
         var outline = Outline(record, position, rotation);
-        var mouth = MouthOf(Hull);
+        var (material, tint, tiling, suffix) = CaveView.RockAt(Center);
+        var crown = gate && mouth is not null ? Roof(record, position, rotation, outline, mouth, (x, z) => CaveView.Height(x, z, visible), tiling, tunnels) : new Mesh();
         var (point, into) = mouth?.Wall ?? default;
         const float front = Face + 8;
         if (mouth is not null)
@@ -558,7 +689,6 @@ sealed class Fused
                     }
             }
         }
-        var (material, tint, tiling, suffix) = CaveView.RockAt(Center);
         var soil = CaveView.SoilAt(Center);
         Mesh hole = new(), rock = new(), ground = new();
         for (int l = -1; l < outline.Length; l++)
@@ -641,6 +771,11 @@ sealed class Fused
         }
         ground.Save(name + "-ground" + suffix, soil.Material);
         parts.Add((new(name + "-ground" + suffix, place), soil.Tint));
+        if (!crown.Empty)
+        {
+            crown.Save(name + "-roof" + suffix, material);
+            parts.Add((new(name + "-roof" + suffix, place), tint));
+        }
         return new(volume, [.. parts]);
     }
 

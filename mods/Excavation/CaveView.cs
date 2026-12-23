@@ -731,7 +731,13 @@ static class CaveView
         Layer.PublishMaps(game.Maps);
     }
 
-    internal static void Follow(Meitou.Simulation.WorldSnapshot snapshot) => Fused.Follow(snapshot, TerrainEditLayer.Shared.Current, _c.Id, Folder);
+    internal static void Follow(Meitou.Simulation.WorldSnapshot snapshot, DigView[] digs, Cave[] caves)
+    {
+        if (!_drawCavities) return;
+        (_digs, _caves) = (digs, caves);
+        Publish();
+        Fused.Follow(snapshot, TerrainEditLayer.Shared.Current, Layer.Current, _c.Id, Folder, digs, caves);
+    }
 
     /// Height of the visible terrain.
     public static float Height(float x, float z)
@@ -741,6 +747,8 @@ static class CaveView
         _map ??= TerrainHeightmap.Open(TerrainHeightmap.PathOf(_c.Terrain._host.Install!), Layer);
         return _map.HeightAt(x, z);
     }
+
+    internal static float Height(float x, float z, TerrainPatches visible) => _c.Terrain._host.Patched.HeightAt(x, z, visible);
 
     // Meshing is serial. The last colour tile is usually shared by nearby caves and successive digs.
     static ((int X, int Z) Tile, RgbaImage? Image)? _colourTile;
@@ -853,8 +861,6 @@ static class CaveView
     public static void Draw(DigView[] digs, Cave[] caves)
     {
         if (!_drawCavities) return;
-        (_digs, _caves) = (digs, caves);
-        Publish();
         Fused.Draw(_c);
         (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(o => o.Tunnel is not null).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
             .. digs.SelectMany(FloorLink.Carved).Select(p => (p.Id, (ICavity)p.Piece)),

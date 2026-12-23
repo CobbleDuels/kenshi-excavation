@@ -49,8 +49,11 @@ public sealed partial class DigWork
             }
 
             // Joined to it on the inside: another dig, or a cave it leads to.
-            bool Inner(Vector3 v) => _digs.Exists(d => (space is not Tunnel own || d.Plan != own.Plan) && d.Covers(new(v.X, v.Z), 6) && d.IsOpenAt(new(v.X, v.Z)))
+            bool Inner(Vector3 v) => _digs.Exists(d => (space is not Tunnel own || d.Plan != own.Plan) && d.Covers(new(v.X, v.Z), 6) && d.IsOpenAt(new(v.X, v.Z)) && Level(d, v))
                 || Array.Exists(Caves, c => c != space && c.Holds(v));
+
+            // One that only crosses over or under the gate is no way in.
+            bool Level(Dig d, Vector3 v) => d.Below is null ? MathF.Abs(v.Y - d.FloorAt(new Vector2(v.X, v.Z))) < 25 : v.Y < site.Position.Y + 25;
 
             static bool Holds(ICavity c, Vector3 v) => c.InPlan(v.X, v.Z) && MathF.Abs(v.Y - c.FloorAt(v.X, v.Z)) < 25;
 
