@@ -148,6 +148,8 @@ sealed record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots)
             || !Place(Tallhouse, center, square.FloorA, -hand, 73)
             || !Place(Houses[cave.IndoorTown ? 1 : 0][1], Street(rooms[1]), rooms[1].FloorA, hand, 51)
             || !Place(Houses[1][1], Street(rooms[2]), rooms[2].FloorA, hand, 51)) return null;
+        foreach (var plot in cave.Colossal?.Plots ?? [])
+            if (!Place(Houses[1][1], Street(plot), plot.FloorA, hand, 51)) return null;
 
         var patrol = rooms.Select(Street).ToArray();
         var circuit = patrol.Concat(patrol.Skip(1).SkipLast(1).Reverse()).ToArray();

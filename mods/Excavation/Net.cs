@@ -266,8 +266,8 @@ static class Net
     static void WriteCave(BinaryWriter w, Cave c)
     {
         w.Write(c.Id); w.Write(c.Seed); w.Write((byte)((byte)c.Kind | (c.IndoorTown ? IndoorTownFlag : 0))); Vector(w, c.Mouth); Vector(w, c.Forward); w.Write(c.Setback);
-        w.Write((ushort)c.Segments.Length);
-        foreach (var s in c.Segments)
+        w.Write((ushort)c.Kept.Length);
+        foreach (var s in c.Kept)
         {
             Vector(w, s.A); Vector(w, s.B);
             w.Write(s.FloorA); w.Write(s.FloorB); w.Write(s.WidthA); w.Write(s.WidthB); w.Write(s.HeightA); w.Write(s.HeightB);

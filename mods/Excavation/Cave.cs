@@ -54,6 +54,10 @@ public sealed class Cave : ICavity
     readonly int _square;
     internal bool Chambered => Kind == CaveKind.Town && _square >= 0;
     internal bool IndoorTown { get; set; }
+    /// The hall that holds the whole town, and the segments as they are kept: with its mark after the others.
+    internal ColossalHall? Colossal { get; }
+    internal Segment[] Kept { get; }
+    readonly int _outer; // the segments that lead to that hall; the others lie on its floor
     internal TownPlan? Town;
     internal long ShopWaitUntil;
     internal readonly SortedDictionary<string, double> TownPosts = new(StringComparer.Ordinal);
@@ -112,6 +116,15 @@ public sealed class Cave : ICavity
 
     public Cave(string id, int seed, Segment[] segments, Vector2 mouth, Vector2 forward, float setback)
     {
+        Kept = segments;
+        _outer = segments.Length;
+        if (ColossalHall.Marks(segments[^1]))
+        {
+            var mark = segments[^1];
+            segments = segments[..^1];
+            _outer = (int)mark.WidthB;
+            Colossal = new(mark, seed, segments);
+        }
         (Id, Seed, Segments, Mouth, Forward, Setback) = (id, seed, segments, mouth, forward, setback);
         _square = Array.FindIndex(segments, t => t.WidthA == TownPlan.SquareWidth && t.WidthB == TownPlan.SquareEnd);
         if (_square >= 0)
@@ -129,9 +142,15 @@ public sealed class Cave : ICavity
             _min = Vector2.Min(_min, Vector2.Min(t.A, t.B) - clearance);
             _max = Vector2.Max(_max, Vector2.Max(t.A, t.B) + clearance);
         }
+        if (Colossal is { } vast)
+        {
+            _min = Vector2.Min(_min, Vector2.Min(Kept[^1].A, Kept[^1].B) - new Vector2(ColossalHall.HalfWidth + 110));
+            _max = Vector2.Max(_max, Vector2.Max(Kept[^1].A, Kept[^1].B) + new Vector2(ColossalHall.HalfWidth + 110));
+        }
         Origin = new((_min.X + _max.X) / 2, segments.Min(t => MathF.Min(t.FloorA, t.FloorB)) - 2, (_min.Y + _max.Y) / 2);
         Reach = Vector2.Distance(_min, _max) / 2;
         Heights = (Origin.Y - 2, segments.Max(t => MathF.Max(t.FloorA + 1.6f * t.HeightA, t.FloorB + 1.6f * t.HeightB)) + 30);
+        if (Colossal is { } high) Heights = (Heights.Min, MathF.Max(Heights.Max, high.Base + ColossalHall.Roof + 60));
     }
 
     public string Signature => $"{Id} {Seed}";
@@ -140,13 +159,13 @@ public sealed class Cave : ICavity
     public (float Min, float Max) Heights { get; }
 
     /// Seen from above: distance to the wall (positive inside), floor, half width and half height.
-    (float D, float Floor, float Width, float Height) TopView(float x, float z, bool planOnly = false)
+    (float D, float Floor, float Width, float Height) TopView(float x, float z, bool planOnly = false, bool passagesOnly = false)
     {
         var p = new Vector2(x, z);
         float largest = float.MinValue;
         Span<float> d = stackalloc float[Segments.Length];
         Span<float> spot = stackalloc float[Segments.Length];
-        for (int i = 0; i < Segments.Length; i++)
+        for (int i = 0; i < _outer; i++)
         {
             ref readonly var s = ref Segments[i];
             var ab = s.B - s.A;
@@ -156,7 +175,7 @@ public sealed class Cave : ICavity
             largest = MathF.Max(largest, d[i]);
         }
         float sum = 0, weights = 0, floor = 0, width = 0, height = 0;
-        for (int i = 0; i < Segments.Length; i++)
+        for (int i = 0; i < _outer; i++)
         {
             float missing = largest - d[i];
             if (missing > 120) continue;
@@ -181,6 +200,8 @@ public sealed class Cave : ICavity
             wrinkles += 10 * MathF.Sin(x * 0.023f + z * 0.017f + _phase) * MathF.Sin(z * 0.033f - _phase);
         }
         if (Chambered && largest > 0) wrinkles *= Math.Clamp(1 - largest / 45, 0, 1);
+        if (Colossal is { } vast && !passagesOnly)
+            return (MathF.Max(largest + Blend * MathF.Log(sum) + wrinkles, vast.Plan(p)), ground, width / weights, height / weights);
         return (largest + Blend * MathF.Log(sum) + wrinkles, ground, width / weights, height / weights);
     }
 
@@ -188,8 +209,11 @@ public sealed class Cave : ICavity
     /// The midpoint of these two envelopes has the same slope bound as either envelope.
     float TownFloor(Vector2 p)
     {
+        // The ground of a colossal hall is its own; at the ledge both are level.
+        float own = Colossal is { } hall ? Mood.Step(-70, -20, hall.Outline(p)) : 0;
+        if (own >= 1) return Colossal!.Ground(p);
         float low = float.NegativeInfinity, high = float.PositiveInfinity;
-        for (int i = _square; i < Segments.Length; i++)
+        for (int i = _square; i < Segments.Length && Colossal is null; i++)
         {
             var t = Segments[i];
             var ab = t.B - t.A;
@@ -199,7 +223,7 @@ public sealed class Cave : ICavity
             low = MathF.Max(low, t.FloorA - rise);
             high = MathF.Min(high, t.FloorA + rise);
         }
-        for (int i = 0; i < _square; i++)
+        for (int i = 0; i < Math.Min(_square, _outer); i++)
         {
             var t = Segments[i];
             var (axis, length, slope, spread) = _townGrades[i];
@@ -214,7 +238,7 @@ public sealed class Cave : ICavity
             high = MathF.Min(high, t.FloorA + slope * up + TownGrade * new Vector2(along - up, across).Length());
             low = MathF.Max(low, t.FloorA + slope * down - TownGrade * new Vector2(along - down, across).Length());
         }
-        return (low + high) / 2;
+        return own > 0 ? float.Lerp((low + high) / 2, Colossal!.Ground(p), own) : (low + high) / 2;
     }
 
     public float Inward(float x, float z) => Vector2.Dot(new Vector2(x, z) - Mouth, Forward);
@@ -223,6 +247,13 @@ public sealed class Cave : ICavity
     float OpenSkyDepth(float x, float z) => Inward(x, z) - MathF.Max(Setback - 18, 0);
 
     float Section((float D, float Floor, float Width, float Height) c, float x, float y, float z)
+    {
+        float f = Passages(c, x, y, z);
+        return Colossal is { } hall && hall.Outline(new(x, z)) is var outline && outline > -ColossalHall.Bulge
+            ? MathF.Max(f, hall.Hollow(outline, x, y, z, c.Floor)) : f;
+    }
+
+    float Passages((float D, float Floor, float Width, float Height) c, float x, float y, float z)
     {
         float s = FloorWidth * MathF.Max(0, (c.Width - c.D) / c.Width), h = (y - c.Floor - FloorCut * c.Height) / c.Height;
         float f = (1 - MathF.Sqrt(s * s + h * h)) * MathF.Min(c.Width, c.Height);
@@ -284,6 +315,7 @@ public sealed class Cave : ICavity
     public float Ceiling(float x, float z)
     {
         var c = TopView(x, z);
+        if (Colossal is { } hall && hall.Outline(new(x, z)) is > 0 and var outline) return hall.Base + ColossalHall.Vault(outline);
         return c.Floor + (1 + FloorCut) * c.Height;
     }
 
@@ -300,7 +332,10 @@ public sealed class Cave : ICavity
         for (int z = 0; z < rows; z++)
         {
             for (int x = 0; x < columns; x++)
+            {
                 if (CutHeight(column + x, row + z) is { } raw) cut[z * columns + x] = raw;
+                if (Colossal is not null && x % 32 == 31) yield return z;
+            }
             yield return z;
         }
         _townCut = cut;
@@ -344,6 +379,7 @@ public sealed class Cave : ICavity
             float reach = Margin + 17 + Blend * MathF.Log(Segments.Length);
             foreach (var t in Segments)
                 if (NearCut(t, point, reach)) { near = true; break; }
+            near |= Colossal?.Outline(point) >= -Margin;
             if (!near) return null;
         }
         var p = TopView(point.X, point.Y, planOnly: Chambered);
@@ -401,6 +437,8 @@ public sealed class Cave : ICavity
                 foreach (var (p, l) in new[] { (t.A, t.WidthA), (t.B, t.WidthB) })
                     for (int x = -1; x <= 1; x += 2)
                         for (int y = -1; y <= 1; y += 2) yield return p + new Vector2(x, y) * (l * 1.35f + 24);
+            if (Colossal is not null)
+                for (int i = 0; i < 4; i++) yield return new(i % 2 == 0 ? _min.X : _max.X, i < 2 ? _min.Y : _max.Y);
         }
     }
 
@@ -448,13 +486,13 @@ public sealed class Cave : ICavity
             {
                 var lo = new Vector2(x * span, z * span);
                 var mid = lo + new Vector2(span / 2);
-                if (!Segments.Any(s => Close(s, mid, span * 0.708f + cell * 1.5f))) continue;
+                if (!Segments.Take(_outer).Any(s => Close(s, mid, span * 0.708f + cell * 1.5f))) continue;
                 float low = float.MaxValue, high = float.MinValue;
                 for (int k = 0; k < samples; k++)
                     for (int i = 0; i < samples; i++)
                     {
                         var p = lo + cell * new Vector2(i - halo, k - halo);
-                        var c = columns[i, k] = TopView(p.X, p.Y);
+                        var c = columns[i, k] = TopView(p.X, p.Y, passagesOnly: true);
                         if (c.D < -(c.Width * 0.48f + 32)) continue;
                         low = MathF.Min(low, c.Floor);
                         high = MathF.Max(high, c.Floor + 1.55f * c.Height + 28);
@@ -472,7 +510,7 @@ public sealed class Cave : ICavity
                         for (int j = 0; j < ny; j++)
                         {
                             float y = low + j * cell;
-                            sculpture.Field[sculpture.I(i, j, k)] = MathF.Min(MathF.Min(Section(c, p.X, y, p.Z), y - c.Floor), open);
+                            sculpture.Field[sculpture.I(i, j, k)] = MathF.Min(MathF.Min(Passages(c, p.X, y, p.Z), y - c.Floor), open);
                         }
                     }
                 mesh.Append(sculpture.Mesh(Origin, true, closed ? (_, flat) => flat : Normal, Owns, ownLowerEdge: true), Matrix4x4.Identity);
@@ -481,6 +519,18 @@ public sealed class Cave : ICavity
                 // A crossed edge belongs to the tile containing its lower grid endpoint.
                 bool Owns(Vector3 p) => p.X >= lo.X && p.X < lo.X + span && p.Z >= lo.Y && p.Z < lo.Y + span;
             }
+        if (Colossal is { } hall)
+        {
+            if (closed) mesh.Append(hall.Walls(Origin, true), Matrix4x4.Identity);
+            else
+            {
+                // The passages and the walls of the hall end a little inside each other; the ground of the hall lies whole under both.
+                mesh = mesh.Clip(p => 3 - hall.Hollow(p + Origin));
+                mesh.Append(hall.Walls(Origin).Clip(p => Vector2.DistanceSquared(new Vector2(p.X + Origin.X, p.Z + Origin.Z), hall.Door) > 300 * 300 ? 1
+                    : 3 - Passages(TopView(p.X + Origin.X, p.Z + Origin.Z, passagesOnly: true), p.X + Origin.X, p.Y + Origin.Y, p.Z + Origin.Z)), Matrix4x4.Identity);
+                mesh.Append(hall.Floor(Origin), Matrix4x4.Identity);
+            }
+        }
         return closed ? mesh : mesh.Clip(p => OpenSkyDepth(p.X + Origin.X, p.Z + Origin.Z));
 
         static bool Close(Segment t, Vector2 p, float padding)
@@ -605,8 +655,8 @@ public sealed class Cave : ICavity
         // The blanks are the fields of format 6 (Seen, Known, ByPlayer, PlayerBuilt): the faction data now follows the segments.
         w.Write(Who); w.Write(Animal); w.Write(false); w.Write(""); w.Write(ClearedAt); w.Write(Waves); w.Write(false); w.Write(Furnished); w.Write(false); w.Write(Accessible);
         w.Write(Mouth.X); w.Write(Mouth.Y); w.Write(Forward.X); w.Write(Forward.Y); w.Write(Setback);
-        w.Write(Segments.Length);
-        foreach (var t in Segments)
+        w.Write(Kept.Length);
+        foreach (var t in Kept)
             foreach (float f in (float[])[t.A.X, t.A.Y, t.B.X, t.B.Y, t.FloorA, t.FloorB, t.WidthA, t.WidthB, t.HeightA, t.HeightB]) w.Write(f);
         w.Write(Owner); w.Write(ClearedFaction);
         w.Write(Known.Count);

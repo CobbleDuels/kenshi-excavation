@@ -229,7 +229,7 @@ public sealed partial class Generator(int seed, CaveKind kind, Func<float, float
         return false;
     }
 
-    static float Distance(Segment t, Vector2 p)
+    internal static float Distance(Segment t, Vector2 p)
     {
         var ab = t.B - t.A;
         return Vector2.Distance(p, t.A + ab * Math.Clamp(Vector2.Dot(p - t.A, ab) / MathF.Max(ab.LengthSquared(), 1e-3f), 0, 1));

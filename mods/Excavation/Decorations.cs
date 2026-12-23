@@ -352,13 +352,13 @@ static class Decorations
         /// The basin the water falls in: a sheet with a ring of stones around it.
         void Pool(Springs.Spring s)
         {
-            const float step = 4;
+            float step = s.Reach > 60 ? 16 : 4;
             var middle = new Vector2(s.Foot.X, s.Foot.Z);
             var sheet = new Mesh();
             for (float x = -s.Reach; x < s.Reach; x += step)
                 for (float z = -s.Reach; z < s.Reach; z += step) sheet.Quad(Q(x, z), Q(x, z + step), Q(x + step, z + step), Q(x + step, z));
             MeshFor(Water, true).Append(sheet.Clip(m => Shore(new Vector2(m.X + c.Origin.X, m.Z + c.Origin.Z) - middle)), Matrix4x4.Identity);
-            for (float a = 0; a < MathF.Tau; a += Between(2.2f, 4) / s.Reach)
+            for (float a = 0; a < MathF.Tau && s.Reach <= 60; a += Between(2.2f, 4) / s.Reach)
             {
                 var p = middle + Toward(a) * (s.Reach + Shore(Toward(a) * s.Reach) + Between(0.2f, 2));
                 if (c.Clearance(p.X, p.Y) < -3) continue;

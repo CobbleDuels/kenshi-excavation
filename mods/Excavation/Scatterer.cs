@@ -85,6 +85,8 @@ sealed class Scatterer(ModTerrain terrain)
         if (s.Candidate is { } place && !place.Advance($"{DigWork.CavePrefix}{s.Seed}", out cave)) return null;
         s.Candidate = null;
         if (cave is { } built && IsLarge(built.Kind) && NearLarge(caves, built.Mouth)) cave = null;
+        // Its hall reaches far from the mouth, and no town may stand on the ground it takes.
+        if (cave?.Colossal is { } hall && data.Sites.Any(o => hall.Outline(new(o.Position.X, o.Position.Z)) > -o.Town.Radius - 150)) cave = null;
         if (cave is null && ++s.Tried < Tries) return null;
         _search = null;
         return (s.Cell, cave);

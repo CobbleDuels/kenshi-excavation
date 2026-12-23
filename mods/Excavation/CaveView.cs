@@ -1171,7 +1171,7 @@ static class CaveView
         var colour = ToneAt(mouth.X, mouth.Y);
         var rockTint = CliffTint(biome, colour);
         var exterior = cavity is Cave ? Tones(colour ?? new(0.7f), biome) : default;
-        Save(rock, cliff, true);
+        foreach (var piece in cavity is Cave { Colossal: not null } ? rock.Split(900) : [rock]) Save(piece, cliff, true);
         if (cavity is Tunnel { Plan.Shape.IsStairs: true } stairs) Save(Levels.Treads(stairs), cliff, true);
         if (cavity is Cave cave)
         {
