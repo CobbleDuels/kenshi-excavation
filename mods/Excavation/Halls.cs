@@ -371,11 +371,13 @@ static class Halls
 
     static ModContext _c = null!;
     static Lazy<BuildingFootprints>? _footprints;
+    static Lazy<Meitou.Simulation.Navigation.NavDoorGeometry>? _doors;
 
     internal static void Prepare(ModContext c)
     {
         _c = c;
         _footprints = new(() => new(c.Terrain._host.Install!, c.Data, null));
+        _doors = new(() => new(c.Terrain._host.Install!, c.Data));
     }
 
     /// The size of a building that may need a hall; null for the rest.
@@ -385,6 +387,9 @@ static class Halls
     internal static BuildingFootprint? Measure(string record) => _footprints!.Value.Wait(record);
     internal static BuildingBuildData? BuildData(string record) => _c.Data.Find(record) is { } r ? BuildingBuildData.From(r) : null;
     internal static IReadOnlyList<(Vector3[] Vertices, int[] Indices)> Walls(string record) => _footprints!.Value.Mesh(record, false);
+    /// The doors of a building, seen from its own origin.
+    internal static IEnumerable<Meitou.Simulation.Locks.DoorSpot> Doors(string record) =>
+        Enumerable.Range(0, _c.Data.Find(record)?.GetReferences("doors").Count ?? 0).Select(i => _doors!.Value.Spot(record, i)).OfType<Meitou.Simulation.Locks.DoorSpot>();
     internal static float Mountain(float x, float z) => _c.Terrain.BaseHeightAt(x, z);
 
     #region While placing

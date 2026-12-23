@@ -19,7 +19,7 @@ sealed class Fused
     const float Worth = 40; // less rise than this the game's own rules take care of
     const float Steepest = 420, Skin = 3; // the rock reaches this far into the walls
     internal const string TooSteep = "The mountain is too steep here for this building", InTheWay = "There is a cave or a dig under here at another height",
-        Drops = "The ground falls away too much in front of the mouth";
+        Drops = "The ground falls away too much in front of the mouth", Buried = "Its door would open into the rock. Turn it around";
 
     public required string Id { get; init; }
     public required Vector2[] Hull { get; init; }
@@ -275,13 +275,13 @@ sealed class Fused
         if (_asked != (building.Id, at, yaw) || now - _askedAt > 1000)
         {
             (_asked, _askedAt) = ((building.Id, at, yaw), now);
-            _answer = SizeOf(building, building.Id) is { } size ? Look(size, at, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), building.IsWallGate) : default;
+            _answer = SizeOf(building, building.Id) is { } size ? Look(building.Id, size, at, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), building.IsWallGate) : default;
         }
         _until = now + 400;
         return _answer.Reason;
     }
 
-    static (Fused?, string?) Look(BuildingFootprint size, Vector2 at, Quaternion rotation, bool gate)
+    static (Fused?, string?) Look(string record, BuildingFootprint size, Vector2 at, Quaternion rotation, bool gate)
     {
         // At a mouth it stands on the floor that was dug, and its foundations reach the ground outside.
         float? dug = null;
@@ -302,7 +302,27 @@ sealed class Fused
             if (MathF.Abs(floor - (dug ??= floor)) > 18) return (null, InTheWay);
         }
         var found = Find("", size, at, dug, rotation, CaveView.Walked, Halls.Mountain);
-        return found.Fits is not null && dug - low > MathF.Max(10, -size.YMin) ? (null, Drops) : found;
+        if (found.Fits is null) return found;
+        if (dug - low > MathF.Max(10, -size.YMin)) return (null, Drops);
+        var doors = Halls.Doors(record).ToArray();
+        return doors.Length > 0 && Array.TrueForAll(doors, d => Shut(d, size, found.Fits, at, rotation)) ? (null, Buried) : found;
+    }
+
+    /// Is there rock right in front of that door? The mountain is only opened where the building itself stands.
+    static bool Shut(Meitou.Simulation.Locks.DoorSpot door, BuildingFootprint size, Fused place, Vector2 at, Quaternion rotation)
+    {
+        var (min, max) = size.Bounds;
+        var away = Meitou.Simulation.Locks.DoorPoints.Away(door, new((min.X + max.X) / 2, 0, (min.Y + max.Y) / 2));
+        Vector3 from = Vector3.Transform(door.Centre, rotation), way = Vector3.Transform(new(away.X, 0, away.Y), rotation);
+        float outside = 0;
+        for (float d = 6; outside < 48 && d < 300; d += 6)
+        {
+            Vector2 p = new(at.X + from.X + way.X * d, at.Y + from.Z + way.Z * d);
+            if (place.InPlan(p.X, p.Y)) continue;
+            outside += 6;
+            if (CaveView.Walked(p.X, p.Y) > place.Floor + MathF.Max(door.Foot, 0) + 8 + outside * 0.7f) return true;
+        }
+        return false;
     }
 
     internal static void Forget() => _until = 0;
