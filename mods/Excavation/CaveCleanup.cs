@@ -58,12 +58,25 @@ public sealed partial class DigWork
             }
 
         var tags = Caves.SelectMany(c => c.Groups).Select(g => g.Tag).ToHashSet(StringComparer.Ordinal);
-        var groups = world.Platoons.All.Where(p => p.HoldOwner == mod || p.ModTags.TryGetValue(mod, out string? tag) && tags.Contains(tag)).ToArray();
+        var groups = world.Platoons.All.Where(p => !CaveGuests.HasGuestTag(p, mod)
+            && (p.HoldOwner == mod || p.ModTags.TryGetValue(mod, out string? tag) && tags.Contains(tag))).ToArray();
         var population = world.SystemOf<PopulationSystem>();
         if (groups.Length > 0 && (population is null || groups.Any(p => p.State == PlatoonState.Activating)))
         {
             Notice(world, faction, "Cave residents are loading. Try closing the caves again in a moment.");
             return;
+        }
+
+        if (world.SystemOf<CaveGuests>() is { } guests)
+        {
+            bool evacuated = true;
+            foreach (var cave in Caves) evacuated &= guests.Evacuate(world, cave);
+            if (!evacuated)
+            {
+                Notice(world, faction, "Travelers are leaving their shelter. Try closing the caves again in a moment.");
+                return;
+            }
+            foreach (var cave in Caves) guests.Remove(world, cave);
         }
 
         foreach (var group in groups)
