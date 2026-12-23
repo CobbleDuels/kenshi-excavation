@@ -824,6 +824,13 @@ static class CaveView
     internal static float Room(Vector3 p) => _tunnels.Length == 0 ? -100 : _tunnels.Max(t => t.InPlan(p.X, p.Z) ? t.Inside(p) : -100);
 
     /// What the mountain is made of there, for rock that is seen in the open.
+    /// The level ground there, like the terrain draws it.
+    internal static (string Material, Vector3 Tint, Vector2 Tiling) SoilAt(Vector2 p)
+    {
+        var biome = BiomeAt(p.X, p.Y);
+        return (Material(biome, TerrainLayer.Base), (ToneAt(p.X, p.Y) is { } map ? map * 1.2f : Vector3.One) * (biome?.BrightnessFix ?? 1), (biome?.Tiling[(int)TerrainLayer.Base] ?? new(20, 20)) / 5000);
+    }
+
     /// Like the terrain beside it is drawn: the same texture, tint and scale.
     internal static (string Material, Vector3 Tint, Vector2 Tiling, string Suffix) RockAt(Vector2 p)
     {

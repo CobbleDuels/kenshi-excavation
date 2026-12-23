@@ -542,7 +542,8 @@ sealed class Fused
             }
         }
         var (material, tint, tiling, suffix) = CaveView.RockAt(Center);
-        Mesh hole = new(), rock = new();
+        var soil = CaveView.SoilAt(Center);
+        Mesh hole = new(), rock = new(), ground = new();
         for (int l = -1; l < outline.Length; l++)
             for (int t = 0; t < Turns; t++)
             {
@@ -583,15 +584,15 @@ sealed class Fused
             Mesh.Vertex Ground(float along, float aside)
             {
                 var p = at + outward * along + side * aside;
-                return new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, new(p.X / 70, p.Y / 70));
+                return new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, (Center + p) * soil.Tiling);
             }
             float half = Hull.Max(p => MathF.Abs(Vector2.Dot(p - Center - at, side))), run = tip / MathF.Ceiling(tip / 20), wide = half / 4;
             for (float along = 0; along < tip - 1; along += run)
                 for (float aside = -half; aside < half - 1; aside += wide)
                 {
                     Mesh.Vertex a = Ground(along, aside), b = Ground(along + run, aside), c = Ground(along + run, aside + wide), d = Ground(along, aside + wide);
-                    rock.Quad(a, b, c, d);
-                    rock.Quad(d, c, b, a);
+                    ground.Quad(a, b, c, d);
+                    ground.Quad(d, c, b, a);
                 }
         }
         else
@@ -599,8 +600,8 @@ sealed class Fused
             for (int t = 0; t < Turns; t++)
             {
                 Mesh.Vertex middle = Under(default), a = Under(Wall(t)), b = Under(Wall(t + 1)); // no further than the walls: outside it would lie on the ground
-                rock.Triangle(middle, a, b);
-                rock.Triangle(middle, b, a);
+                ground.Triangle(middle, a, b);
+                ground.Triangle(middle, b, a);
             }
         Vector2 Wall(int turn) => Toward(turn % Turns) * outline[0][turn % Turns];
         Vector2 Edge(int turn)
@@ -610,14 +611,20 @@ sealed class Fused
             while (reach < 2000 && InPlan(Center.X + d.X * (reach + 2), Center.Y + d.Y * (reach + 2), 2)) reach += 2;
             return d * reach;
         }
-        static Mesh.Vertex Under(Vector2 p) => new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, new(p.X / 70, p.Y / 70));
+        Mesh.Vertex Under(Vector2 p) => new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, (Center + p) * soil.Tiling);
         string name = Path.Combine(folder, $"excavation-fused-{Interlocked.Increment(ref _made)}");
         hole.Save(name + "-hole.mesh", "");
         var place = Matrix4x4.CreateTranslation(new(Center.X, Floor, Center.Y));
         var volume = new InteriorVolume("excavation/" + Prefix + Id, Hull, Floor + below, Top) { MaskMeshes = [name + "-hole.mesh"], Node = place };
-        if (rock.Empty) return new(volume, null, null);
-        rock.Save(name + suffix, material);
-        return new(volume, new(name + suffix, place), tint);
+        var parts = new List<(ModMesh, Vector3)>();
+        if (!rock.Empty)
+        {
+            rock.Save(name + suffix, material);
+            parts.Add((new(name + suffix, place), tint));
+        }
+        ground.Save(name + "-ground" + suffix, soil.Material);
+        parts.Add((new(name + "-ground" + suffix, place), soil.Tint));
+        return new(volume, [.. parts]);
     }
 
     /// The ground with the land around the building as it was made. What is drawn may still show how it was before: a loaded game gets it a moment later.
@@ -637,13 +644,14 @@ sealed class Fused
         }
     }
 
-    sealed record Drawn(InteriorVolume Hole, ModMesh? Rock, Vector3? Tint);
+    sealed record Drawn(InteriorVolume Hole, (ModMesh Mesh, Vector3 Tint)[] Parts);
 
     /// The rock around each, every frame.
     internal static void Draw(ModContext c)
     {
         foreach (var f in _standing)
-            if (Holes.TryGetValue(f.Id, out var made) && made.Drawn is { IsCompletedSuccessfully: true, Result: { Rock: { } rock, Tint: var tint } }) c.Meshes.Draw(Path.GetFileName(rock.Mesh), [rock], tint);
+            if (Holes.TryGetValue(f.Id, out var made) && made.Drawn is { IsCompletedSuccessfully: true, Result.Parts: var parts })
+                foreach (var (mesh, tint) in parts) c.Meshes.Draw(Path.GetFileName(mesh.Mesh), [mesh], tint);
     }
 
     #endregion
