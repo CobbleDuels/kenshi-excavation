@@ -199,20 +199,31 @@ sealed class Fused
             back.Sort();
             float peak = MathF.Min(back[back.Count * 3 / 4], size.YMax * 0.8f);
             if (peak < Worth) return null;
-            var closed = Closed(b.Record, b.Position, b.Rotation, hull, center);
+            var (min, max) = size.Bounds;
+            // Where each door is and the way out of it.
+            var doors = Halls.Doors(b.Record).Select(d => (At: Turned(new(d.Centre.X, d.Centre.Z)) + new Vector2(b.Position.X, b.Position.Z),
+                Way: Turned(Meitou.Simulation.Locks.DoorPoints.Away(d, new((min.X + max.X) / 2, 0, (min.Y + max.Y) / 2))), Half: d.HalfWidth)).ToArray();
             var changed = new bool[samples.Length];
             Each((n, at, depth) =>
             {
                 var d = Vector2.Normalize(at - center);
                 float turned = MathF.Acos(Math.Clamp(Vector2.Dot(d, up), -1, 1)) * 180 / MathF.PI, hold = 1 - Smooth((turned - 65) / 70);
                 if (hold <= 0.02f || busy(at)) return;
-                hold *= closed[(int)MathF.Round(MathF.Atan2(d.Y, d.X) / MathF.Tau * Turns + Turns) % Turns];
                 float then = floor + peak * hold - depth * (1.25f + 0.25f * Rough(at.Y, at.X)) + 14 * hold * Rough(at.X, at.Y);
+                // Nobody's way out is closed: in front of a door it stays as low as it was, and rises to both sides of it.
+                foreach (var (door, way, half) in doors)
+                    if (at - door is var off && Vector2.Dot(off, way) > -12) then = MathF.Min(then, floor + 0.9f * MathF.Max(0, MathF.Abs(off.X * way.Y - off.Y * way.X) - half - 26));
                 if (then <= WorldLayout.RawToHeight(samples[n]) + 1) return;
                 (samples[n], changed[n]) = (WorldLayout.HeightToRaw(then), true);
             });
             float far = hull.Max(p => Vector2.Dot(p - center, -up));
             return Array.Exists(changed, c => c) ? (new TerrainPatch(WayPrefix + b.Id, column, row, columns, rows, samples, changed), center - up * (far + 40)) : null;
+
+            Vector2 Turned(Vector2 v)
+            {
+                var t = Vector3.Transform(new(v.X, 0, v.Y), b.Rotation);
+                return new(t.X, t.Z);
+            }
 
             void Each(Action<int, Vector2, float> look)
             {
@@ -227,22 +238,6 @@ sealed class Fused
     }
 
     const float Face = 34; // from the middle of a gate to the front of the rock beside it
-
-    /// For every direction, 1 where the building has a wall at the height of a person and 0 near a doorway: no rock rises in front of one.
-    static float[] Closed(string record, Vector3 position, Quaternion rotation, Vector2[] hull, Vector2 center)
-    {
-        var f = new Fused { Id = "", Hull = hull, Floor = position.Y, Top = position.Y + 3 * Layer };
-        var (reach, plan) = f.Reaches(record, position, rotation);
-        var open = new bool[Turns];
-        for (int t = 0; t < Turns; t++) open[t] = reach[1][t] < plan[t] - 14;
-        var closed = new float[Turns];
-        for (int t = 0; t < Turns; t++)
-        {
-            int near = Enumerable.Range(0, 9).FirstOrDefault(k => open[(t + k) % Turns] || open[(t - k + Turns) % Turns], 9);
-            closed[t] = Math.Clamp((near - 4) / 4f, 0, 1);
-        }
-        return closed;
-    }
 
     #endregion
 
