@@ -34,6 +34,7 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
     readonly SortedDictionary<int, Heard> _heard = [];
     readonly Dictionary<string, bool> _travelers = new(StringComparer.Ordinal);
     RumourMap _map = new([]);
+    long _mapped = -1;
 
     internal static void Install(ModContext c, DigSettings settings)
     {
@@ -167,7 +168,8 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
     /// A town that was found, or is gone, needs no rumour any more.
     public object Publish(World world)
     {
-        if (world.Tick % 15 != 0) return _map;
+        if (_mapped >= 0 && world.Tick >= _mapped && world.Tick < _mapped + 15) return _map;
+        _mapped = world.Tick;
         var towns = (world.SystemOf<DigWork>()?.Towns(world) ?? []).ToDictionary(t => t.Cave.Seed, t => t.Cave);
         var fresh = _heard.SelectMany(h => h.Value.Areas.Where(a => towns.TryGetValue(a.Key, out var cave) && !cave.Known.ContainsKey(h.Key))
             .Select(a => new Rumour(h.Key, TownPlaces.NameOf(a.Key), a.Value))).ToArray();
