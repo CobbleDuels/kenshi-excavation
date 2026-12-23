@@ -183,6 +183,9 @@ sealed class Fused
             var (column, row, columns, rows) = Around(hull, Longest);
             var samples = read(column, row, columns, rows);
             var changed = new bool[samples.Length];
+            // Beside stairs the rock is a low wall that ends under them, too steep to get onto, and past it the ground lies out of a blow's reach.
+            float? ledge = Stairs(b.Record) is { } foot ? b.Position.Y + MathF.Max(foot - Blow, MathF.Min(foot - Clearance, Barrier)) : null;
+            float low = Stairs(b.Record) is { } first ? b.Position.Y + first - Blow : 0;
             for (int n = 0; n < samples.Length; n++)
             {
                 var (x, z) = WorldLayout.FromSample(column + n % columns, row + n / columns);
@@ -192,6 +195,7 @@ sealed class Fused
                 if (InPlan(hull, at))
                 {
                     if (along > Face - 18) then = MathF.Min(now, b.Position.Y); // its steps lie on open ground
+                    else if (ledge is { } under && !cave.InPlan(at.X, at.Y)) then = MathF.Min(now, under);
                 }
                 else if (along > (beside < 0 ? Face - 18 : Face))
                 {
@@ -202,9 +206,21 @@ sealed class Fused
                 else if (!busy(at) && !(along < Sunk + 9 && cave.InPlan(at.X, at.Y)) && !Array.Exists(caves, c => c != cave && Way(c, at)))
                 {
                     // It goes on down until it meets the ground, however far that falls away.
-                    if (beside > -9) then = b.Position.Y + size.YMax * 0.72f - beside * 0.7f - MathF.Max(0, beside - 90) * 0.6f - MathF.Max(0, -along - 60) * 1.1f + 7 * Rough(at.X, at.Y);
+                    float most = float.PositiveInfinity;
+                    if (ledge is { } shelf)
+                    {
+                        float wall = shelf - (MathF.Max(0, beside - 28) + MathF.Max(0, -along - 110)) * Unwalkable;
+                        if (beside > -9) then = wall;
+                        most = MathF.Max(wall, low + MathF.Max(0, MathF.Max(beside - Apart, -along - 75)) * 1.6f);
+                        if (beside > -9 && now > most && !cave.InPlan(at.X, at.Y))
+                        {
+                            (samples[n], changed[n]) = (WorldLayout.HeightToRaw(most), true);
+                            continue;
+                        }
+                    }
+                    else if (beside > -9) then = b.Position.Y + size.YMax * 0.72f - beside * 0.7f - MathF.Max(0, beside - 90) * 0.6f - MathF.Max(0, -along - 60) * 1.1f + 7 * Rough(at.X, at.Y);
                     // The hollow the cave had worn at its mouth closes up to the mountain that was there.
-                    then = then > now || cave is Cave worn && worn.Hollow(at.X, at.Y) ? MathF.Max(MathF.Max(now, then), mountain(at.X, at.Y)) : now;
+                    then = then > now || cave is Cave worn && worn.Hollow(at.X, at.Y) ? MathF.Max(now, MathF.Min(most, MathF.Max(then, mountain(at.X, at.Y)))) : now;
                 }
                 if (MathF.Abs(then - now) < 1) continue;
                 (samples[n], changed[n]) = (WorldLayout.HeightToRaw(then), true);
@@ -288,6 +304,21 @@ sealed class Fused
             }
         }
     }
+
+    const float Clearance = 14; // from the rock beside a gate up to its stairs
+    const float Barrier = 34; // of rock that nobody gets over
+    const float Unwalkable = 2.4f; // the game walks up to 40 degrees, and the samples of the land are far apart
+    const float Blow = 38, Apart = 68; // a blow reaches 34 up or down; and how far to the side the ground stays that low
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, float?> _stairs = new();
+
+    /// How high over its floor the stairs at the ends of a gate begin; null for one with nothing to stand on beside its passage.
+    static float? Stairs(string record) => _stairs.GetOrAdd(record, static id =>
+    {
+        var doors = Halls.Doors(id).ToArray();
+        if (doors.Length == 0 || Halls.Measure(id) is null) return null;
+        var walks = Walks.From(Halls.Walls(id), Vector3.Zero, Quaternion.Identity, Vector2.UnitY, Vector2.UnitX, 0);
+        return walks.Beside(doors.Max(d => d.HalfWidth - d.Centre.Z), doors.Max(d => d.HalfWidth + d.Centre.Z)) ? MathF.Min(walks.Lowest(false), walks.Lowest(true)) : null;
+    });
 
     const float Porch = 90; // of level ground in front of a door
     const float Face = 34; // from the middle of a gate to the front of the rock beside it
@@ -633,16 +664,15 @@ sealed class Fused
             static float Cross(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
         }
 
-        /// How far along the outermost steps reach, at that end.
-        internal (float From, float To) Foot(bool right)
+        /// How high the outermost steps are, at that end.
+        internal float Lowest(bool right)
         {
-            float edge = right ? float.NegativeInfinity : float.PositiveInfinity, from = float.PositiveInfinity, to = float.NegativeInfinity;
+            float edge = right ? float.NegativeInfinity : float.PositiveInfinity, lowest = float.PositiveInfinity;
             for (int i = 0; i < low.Length; i++)
                 if (float.IsFinite(low[i])) edge = right ? MathF.Max(edge, start.X + i % width * Step) : MathF.Min(edge, start.X + i % width * Step);
             for (int i = 0; i < low.Length; i++)
-                if (float.IsFinite(low[i]) && MathF.Abs(start.X + i % width * Step - edge) < 12)
-                    (from, to) = (MathF.Min(from, start.Y + i / width * Step), MathF.Max(to, start.Y + i / width * Step));
-            return (from, to);
+                if (float.IsFinite(low[i]) && MathF.Abs(start.X + i % width * Step - edge) < 12) lowest = MathF.Min(lowest, low[i]);
+            return lowest;
         }
 
         internal bool Beside(float left, float right)
@@ -656,12 +686,12 @@ sealed class Fused
             return area > 1200; // the top of a frame is no walk
         }
 
-        internal (float Limit, float Distance, float Foot) At(float across, float along)
+        internal float At(float across, float along)
         {
             Vector2 at = new(across, along);
             var first = (at - start - new Vector2(Blend)) / Step;
             var last = (at - start + new Vector2(Blend)) / Step;
-            float limit = float.PositiveInfinity, distance = float.PositiveInfinity, foot = float.PositiveInfinity;
+            float limit = float.PositiveInfinity;
             for (int k = Math.Max(0, (int)MathF.Ceiling(first.Y)); k < depth && k <= last.Y; k++)
                 for (int i = Math.Max(0, (int)MathF.Ceiling(first.X)); i < width && i <= last.X; i++)
                 {
@@ -669,17 +699,12 @@ sealed class Fused
                     if (!float.IsFinite(y)) continue;
                     float d = Vector2.Distance(at, start + new Vector2(i, k) * Step);
                     if (d >= Blend) continue;
-                    if (d <= distance)
-                    {
-                        foot = d < distance ? y : MathF.Min(foot, y);
-                        distance = d;
-                    }
                     // The mesh can cross a whole grid cell between samples. The cap stays below
                     // the lowest deck throughout that band, leaving all the space above it open.
                     float t = Math.Clamp((d - Pad) / (Blend - Pad), 0, 1);
                     limit = MathF.Min(limit, y - 2 + 140 * Smooth(t));
                 }
-            return (limit, distance, foot);
+            return limit;
         }
     }
 
@@ -818,7 +843,6 @@ sealed class Fused
         const float cell = Walks.RoofStep;
         Vector2 center = Center;
         float end = back + RoofTail;
-        var feet = (Left: walks.Foot(false), Right: walks.Foot(true));
         float start = MathF.Min(front, walks.Front), west = MathF.Min(-leftEdge, walks.Left), east = MathF.Max(rightEdge, walks.Right);
         Vector2[] corners = [At(start, west), At(start, east), At(end, west), At(end, east)];
         float x0 = corners.Min(p => p.X) - 2 * cell, z0 = corners.Min(p => p.Y) - 2 * cell;
@@ -833,7 +857,9 @@ sealed class Fused
                 if (a <= start || a >= end || s <= west || s >= east) continue;
 
                 float ground = height(p.X, p.Y);
-                float aside = MathF.Abs(s), passage = s < 0 ? left : right, edge = s < 0 ? leftEdge : rightEdge;
+                float aside = MathF.Abs(s), passage = s < 0 ? left : right;
+                // It comes down before the stairs at the ends: nothing of it stands by them.
+                float edge = MathF.Max(passage + 4 * cell, MathF.Min(s < 0 ? leftEdge : rightEdge, (s < 0 ? -walks.Left : walks.Right) - StairFoot));
                 float rib = MathF.Sin(a * 0.052f + s * 0.031f) * MathF.Cos(s * 0.048f - a * 0.017f);
                 float border = MathF.Min(a - front - 2 - 2 * rib, MathF.Min(end - a, edge - aside));
                 float flank = Smooth((aside - passage) / (edge - passage));
@@ -843,21 +869,7 @@ sealed class Fused
                 float top = float.Lerp(crown + 4 * rib, ground - 3 * cell, fade);
                 float foot = ground - RoofBury;
                 float bottom = float.Lerp(clear, foot, fade);
-                var (limit, distance, tread) = walks.At(s, a);
-                if (aside > (s < 0 ? -walks.Left : walks.Right) - StairFoot)
-                {
-                    // Only at the ends: under the lookouts the face of the gate stays bare. Extend the flank to the projecting stair foot and continue it down into
-                    // the hillside. The same ceiling applies to the footing and to the roof.
-                    var (from, to) = s < 0 ? feet.Left : feet.Right;
-                    float support = MathF.Min(MathF.Min(aside - passage, 20 - distance), MathF.Min(a - from, to + 20 - a));
-                    if (support > 0)
-                    {
-                        border = MathF.Max(border, support);
-                        float footing = MathF.Min(limit, tread - 2) - MathF.Max(0, distance - 3);
-                        top = MathF.Max(top, float.Lerp(ground - 3 * cell, footing, Smooth(support / 12)));
-                        bottom = MathF.Min(bottom, MathF.Min(foot, footing - 3 * cell));
-                    }
-                }
+                float limit = walks.At(s, a);
                 top = MathF.Min(top, limit);
                 if (border <= 0 || top <= bottom) continue;
                 var nearby = tunnels.Length == 0 ? [] : tunnels.Where(t => t.InPlan(p.X, p.Y)).ToArray();
@@ -993,8 +1005,8 @@ sealed class Fused
             if (walks is not null)
             {
                 var local = new Vector2(p.X, p.Z);
-                var (limit, _, _) = walks.At(Vector2.Dot(local, new(-into.Y, into.X)), Vector2.Dot(local, into));
-                under = MathF.Min(under, MathF.Min(limit, VisibleHeight(here.X, here.Z) + 1) - here.Y);
+                float limit = walks.At(Vector2.Dot(local, new(-into.Y, into.X)), Vector2.Dot(local, into));
+                under = MathF.Min(under, MathF.Min(limit, MathF.Min(VisibleHeight(here.X, here.Z), VisibleHeight(outside.X, outside.Z)) + 1) - here.Y);
             }
             return MathF.Min(under, clear);
 
