@@ -293,7 +293,8 @@ sealed class CaveMap : IUiExtension
                 || !survey.Known.TryGetValue(faction, out string? known)) continue;
             if (c.Kind == CaveKind.Town && known == CaveLife.TownName)
             {
-                yield return new(c.Mouth, "SmallPlace", Green, known, known, 0, 0.8f);
+                string name = TownPlaces.NameOf(c.Seed);
+                yield return new(c.Mouth, "SmallPlace", Green, name, name == known ? known : $"{name}\n{known}", 0, 0.8f);
                 continue;
             }
             var (group, color, row) = survey.Owner == faction ? ("Outpost", Green, survey.Gated ? "Your base" : "Yours") : known switch

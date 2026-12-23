@@ -58,7 +58,8 @@ static class TownLife
             if (!cave.Holds(p.At) && FlatDistance(p.At, cave.Mouth) >= 450) continue;
             if (!cave.IsTown) cave.Known[p.Faction] = "";
             else if (cave.Known.TryAdd(p.Faction, CaveLife.TownName))
-                notice(p.Faction, "Found an underground town. It is marked on the map");
+                notice(p.Faction, TownPlaces.IsPlaced(cave.Seed) ? $"Found {TownPlaces.NameOf(cave.Seed)}, an underground town. It is marked on the map"
+                    : "Found an underground town. It is marked on the map");
         }
         if (!cave.Accessible || cave.Chambered && !Halls.TownAssets.IsCompletedSuccessfully || (cave.Town ??= TownPlan.Fit(cave)) is not { } town) return;
         if (!cave.IsTown)

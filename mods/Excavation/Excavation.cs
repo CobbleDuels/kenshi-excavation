@@ -73,6 +73,7 @@ public sealed class Excavation : IMod, IModDataPhase
         var anchor = SystemAnchor.AfterPart(StandardParts.Combat);
         Net.Install(c);
         Halls.Prepare(c);
+        c.AddSystem("town-places", _ => new TownPlaces(c.Terrain), anchor);
         c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain, job), anchor);
         c.AddSystem("guests", _ => new CaveGuests(c.Id), anchor);
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
@@ -353,11 +354,8 @@ public sealed class Excavation : IMod, IModDataPhase
 
     #endregion
 
-    internal const int CavesPerTown = 12;
-
-    /// A rare town where there is room for one. Otherwise keep the original mix of natural caves.
-    internal static CaveKind PickKind(int seed, bool town = false) => town && new Random(unchecked(seed * 31 + 7639)).Next(3) == 0
-        ? CaveKind.Town : new Random(seed * 13 + 5).Next(10) switch
+    /// The mix of natural caves. Towns are settled apart, with the world.
+    internal static CaveKind PickKind(int seed) => new Random(seed * 13 + 5).Next(10) switch
     {
         < 3 => CaveKind.Den, < 6 => CaveKind.Empty, < 8 => CaveKind.Hideout, 8 => CaveKind.Base, _ => CaveKind.Ruin,
     };
