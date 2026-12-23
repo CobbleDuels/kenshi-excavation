@@ -18,7 +18,7 @@ public sealed partial class DigWork
     internal static PlayerSeat? Seat(World world, SimCommand command) =>
         world.Players.SeatOf(command) is { Faction.Exists: true } seat ? seat : null;
 
-    static bool MayOrder(World world, PlayerSeat seat, CharacterId id) =>
+    internal static bool MayOrder(World world, PlayerSeat seat, CharacterId id) =>
         world.Characters.TryResolveNext(id, out int slot) && world.Characters.Next[slot].Alive
         && world.Characters.Cold(slot) is { IsPlayer: true, Medical: not { Incapacitated: true } }
         && seat.MayOrder(world.Characters, id);
@@ -26,7 +26,7 @@ public sealed partial class DigWork
     internal static bool CanOrder(World world, OrderDig order) =>
         Seat(world, order) is { } seat && order.Who.All(id => MayOrder(world, seat, id));
 
-    static void Notice(World world, int faction, string line)
+    internal static void Notice(World world, int faction, string line)
     {
         if (world.Players.Of(faction) is { } owner) world.Post(owner, line);
     }

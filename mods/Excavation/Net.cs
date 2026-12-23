@@ -325,8 +325,11 @@ static class Net
         return ValidId(id) ? id : throw new InvalidDataException("Invalid excavation id");
     }
 
-    static void Character(BinaryWriter w, CharacterId id) { w.Write(id.Slot); w.Write(id.Generation); }
-    static CharacterId Character(BinaryReader r) => new(r.ReadInt32(), r.ReadInt32());
+    internal static ICommandCodec<T> CodecOf<T>(Action<BinaryWriter, T> write, Func<BinaryReader, long, T> read) where T : SimCommand => new Command<T>(write, read);
+    internal static ISnapshotExtraCodec<T> ExtraOf<T>(Action<BinaryWriter, T> write, Func<BinaryReader, T> read) where T : class => new Extra<T>(write, read);
+
+    internal static void Character(BinaryWriter w, CharacterId id) { w.Write(id.Slot); w.Write(id.Generation); }
+    internal static CharacterId Character(BinaryReader r) => new(r.ReadInt32(), r.ReadInt32());
     static void Vector(BinaryWriter w, Vector2 p) { w.Write(p.X); w.Write(p.Y); }
     static Vector2 Vector(BinaryReader r) => new(r.ReadSingle(), r.ReadSingle());
     static void Point(BinaryWriter w, Vector3 p) { w.Write(p.X); w.Write(p.Y); w.Write(p.Z); }

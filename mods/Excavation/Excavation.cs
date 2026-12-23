@@ -32,6 +32,9 @@ public sealed class DigSettings
     [Setting("Days until a cave changes hands", Hint = "How long a cleared cave usually stays empty before people or animals of the region move in. Rivals take longer to fight over an occupied one. 0: caves never change.", Min = 0, Max = 30, Step = 0.5)]
     public float Retake { get; set; } = 3;
 
+    [Setting("Days between rumours of towns", Hint = "How often travelers and people in bars tell a faction of an underground town it has not found. 0: never.", Min = 0, Max = 15, Step = 0.05)]
+    public float Rumours { get; set; } = 1.5f;
+
     [Setting("Breaching", Hint = "Allow tunnels into an enemy clan at war while its players are online.")]
     public bool Breaching { get; set; } = true;
 }
@@ -80,6 +83,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
         c.AddSystem("breaches", _ => new BreachSource(), anchor);
         Ore.Install(c);
+        Rumours.Install(c, _settings);
         DigMode.Install(c);
         Guide.Install(c);
         Pickaxe.Install(c);
