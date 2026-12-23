@@ -14,7 +14,7 @@ namespace Excavation;
 /// The underground settlement uses normal NPC templates, shops, combat and recruitment.
 static class TownLife
 {
-    const string Bar = "44856-rebirth.mod", Mechanic = "44855-rebirth.mod", Traveller = "62658-Dialogue.mod", Drifters = "51707-rebirth.mod";
+    const string Bar = "44856-rebirth.mod", Supplies = "44855-rebirth.mod", Traveller = "62658-Dialogue.mod", Drifters = "51707-rebirth.mod";
     const string GenericRecruits = "43975-rebirth.mod";
     const string Gate = "gate", Patrol = "patrol", Visit = "visit", Raid = "raid";
     const float Nearby = 1700, SpawnBuffer = 120, OutsideSight = 1500;
@@ -153,7 +153,7 @@ static class TownLife
         yield return new(Gate, Residents.TownGuards, Role.Guard, 2, gate);
         yield return new(Patrol, Residents.TownGuards, Role.Patrol, 2, town.At(45, 0));
         yield return new("equipment", Residents.TownShop, Role.Vendor, 1, CounterAt(town, 1) + town.Axis * 19, 1);
-        yield return new("supplies", Mechanic, Role.Vendor, 1, CounterAt(town, 2) + town.Axis * 19, 2);
+        yield return new("supplies", Supplies, Role.Vendor, 1, CounterAt(town, 2) + town.Axis * 19, 2);
         yield return new("bar", Bar, Role.Vendor, 1, CounterAt(town, 0) + town.Axis * 19, 0);
         yield return new("recruit-1", GenericRecruits, Role.Recruit, 1, town.Lots[0].Front + town.Lots[0].Facing * 27 - town.Axis * 20, 0);
         yield return new("recruit-2", GenericRecruits, Role.Recruit, 1, town.Lots[0].Front + town.Lots[0].Facing * 27 - town.Axis * 55, 0);

@@ -1181,7 +1181,7 @@ static class CaveView
         Vector4 Paint(Vector3 p, Vector3 n, bool rock)
         {
             float light = 1, far = float.MaxValue, natural = 0, open = 0;
-            float darkness = cavity is Cave { Kind: CaveKind.Town } ? Darkness * 0.45f : Darkness;
+            float darkness = cavity is Cave { Kind: CaveKind.Town } ? Darkness * 0.9f : Darkness;
             foreach (var v in group)
             {
                 if (v.Entrance is { } e) far = MathF.Min(far, Vector2.Distance(new(p.X, p.Z), e.Point));
