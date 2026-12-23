@@ -56,8 +56,8 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
             || Vector3.Distance(table.Next[npc].Position, table.Next[by].Position) > Asking) return;
         var heard = Of(faction);
         bool due = settings.Rumours > 0 && (heard.Next < 0 || world.GameHours >= heard.Next);
-        if (!Knows(world, npc)) Say(world, ask.Npc, ask.By, "A town, down there? Only rats and rock.");
-        else if (!due || !Tell(world, faction, heard, npc, by)) Say(world, ask.Npc, ask.By, "Nothing new. You know what I know.");
+        if (!Knows(world, npc)) Say(world, ask.Npc, ask.By, "A town, down there? Only rats and rock.", free: false);
+        else if (!due || !Tell(world, faction, heard, npc, by, free: false)) Say(world, ask.Npc, ask.By, "Nothing new. You know what I know.", free: false);
     }
 
     public void SlowWorld(World world)
@@ -105,7 +105,7 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
         return travels || data.FactionId(cold.Faction) == Drifters;
     }
 
-    bool Tell(World world, int faction, Heard heard, int npc, int by)
+    bool Tell(World world, int faction, Heard heard, int npc, int by, bool free = true)
     {
         var table = world.Characters;
         if (world.SystemOf<PopulationSystem>() is not { Data: var data }) return false;
@@ -115,12 +115,18 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
         var area = Area(town.Seed, faction, town.Mouth);
         string name = TownPlaces.NameOf(town.Seed), called = TownPlaces.IsPlaced(town.Seed) ? $" {name}, they call it." : "";
         string line = $"There is a whole town under the rock, {Heading(area - from)} of here.{called}{TownCharacter.Hint(town.Seed)}";
-        if (!Say(world, table.IdOf(npc), table.IdOf(by), line)) return false;
+        if (!Say(world, table.IdOf(npc), table.IdOf(by), line, free)) return false;
         heard.Areas[town.Seed] = area;
         heard.Count++;
         heard.Next = world.GameHours + settings.Rumours * 24 * (0.75 + Dice(faction, heard.Count).NextDouble() * 0.5);
         DigWork.Notice(world, faction, $"Rumour of {(called == "" ? "an underground town" : name)}. The area is marked on the map");
         return true;
+    }
+
+    /// A guide's word: the rough area without a new rumour.
+    internal void Mark(World world, int faction, int seed)
+    {
+        if (world.SystemOf<DigWork>()?.Towns(world).FirstOrDefault(t => t.Cave.Seed == seed).Cave is { } cave) Of(faction).Areas.TryAdd(seed, Area(seed, faction, cave.Mouth));
     }
 
     /// One of the closest towns the faction has not found and nothing of a player stands over.
@@ -151,9 +157,10 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
         return new[] { "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest" }[(octant + 8) % 8];
     }
 
-    internal static bool Say(World world, CharacterId who, CharacterId to, string line) =>
+    /// free: not while they talk to somebody. The answer to a question comes with that window still open.
+    internal static bool Say(World world, CharacterId who, CharacterId to, string line, bool free = true) =>
         world.SystemOf<DialogueSystem>() is not { } dialogue
-        || dialogue.Say(world, who, line, new SpeechOptions { Facing = to, Logged = true, OnlyWhenFree = true, Seconds = 7 });
+        || dialogue.Say(world, who, line, new SpeechOptions { Facing = to, Logged = true, OnlyWhenFree = free, Seconds = 7 });
 
     static Vector2 OnMap(Vector3 p) => new(p.X, p.Z);
 
@@ -251,7 +258,7 @@ sealed class RumourUi : IUiExtension
         var npc = talk.Conversation.Npc;
         yield return new("Heard of any towns under the ground?", () =>
         {
-            talk.Enqueue(new AskRumour(npc, player.Id) { Tick = 0 });
+            talk.Enqueue(new AskRumour(npc, player.Id) { Tick = talk.Tick });
             talk.Leave();
         });
     }

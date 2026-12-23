@@ -38,6 +38,9 @@ public sealed class DigSettings
     [Setting("Thieves in underground towns", Hint = "How often residents go for a purse or a bag, most of all in dangerous towns. 0: never.", Min = 0, Max = 30, Step = 0.5)]
     public float Thieves { get; set; } = 1;
 
+    [Setting("Days between guides to towns", Hint = "How often somebody born in an underground town offers to lead you there. 0: never.", Min = 0, Max = 30, Step = 0.05)]
+    public float Guides { get; set; } = 5;
+
     [Setting("Breaching", Hint = "Allow tunnels into an enemy clan at war while its players are online.")]
     public bool Breaching { get; set; } = true;
 }
@@ -87,6 +90,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("breaches", _ => new BreachSource(), anchor);
         Ore.Install(c);
         Rumours.Install(c, _settings);
+        TownGuides.Install(c, _settings);
         c.AddSystem("town-thieves", _ => new Thieves(c.Id, _settings), anchor);
         DigMode.Install(c);
         Guide.Install(c);

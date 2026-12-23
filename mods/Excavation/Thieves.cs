@@ -56,8 +56,12 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
         for (int i = _heists.Count - 1; i >= 0; i--)
             if (!Advance(world, _heists[i])) _heists.RemoveAt(i);
         if (world.Tick % Look != 3 || world.SystemOf<DigWork>() is not { } work || world.SystemOf<PopulationSystem>() is not { Data: var data }) return;
-        foreach (var cave in work.Caves)
-            if (cave.IsTown) Watch(world, cave, data);
+        var players = new List<int>();
+        foreach (int i in world.Characters.Slots(ColdColumn.Player))
+            if (world.Characters.Next[i].Alive && world.Characters.Cold(i) is { IsPlayer: true, DiedTick: < 0 }) players.Add(i);
+        if (players.Count > 0)
+            foreach (var cave in work.Caves)
+                if (cave.IsTown) Watch(world, cave, data, players);
         foreach (var (who, wanted) in _wanted.ToArray())
             if (world.GameHours >= wanted.Until || !world.Characters.TryResolveNext(world.LastingIds.Find(new(who)), out int slot)
                 || world.Characters.Cold(slot) is not { Medical: not { Incapacitated: true } }) _wanted.Remove(who);
@@ -65,13 +69,11 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
 
     #region Thieves
 
-    void Watch(World world, Cave cave, PopulationData data)
+    void Watch(World world, Cave cave, PopulationData data, List<int> players)
     {
         var table = world.Characters;
         var kind = TownCharacter.Of(cave.Seed);
-        var inside = new List<int>();
-        for (int i = 0; i < table.HighWater; i++)
-            if (table.Next[i].Alive && table.Cold(i) is { IsPlayer: true, DiedTick: < 0 } && cave.Holds(table.Next[i].Position)) inside.Add(i);
+        var inside = players.FindAll(i => cave.Holds(table.Next[i].Position));
         if (inside.Count == 0) return;
         // The crime observer may not give ids, so everybody who could break the rules here has one.
         if (kind == TownKind.Lawless) foreach (int i in inside) world.LastingIds.GetOrGive(table.IdOf(i));
