@@ -392,6 +392,19 @@ static class CaveView
         (height, normal, __result) = (Lowest(t, x, z), t.FloorNormal(x, z), true);
     }
 
+    /// The ground of a room under another, or of the ramp to it, for someone at that height; null on the floor above.
+    static float? LowerFloor(float x, float z, float y)
+    {
+        foreach (var (floor, _) in Floors)
+        {
+            var link = floor.Lower.Below!;
+            if (y > floor.Origin.Y - 12 || y < floor.Lower.Floor - 24) continue;
+            if (link.Cut(floor.Lower.Plan.Forward).Contains(x, z)) return FloorView.Surface(floor.Ramp, x, z) ?? link.Grade(new(x, z), floor.Lower.Plan.Forward, floor.Lower.Floor);
+            if (floor.Lower.IsOpenAt(new(x, z))) return floor.Lower.Floor;
+        }
+        return null;
+    }
+
     static bool FloorNear(float x, float z, float y, out float height, out Vector3 normal)
     {
         (height, normal) = (float.NaN, Vector3.UnitY);
@@ -546,10 +559,21 @@ static class CaveView
     /// Whoever is underground stays on the floor; whoever walks over the top stays on top.
     static void CameraGround(CameraRig __instance, float x, float z, float top, ref float __result)
     {
-        if (__instance.Strategy is { } camera && FloorNear(x, z, camera._pivotY, out var level, out _))
+        if (__instance.Strategy is { } camera && Floors.Length > 0)
         {
-            __result = level;
-            return;
+            // Placed over someone, the height asked from is theirs; the ground under the eye goes with that of the point looked at.
+            var pivot = camera.PivotXz;
+            float from = x == pivot.X && z == pivot.Y && !float.IsNegativeInfinity(top) ? top - KenshiCamera.FeatureRayLift : camera._pivotY;
+            if (LowerFloor(pivot.X, pivot.Y, from) is { } low)
+            {
+                __result = low;
+                return;
+            }
+            if (FloorNear(x, z, from, out var level, out _))
+            {
+                __result = level;
+                return;
+            }
         }
         if (_tunnels.Length == 0) return;
         if (CameraTunnel(__instance.Strategy) is { } inside)
