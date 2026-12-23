@@ -425,6 +425,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     public void SlowWorld(World world)
     {
+        HoldGates(world);
         Migrate(world);
         var population = world.SystemOf<Meitou.Simulation.Population.PopulationSystem>();
         _data ??= population?.Data;

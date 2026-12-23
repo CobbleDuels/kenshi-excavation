@@ -316,9 +316,10 @@ static class CaveView
         if (__result is null && _tunnels.Length > 0 && Covered(_eye)) __result = Hall;
     }
 
+    /// What the mod puts in the open is lit by the sun, even where a gate or tower sunk in the mountain counts as an interior.
     static void RockInside(ObjectStreamer.Instance inst, ref bool __result) =>
-        __result = __result || (inst.Placed.MeshPath.StartsWith(Folder, StringComparison.Ordinal) ? !inst.Placed.MeshPath.EndsWith(OpenSky, StringComparison.Ordinal)
-            : _tunnels.Length > 0 && Covered(inst.Transform.Translation + new Vector3(0, 4, 0)));
+        __result = inst.Placed.MeshPath.StartsWith(Folder, StringComparison.Ordinal) ? !inst.Placed.MeshPath.EndsWith(OpenSky, StringComparison.Ordinal)
+            : __result || _tunnels.Length > 0 && Covered(inst.Transform.Translation + new Vector3(0, 4, 0));
 
     static void CharacterInside(Vector3 p, ref InteriorVolume? __result)
     {
@@ -823,10 +824,11 @@ static class CaveView
     internal static float Room(Vector3 p) => _tunnels.Length == 0 ? -100 : _tunnels.Max(t => t.InPlan(p.X, p.Z) ? t.Inside(p) : -100);
 
     /// What the mountain is made of there, for rock that is seen in the open.
-    internal static (string Material, Vector3 Tint, string Suffix) RockAt(Vector2 p)
+    /// Like the terrain beside it is drawn: the same texture, tint and scale.
+    internal static (string Material, Vector3 Tint, Vector2 Tiling, string Suffix) RockAt(Vector2 p)
     {
         var biome = BiomeAt(p.X, p.Y);
-        return (Material(biome), Tones(ToneAt(p.X, p.Y) ?? new(0.7f), biome).Stone, OutsideStone);
+        return (Material(biome), CliffTint(biome, ToneAt(p.X, p.Y)) ?? Vector3.One, (biome?.Tiling[(int)TerrainLayer.Cliff] ?? new(20, 20)) / 5000, OpenSky);
     }
 
     /// Terrain height before any digging.
@@ -877,7 +879,7 @@ static class CaveView
                 if (finished.IsCompletedSuccessfully) (d.Next, d.Wait) = (finished.Result, LoadingFrames);
                 else _c.Log($"could not build the rock of {id}: {finished.Exception?.InnerException?.Message}"); // the previous one stays until something changes there
             }
-            if (d.Next is { } fresh && (--d.Wait <= 0 || d.Wait < LoadingFrames - 3 && IsLoaded(fresh.Files)))
+            if (d.Next is { } fresh && (--d.Wait <= 0 || d.Wait < LoadingFrames - 3 && IsLoaded(fresh)))
             {
                 Discard(d.Current);
                 (d.Current, d.Next) = (fresh, null);
@@ -973,8 +975,12 @@ static class CaveView
     static MovingMeshes? _loose;
 
     /// Are the meshes already on the graphics card?
-    static bool IsLoaded(string[] files) => _loose is { } loose
-        && loose._slots.Values.SelectMany(s => s.Instances).Where(i => files.Contains(i.Placed.MeshPath)).All(i => i.Gpu is not null);
+    static bool IsLoaded(Rendered fresh)
+    {
+        if (_loose is not { } loose) return false;
+        var there = loose._slots.Values.SelectMany(s => s.Instances).Where(i => i.Gpu is not null).Select(i => i.Placed.MeshPath).ToHashSet();
+        return fresh.Parts.All(p => p.Meshes.All(m => there.Contains(m.Mesh)));
+    }
 
     static readonly Dictionary<(ICavity, ICavity, float), bool> Touching = [];
 
@@ -1018,6 +1024,7 @@ static class CaveView
         float roofStart = cavity is Tunnel tunnel ? tunnel.RoofStart(Height) : float.PositiveInfinity;
         // The terrain shapes the entrance, and the rock does not cross another tunnel.
         var whole = cavity.Rock(neighbors);
+        bool gated = cavity is Cave shut && Fused.GateOf(shut) is not null; // the ground in front of it is the gate's
         // The first of the floor goes under the ground it comes out of, except for its edge, which hides the cut from those inside.
         if (cavity is Tunnel { Entrance: not null } ramp) whole.Move(p =>
         {
@@ -1031,6 +1038,7 @@ static class CaveView
         float Sheltered(Vector3 m)
         {
             float f = float.MaxValue;
+            if (gated && cavity is Cave { Wall: var (wall, inward) } && Vector2.Dot(new Vector2(m.X, m.Z) - wall, inward) is var along && along < Fused.Front) return along - Fused.Front;
             if (cavity.NearMouth(m))
             {
                 // Goes a little past the surface, so no gap is left between the cut terrain and the rock; the floor goes further,

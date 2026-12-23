@@ -484,7 +484,7 @@ public sealed class Cave : ICavity
     internal bool Holds(Vector3 p) => InPlan(p.X, p.Z) && MathF.Abs(p.Y - FloorAt(p.X, p.Z)) < 25;
 
     /// Is it a gate across the mouth? Its origin is at one end of it, so it may be well to the side.
-    bool Across(BuildSite site) => Vector2.Distance(new(site.Position.X, site.Position.Z), Wall.Point) < 180 && Halls.BuildData(site.Record) is { IsWallGate: true } && Halls.Measure(site.Record) is { } size
+    internal bool Across(BuildSite site) => Vector2.Distance(new(site.Position.X, site.Position.Z), Wall.Point) < 180 && Halls.BuildData(site.Record) is { IsWallGate: true } && Halls.Measure(site.Record) is { } size
         && Fused.Across(size.Place(site.Position, site.Rotation), Wall);
 
     IEnumerable<BuildSite> Gates(World world) => Owner < 0 ? [] : world.Buildings.All.Where(site => site.Owner == Owner && !site.TownBuilt && !site.Stowed && site.Carried is null

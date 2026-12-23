@@ -281,6 +281,7 @@ sealed class Fused
 
     #region While placing
 
+    internal const float Front = Sunk - 8, Behind = Sunk + 20; // from where on the rock is that of the cave, inside and outside
     const float Sunk = -48; // from the start of the rock to the middle of a gate: it stands in front of it, whole
 
     /// Where a gate goes to stand across a mouth. Walls run along their own Z, so people walk through along X; the origin is at one end.
@@ -518,10 +519,25 @@ sealed class Fused
             // In front of the rock a gate stands on open ground, which stays: the hole ends there, and goes that far whatever wall or grate stands behind it.
             var outward = -cave.Forward;
             float ahead = front - Vector2.Dot(Center - (cave.Wall.Point - outward * Sunk), outward);
+            var across = new Vector2(-outward.Y, outward.X);
             foreach (var row in outline.Distinct().ToArray())
+            {
+                // No wider at any height than the building is there, or a dark slot is left between its towers and the mountain.
+                float left = 0, right = 0;
                 for (int t = 0; t < Turns; t++)
-                    if (Vector2.Dot(Toward(t), outward) is > 0.05f and var facing) row[t] = MathF.Min(Edge(t).Length(), MathF.Max(ahead, 12) / facing + Skin);
+                {
+                    float aside = Vector2.Dot(Toward(t) * row[t], across);
+                    (left, right) = (MathF.Max(left, -aside), MathF.Max(right, aside));
+                }
+                for (int t = 0; t < Turns; t++)
+                    if (Vector2.Dot(Toward(t), outward) is > 0.05f and var facing)
+                    {
+                        float aside = Vector2.Dot(Toward(t), across), side = (aside < 0 ? left : right) + Skin;
+                        row[t] = MathF.Min(MathF.Min(Edge(t).Length(), side / MathF.Max(MathF.Abs(aside), 0.001f)), MathF.Max(ahead, 12) / facing + Skin);
+                    }
+            }
         }
+        var (material, tint, tiling, suffix) = CaveView.RockAt(Center);
         Mesh hole = new(), rock = new();
         for (int l = -1; l < outline.Length; l++)
             for (int t = 0; t < Turns; t++)
@@ -532,16 +548,18 @@ sealed class Fused
                 if (y1 <= y0) continue;
                 var inward = -(Toward(t) + Toward(u)) / 2;
                 var n = Vector3.Normalize(new(inward.X, 0, inward.Y));
-                Mesh.Vertex a = V(t, low[t], y0), b = V(u, low[u], y0, t + 1), c = V(u, high[u], y1, t + 1), d = V(t, high[t], y1);
+                Mesh.Vertex a = V(t, low[t], y0), b = V(u, low[u], y0), c = V(u, high[u], y1), d = V(t, high[t], y1);
                 hole.Quad(a, b, c, d);
                 rock.Quad(a, b, c, d);
                 if (l < 0) hole.Triangle(Flat(a, 1), Flat(b, 1), new(new(0, below, 0), Vector3.UnitY, Vector3.UnitX, default));
                 if (l == outline.Length - 1) hole.Triangle(Flat(c, -1), Flat(d, -1), new(new(0, Top - Floor, 0), -Vector3.UnitY, Vector3.UnitX, default));
 
-                Mesh.Vertex V(int turn, float reach, float y, int? along = null)
+                Mesh.Vertex V(int turn, float reach, float y)
                 {
                     var p = Toward(turn) * MathF.Max(reach - Skin, 2);
-                    return new(new(p.X, y, p.Y), n, Vector3.Normalize(new(-n.Z, 0, n.X)), new((along ?? turn) * MathF.Tau / Turns * 90 / 70, -y / 70));
+                    // Laid out as the terrain lays its cliffs, so the grain goes on from one to the other.
+                    float across = MathF.Abs(n.X) >= MathF.Abs(n.Z) ? Center.Y + p.Y : Center.X + p.X;
+                    return new(new(p.X, y, p.Y), n, Vector3.Normalize(new(-n.Z, 0, n.X)), new Vector2(across, -(Floor + y)) * tiling);
                 }
             }
         static Mesh.Vertex Flat(Mesh.Vertex v, float up) => v with { Normal = new(0, up, 0) };
@@ -594,7 +612,6 @@ sealed class Fused
         var place = Matrix4x4.CreateTranslation(new(Center.X, Floor, Center.Y));
         var volume = new InteriorVolume("excavation/" + Prefix + Id, Hull, Floor + below, Top) { MaskMeshes = [name + "-hole.mesh"], Node = place };
         if (rock.Empty) return new(volume, null, null);
-        var (material, tint, suffix) = CaveView.RockAt(Center);
         rock.Save(name + suffix, material);
         return new(volume, new(name + suffix, place), tint);
     }

@@ -43,7 +43,10 @@ static class Decorations
 
         Corridors();
         Rooms();
-        MeshFor(cliff, false).Append(c.Outcrop(height), Matrix4x4.Identity);
+        var outcrop = c.Outcrop(height);
+        // Before a gate the ground is the gate's: what juts out there would lie around it in pieces.
+        if (Fused.GateOf(c) is not null) outcrop = outcrop.Clip(p => Vector2.Dot(new Vector2(p.X, p.Z) + new Vector2(c.Origin.X, c.Origin.Z) - c.Wall.Point, c.Forward) - Fused.Behind);
+        MeshFor(cliff, false).Append(outcrop, Matrix4x4.Identity);
         MouthRoots();
         Surroundings();
         if (c.Kind == CaveKind.Ruin) Debris();
