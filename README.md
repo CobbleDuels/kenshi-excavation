@@ -33,7 +33,8 @@
 - **Put whole buildings underground.** Place one inside a dig or a cave and the rock opens a hall deep enough for it.
 - **Let the mountain hold your walls.** Towers set into a slope and gates across a cave mouth get the rock closed around them.
 - **Fight for iron.** Some caves end in a rich vein that runs out, and factions come for it.
-- **Meet people down there.** Prisoners, a lost explorer, caravans hiding from storms, and towns with guards, a shop and recruits.
+- **Find underground towns.** Whole houses, shops, residents and guards at the end of a winding cave. They are hidden across the map from the start: hear rumours, pay a former resident to guide you, or stumble on one.
+- **Meet people down there.** Prisoners, a lost explorer and caravans hiding from storms.
 - **Live under the mountain.** It is safe from acid rain and dust storms, and dark without lamps. Farms need water there.
 - **Play together.** Each faction owns its digs, and allies can join theirs.
 - **Raid through the rock.** In a clan war, tunnel into the enemy base. Servers can turn this off.
@@ -95,7 +96,7 @@ cd kenshi-excavation/mods/Excavation
 dotnet build -c Release
 ```
 
-Put `bin/Release/net11.0/Excavation.dll`, `Excavation.mod` and `meitou.json` together in a folder named `Excavation` inside your Kenshi `mods` folder.
+Put `bin/Release/net11.0/Excavation.dll`, `Excavation.mod`, `meitou.json` and `underground.glsl` together in a folder named `Excavation` inside your Kenshi `mods` folder.
 
 ## License
 
