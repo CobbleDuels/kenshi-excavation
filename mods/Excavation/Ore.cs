@@ -36,7 +36,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
     const float Scale = 0.7f, Room = 45, Away = 900; // Away: from the mouth, far enough to have escaped
     const string Fled = "fled/";
 
-    const float Arrived = 900, Farthest = 90000, Walk = 6000; // Walk: how far a squad gets in a game hour
+    const float Arrived = 900, Farthest = 90000, Walk = 2700; // Walk: how far a squad gets in a game hour, at the pace the game moves them off screen
     const double Journey = 72, Meeting = 24; // hours: the longest trip, and how long those without a place on the map take to meet their own
     const string Nowhere = "?";
 
