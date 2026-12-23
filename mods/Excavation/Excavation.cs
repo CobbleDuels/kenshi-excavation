@@ -386,6 +386,7 @@ public sealed class Excavation : IMod, IModDataPhase
             _world = frame.WorldNumber;
             _target = null;
             _pointed = null;
+            TownLight.Reset();
         }
 
         (_layout, _activity, _options, _faction) = (layout, snapshot.Extra<DigActivity>(), snapshot.Extra<DigOptions>(), snapshot.Viewer.Faction);
@@ -402,6 +403,7 @@ public sealed class Excavation : IMod, IModDataPhase
         CaveView.Darkness = _settings.Darkness;
         if (!frame.Paused) CaveView.Flow((float)frame.Seconds);
         CaveView.Draw(layout.Digs, layout.Caves);
+        TownLight.Frame(_c, layout.Caves, frame.CameraTarget);
         _caveSound.Frame(frame, _settings.CaveSound, layout.Caves, at => _c.PlayEffect("50920-Newwworld.mod", at));
         if (_activity is { } activity)
         {

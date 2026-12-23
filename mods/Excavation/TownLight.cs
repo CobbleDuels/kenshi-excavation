@@ -1,0 +1,81 @@
+using System.Numerics;
+using Meitou.Modding;
+
+namespace Excavation;
+
+/// Tells underground.glsl where the chambers near the camera are, so the day's light stays out of them.
+static class TownLight
+{
+    const int Places = 7;
+    const float Near = 3200;
+    sealed record Room(Vector2 At, float Reach, float Top);
+    static readonly Dictionary<string, Room[]> Known = new(StringComparer.Ordinal);
+    static string _shown = "";
+
+    public static void Reset() { Known.Clear(); _shown = ""; }
+
+    public static void Frame(ModContext c, IReadOnlyList<Cave> caves, Vector3 camera)
+    {
+        if (c.Lighting is not { } light) return;
+        var eye = new Vector2(camera.X, camera.Z);
+        Cave? town = null;
+        float best = Near;
+        foreach (var cave in caves)
+            if (cave.IndoorTown && Vector2.Distance(eye, cave.Mouth) is var d && d < best) (town, best) = (cave, d);
+        if (town is null)
+        {
+            if (light.Enabled) light.Enabled = false;
+            _shown = "";
+            return;
+        }
+
+        if (!Known.TryGetValue(town.Id, out var rooms)) Known[town.Id] = rooms = Measure(town);
+        var near = rooms.Length <= Places ? rooms : [.. rooms.OrderBy(r => Vector2.DistanceSquared(r.At, eye)).Take(Places)];
+        string shown = town.Id + string.Join(' ', near.Select(r => Array.IndexOf(rooms, r)));
+        if (shown != _shown)
+        {
+            _shown = shown;
+            light.Set("mouthX", town.Mouth.X);
+            light.Set("mouthZ", town.Mouth.Y);
+            for (int i = 0; i < Places; i++)
+            {
+                var r = i < near.Length ? near[i] : null;
+                light.Set($"x{i}", r?.At.X ?? 0);
+                light.Set($"z{i}", r?.At.Y ?? 0);
+                light.Set($"r{i}", r?.Reach ?? 0);
+                light.Set($"t{i}", r?.Top ?? 0);
+            }
+        }
+        if (!light.Enabled) light.Enabled = true;
+    }
+
+    /// As wide as the hill above allows, which takes in the tunnels between the chambers and never the ground on top.
+    static Room[] Measure(Cave town)
+    {
+        var centers = town.Rooms;
+        var radii = town.Radii;
+        return [.. centers.Select((p, i) =>
+        {
+            float ceiling = town.Ceiling(p.X, p.Z) + 8, reach = radii[i] + 40, top = ceiling;
+            for (float r = radii[i] + 40; r <= radii[i] + 340; r += 30)
+            {
+                float ground = Lowest(p, r);
+                if (r > radii[i] + 40 && ground - 6 < ceiling) break;
+                (reach, top) = (r, MathF.Max(ceiling, ground - 6));
+            }
+            return new Room(new(p.X, p.Z), reach, top);
+        })];
+    }
+
+    static float Lowest(Vector3 p, float reach)
+    {
+        float low = CaveView.Height(p.X, p.Z);
+        for (float r = 30; r <= reach; r += 30)
+            for (int k = 0; k < 24; k++)
+            {
+                var (sin, cos) = MathF.SinCos(k * MathF.Tau / 24);
+                low = MathF.Min(low, CaveView.Height(p.X + cos * r, p.Z + sin * r));
+            }
+        return low;
+    }
+}
