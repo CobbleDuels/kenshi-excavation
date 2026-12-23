@@ -955,7 +955,7 @@ static class CaveView
             var group = openCavities.Where(t => reached.Contains(t.Id)).OrderBy(t => t.Cavity is Cave ? 1 : 0).ThenBy(t => t.Id, StringComparer.Ordinal).ToArray();
             _links[id] = ([.. touching[id].Select(t => t.Cavity)], [.. group.Select(t => t.Cavity)],
                 string.Join(',', touching[id].Select(t => t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id))))
-                    + $" {Darkness} {(cavity is Cave c ? $"{MoodOf(c).Name} {Decorations.Of(c)} {Fused.GateOf(c)?.Id}" : "")}");
+                    + $" {Darkness} {(cavity is Cave c ? $"{MoodOf(c).Name} {Decorations.Of(c)} {Fused.GateOf(c)?.Id}" : Fused.GateOf(cavity)?.Id)}");
         }
     }
 

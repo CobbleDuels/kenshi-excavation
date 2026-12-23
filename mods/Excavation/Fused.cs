@@ -98,7 +98,7 @@ sealed class Fused
     #region In the simulation
 
     /// The piece of terrain that goes down to the building's floor; null when there is nothing to take out.
-    static TerrainPatch? Cut(Fused f, Func<int, int, int, int, ushort[]> read)
+    static TerrainPatch? Cut(Fused f, Func<int, int, int, int, ushort[]> read, bool always)
     {
         var (c0, r0) = WorldLayout.ToSample(f.Hull.Min(p => p.X), f.Hull.Min(p => p.Y));
         var (c1, r1) = WorldLayout.ToSample(f.Hull.Max(p => p.X), f.Hull.Max(p => p.Y));
@@ -110,14 +110,16 @@ sealed class Fused
         {
             var (x, z) = WorldLayout.FromSample(column + n % columns, row + n / columns);
             if (samples[n] > floor && f.InPlan((float)x, (float)z)) (samples[n], changed[n]) = (floor, true);
+            // By its patch it is known that the rock closed around it.
+            else if (always && f.InPlan((float)x, (float)z)) changed[n] = true;
         }
         return Array.Exists(changed, c => c) ? new TerrainPatch(Prefix + f.Id, column, row, columns, rows, samples, changed) : null;
     }
 
-    internal static TerrainPatch? For(World world, Meitou.Simulation.Construction.BuildSite b, Cave[] caves, Func<int, int, int, int, ushort[]> read, Func<float, float, float> mountain) =>
+    internal static TerrainPatch? For(World world, Meitou.Simulation.Construction.BuildSite b, ICavity? mouth, Func<int, int, int, int, ushort[]> read, Func<float, float, float> mountain) =>
         Halls.BuildData(b.Record) is { } data && SizeOf(data, b.Record) is { } size
             && Find(b.Id, size, new(b.Position.X, b.Position.Z), b.Position.Y, b.Rotation, world.Walkability.TerrainHeight, mountain,
-                data.IsWallGate && Array.Exists(caves, c => Across(size.Place(b.Position, b.Rotation), c.Wall))).Fits is { } fits ? Cut(fits, read) : null;
+                mouth is not null).Fits is { } fits ? Cut(fits, read, mouth is not null) : null;
 
     const float WayHalf = 52, WaySlope = 0.5f, WaySides = 0.95f, WayFlare = 0.3f, Longest = 420;
 
@@ -137,6 +139,18 @@ sealed class Fused
         return false;
     }
 
+    /// The cave or the dig whose mouth it stands across, the closest one. A dig that starts from another or from a cave has no mouth of its own.
+    internal static ICavity? MouthOf(Vector2[] hull, Cave[] caves, IEnumerable<Tunnel> digs)
+    {
+        if (hull.Length < 3) return null;
+        var center = new Vector2(hull.Average(p => p.X), hull.Average(p => p.Y));
+        return caves.Cast<ICavity>().Concat(digs.Where(t => t.Entrance is not null)).Where(m => Across(hull, m.Wall)).OrderBy(m => Vector2.DistanceSquared(m.Wall.Point, center))
+            .FirstOrDefault(m => m is not Tunnel t || !Array.Exists(caves, c => Vector2.Distance(new(c.Origin.X, c.Origin.Z), t.Plan.Origin) < c.Reach + t.Reach && t.LeadOutOf(c).Throat is not null));
+    }
+
+    /// The same, as this player's game has them.
+    static ICavity? MouthOf(Vector2[] hull) => MouthOf(hull, CaveView.Spaces.Caves, CaveView.Spaces.Digs.Where(d => d.Below is null).Select(d => d.Tunnel).OfType<Tunnel>());
+
     static (int Column, int Row, int Columns, int Rows) Around(Vector2[] hull, float margin)
     {
         var (c0, r0) = WorldLayout.ToSample(hull.Min(p => p.X) - margin, hull.Min(p => p.Y) - margin);
@@ -152,18 +166,19 @@ sealed class Fused
 
     /// What the land around it becomes. A gate gets shoulders of rock on both sides and an open way down to it; a building gets the mountain around its back and flanks.
     /// Front is where whoever stands in the way of the rock goes. busy tells where the land has to stay as it is.
-    internal static (TerrainPatch Patch, Vector2 Front)? Land(Meitou.Simulation.Construction.BuildSite b, Cave[] caves, Func<Vector2, bool> busy, Func<int, int, int, int, ushort[]> read, Func<float, float, float> mountain)
+    internal static (TerrainPatch Patch, Vector2 Front)? Land(Meitou.Simulation.Construction.BuildSite b, ICavity? mouth, Cave[] caves, Func<Vector2, bool> busy, Func<int, int, int, int, ushort[]> read, Func<float, float, float> mountain)
     {
         if (Halls.BuildData(b.Record) is not { } data || SizeOf(data, b.Record) is not { } size) return null;
         var hull = size.Place(b.Position, b.Rotation);
         if (hull.Length < 3) return null;
         var center = new Vector2(hull.Average(p => p.X), hull.Average(p => p.Y));
-        return !data.IsWallGate ? Flanks() : Array.Find(caves, c => Across(hull, c.Wall)) is { } cave ? Portal(cave) : null;
+        return !data.IsWallGate ? Flanks() : mouth is not null ? Portal(mouth) : null;
 
-        (TerrainPatch, Vector2)? Portal(Cave cave)
+        (TerrainPatch, Vector2)? Portal(ICavity cave)
         {
-            Vector2 outward = -cave.Forward, side = new(-outward.Y, outward.X);
-            var middle = cave.Wall.Point + cave.Forward * Sunk; // of the frame
+            var (point, inward) = cave.Wall;
+            Vector2 outward = -inward, side = new(-outward.Y, outward.X);
+            var middle = point + inward * Sunk; // of the frame
             float half = hull.Max(p => MathF.Abs(Vector2.Dot(p - middle, side))), end = hull.Max(p => Vector2.Dot(p - middle, outward));
             var (column, row, columns, rows) = Around(hull, Longest);
             var samples = read(column, row, columns, rows);
@@ -189,7 +204,7 @@ sealed class Fused
                     // It goes on down until it meets the ground, however far that falls away.
                     if (beside > -9) then = b.Position.Y + size.YMax * 0.72f - beside * 0.7f - MathF.Max(0, beside - 90) * 0.6f - MathF.Max(0, -along - 60) * 1.1f + 7 * Rough(at.X, at.Y);
                     // The hollow the cave had worn at its mouth closes up to the mountain that was there.
-                    then = then > now || cave.Hollow(at.X, at.Y) ? MathF.Max(MathF.Max(now, then), mountain(at.X, at.Y)) : now;
+                    then = then > now || cave is Cave worn && worn.Hollow(at.X, at.Y) ? MathF.Max(MathF.Max(now, then), mountain(at.X, at.Y)) : now;
                 }
                 if (MathF.Abs(then - now) < 1) continue;
                 (samples[n], changed[n]) = (WorldLayout.HeightToRaw(then), true);
@@ -322,11 +337,12 @@ sealed class Fused
         float low = float.MaxValue;
         var hull = size.Place(new(at.X, 0, at.Y), rotation);
         // The way into a natural cave goes down: a gate stands level with its start, its steps bridge what falls away inside and a cut leads down to it outside.
-        if (gate && CaveView.Spaces.Caves.FirstOrDefault(c => Across(hull, c.Wall)) is { } cave)
+        if (gate && MouthOf(hull) is { } mouth)
         {
-            float floor = CaveView.Walked(cave.Wall.Point.X + cave.Forward.X * 12, cave.Wall.Point.Y + cave.Forward.Y * 12), deepest = float.MaxValue;
-            for (float d = 0; InPlan(hull, cave.Wall.Point + cave.Forward * d); d += 6)
-                deepest = MathF.Min(deepest, CaveView.Walked(cave.Wall.Point.X + cave.Forward.X * d, cave.Wall.Point.Y + cave.Forward.Y * d));
+            var (point, inward) = mouth.Wall;
+            float floor = CaveView.Walked(point.X + inward.X * 12, point.Y + inward.Y * 12), deepest = float.MaxValue;
+            for (float d = 0; InPlan(hull, point + inward * d); d += 6)
+                deepest = MathF.Min(deepest, CaveView.Walked(point.X + inward.X * d, point.Y + inward.Y * d));
             return floor - deepest > -size.YMin + 8 ? (null, Drops) : Find("", size, at, floor, rotation, CaveView.Walked, Halls.Mountain, mouth: true);
         }
         foreach (var p in Points(hull, 0))
@@ -385,7 +401,7 @@ sealed class Fused
         [.. _standing.Where(f => patches.Find(mod + "/" + Prefix + f.Id) is not null || patches.Find(mod + "/" + WayPrefix + f.Id) is not null).Select(f => f.Hull)];
 
     /// The gate across the mouth of this cave.
-    internal static Fused? GateOf(Cave c) => Array.Find(_standing, f => Across(f.Hull, c.Wall));
+    internal static Fused? GateOf(ICavity c) => c.Entrance is { } mouth ? Array.Find(_standing, f => Across(f.Hull, mouth)) : null;
 
     /// Where stones and plants have no place: around the gate and on the way down to it.
     internal static Func<Vector3, bool> Taken(Cave c)
@@ -516,13 +532,14 @@ sealed class Fused
     {
         const float below = -40;
         var outline = Outline(record, position, rotation);
-        var cave = CaveView.Spaces.Caves.FirstOrDefault(c => Across(Hull, c.Wall));
+        var mouth = MouthOf(Hull);
+        var (point, into) = mouth?.Wall ?? default;
         const float front = Face + 8;
-        if (cave is not null)
+        if (mouth is not null)
         {
             // In front of the rock a gate stands on open ground, which stays: the hole ends there, and goes that far whatever wall or grate stands behind it.
-            var outward = -cave.Forward;
-            float ahead = front - Vector2.Dot(Center - (cave.Wall.Point - outward * Sunk), outward);
+            var outward = -into;
+            float ahead = front - Vector2.Dot(Center - (point - outward * Sunk), outward);
             var across = new Vector2(-outward.Y, outward.X);
             foreach (var row in outline.Distinct().ToArray())
             {
@@ -570,17 +587,17 @@ sealed class Fused
         static Mesh.Vertex Flat(Mesh.Vertex v, float up) => v with { Normal = new(0, up, 0) };
 
         // Only under the mountain: over the slope there is nothing to line, and a tunnel that starts here stays open.
-        float tip = cave is null ? 0 : front - Sunk;
+        float tip = mouth is null ? 0 : front - Sunk;
         rock = rock.Clip(p =>
         {
             var beyond = Vector2.Normalize(new(p.X, p.Z)) * 9;
             float under = MathF.Min(Ground(land, p.X + Center.X, p.Z + Center.Y) - Floor - p.Y, p.Y + 6);
             return MathF.Min(under, -CaveView.Room(new(p.X + beyond.X + Center.X, p.Y + Floor, p.Z + beyond.Y + Center.Y)));
         });
-        if (cave is not null)
+        if (mouth is not null)
         {
             // The ground beside the steps, outside: the hole took what was drawn there.
-            Vector2 at = cave.Wall.Point - Center, outward = -cave.Forward, side = new(-outward.Y, outward.X);
+            Vector2 at = point - Center, outward = -into, side = new(-outward.Y, outward.X);
             Mesh.Vertex Ground(float along, float aside)
             {
                 var p = at + outward * along + side * aside;
@@ -659,16 +676,21 @@ sealed class Fused
 
 public sealed partial class DigWork
 {
+    /// The cave or dig whose mouth a gate there closes.
+    ICavity? MouthOf(Vector2[] hull) => Fused.MouthOf(hull, Caves, _digs.Where(d => d.Below is null).Select(d => d.Tunnel).OfType<Tunnel>());
+
     /// Sets a new building into the mountainside it was placed on.
     bool Fuse(World world, Meitou.Simulation.Construction.BuildSite b)
     {
-        if (world.Terrain.Patches.Count >= WorldTerrain.MaxPatches || Fused.For(world, b, Caves, terrain.ReadSamples, terrain.BaseHeightAt) is not { } cut) return false;
+        var mouth = Halls.BuildData(b.Record) is { IsWallGate: true } && Halls.Measure(b.Record) is { } frame ? MouthOf(frame.Place(b.Position, b.Rotation)) : null;
+        if (world.Terrain.Patches.Count >= WorldTerrain.MaxPatches || Fused.For(world, b, mouth, terrain.ReadSamples, terrain.BaseHeightAt) is not { } cut) return false;
         QueueCut(world, cut, cut.Id);
         Vector2[][] others = [.. world.Buildings.All.Where(o => o != b && !o.Stowed && o.Carried is null && Vector3.Distance(o.Position, b.Position) < 900)
             .Select(o => Halls.Measure(o.Record)?.Place(o.Position, o.Rotation)).OfType<Vector2[]>().Where(h => h.Length > 2)];
-        // The land stays as it is by other buildings, over what was dug and at the caves.
-        bool Busy(Vector2 p) => Array.Exists(others, h => Fused.InPlan(h, p, 45)) || _digs.Exists(d => d.Covers(p, 36)) || !(Halls.BuildData(b.Record)?.IsWallGate ?? false) && Array.Exists(Caves, c => c.InPlan(p.X, p.Y));
-        if (world.Terrain.Patches.Count + 1 < WorldTerrain.MaxPatches && Fused.Land(b, Caves, Busy, terrain.ReadSamples, terrain.BaseHeightAt) is var (land, front))
+        // The land stays as it is by other buildings, over what was dug and at the caves. The dig it closes has the rock right up to its walls.
+        var host = mouth is Tunnel dug ? _digs.Find(d => d.Plan == dug.Plan) : null;
+        bool Busy(Vector2 p) => Array.Exists(others, h => Fused.InPlan(h, p, 45)) || _digs.Exists(d => d.Covers(p, d == host ? 6 : 36)) || !(Halls.BuildData(b.Record)?.IsWallGate ?? false) && Array.Exists(Caves, c => c.InPlan(p.X, p.Y));
+        if (world.Terrain.Patches.Count + 1 < WorldTerrain.MaxPatches && Fused.Land(b, mouth, Caves, Busy, terrain.ReadSamples, terrain.BaseHeightAt) is var (land, front))
         {
             QueueCut(world, land, land.Id);
             _landed.Add((PatchId(land.Id), b.Id, front, world.Tick + 600));
