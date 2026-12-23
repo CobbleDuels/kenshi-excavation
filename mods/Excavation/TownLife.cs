@@ -118,7 +118,6 @@ static class TownLife
             return;
         }
 
-        if (cave.IsTown && cave.Groups.Count > 0) TownGround.Sweep(world, cave);
         string name = identity?.Name ?? TownPlaces.NameOf(cave.Seed);
         foreach (var p in viewers.AsSpan(first))
         {

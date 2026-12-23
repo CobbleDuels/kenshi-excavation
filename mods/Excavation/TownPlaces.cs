@@ -16,7 +16,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
     internal const float Block = 40000, Core = 19000; // two cores are never closer than a town may be to another
     const float Between = Block - Core, Around = 4000, Edge = 5000, FromTown = 1500, Reveal = 9000, Priority = 14000;
     internal const int Sides = (int)(WorldLayout.WorldSize / Block) + 2, Tries = 60;
-    const int SpotsPerTick = 6, RowsPerTick = 4, Chance = 60, VastChance = 18, VastTries = 30;
+    const int SpotsPerTick = 6, RowsPerTick = 4, Chance = 60, VastChance = 18, VastTries = 30, VastSteps = 5;
     const int FirstSeed = 900000; // the towns of old saves drew theirs below it
 
     sealed class Place(int block, int seed, Vector2 mouth)
@@ -43,6 +43,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
     readonly SortedDictionary<int, Place> _places = [];
     Search? _search;
     bool _planned, _off;
+    bool _none; // this game has no people for a town
     int _salt;
 
     internal bool Settled => _off || _planned && _done.Count == Sides * Sides;
@@ -87,8 +88,8 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
             _planned = true;
             Plan();
         }
-        if (_done.Count < Sides * Sides && Halls.TownAssets is { IsCompletedSuccessfully: true }
-            && Residents.FitToRegion(world, data, default, CaveKind.Town) == CaveKind.Town) Advance(world, work, data);
+        _none = Residents.FitToRegion(world, data, default, CaveKind.Town) != CaveKind.Town;
+        if (_done.Count < Sides * Sides && !_none && Halls.TownAssets is { IsCompletedSuccessfully: true }) Advance(world, work, data);
         Approach(world, work);
     }
 
@@ -118,7 +119,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
     /// Squares near a core not searched yet wait for it: otherwise a cave made first would decide where the town goes.
     internal bool Waits(int square)
     {
-        if (_off || Halls.TownAssets is { IsCompleted: true, IsCompletedSuccessfully: false }) return false;
+        if (_off || _none || Halls.TownAssets is { IsCompleted: true, IsCompletedSuccessfully: false }) return false;
         if (!_planned) return true;
         if (_done.Count == Sides * Sides) return false;
         var (min, max) = Scatterer.Bounds(square);
@@ -163,7 +164,10 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
             s.Candidate = Scatterer.Look(at, new CaveGround(terrain._host.Base, TerrainPatches.Empty), s.Seed, data);
         }
 
-        if (!s.Candidate.Advance($"{DigWork.CavePrefix}{s.Seed}", out var cave)) return;
+        // Most of the ground a colossal hall asks for is only looked at, which is cheap.
+        Cave? cave = null;
+        for (int n = s.Vast && s.Tried <= VastTries ? VastSteps : 1; !s.Candidate.Advance($"{DigWork.CavePrefix}{s.Seed}", out cave);)
+            if (--n <= 0) return;
         s.Candidate = null;
         if (cave is null || Scatterer.UnderTown(data, cave) || work.IsBlocked(world, cave)) return;
         Finish(cave);

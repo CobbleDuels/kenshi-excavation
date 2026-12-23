@@ -60,7 +60,7 @@ static class TownLight
             near.CopyTo(Shown);
             _level ??= light.Get("level") ?? 0.55f;
             // Wet and dark ground gives little of the light back.
-            light.Set("level", _level.Value * (1 + 1.6f * CaveView.MoodOf(town).Wet));
+            light.Set("level", _level.Value * (1 + 1.6f * CaveView.MoodOf(town).Wet) * (town.Colossal is null ? 1 : 2));
             light.Set("mouthX", town.Mouth.X);
             light.Set("mouthZ", town.Mouth.Y);
             for (int i = 0; i < Places; i++)

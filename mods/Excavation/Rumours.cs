@@ -52,7 +52,7 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
     void Ask(World world, int faction, AskRumour ask)
     {
         var table = world.Characters;
-        if (!table.TryResolveNext(ask.Npc, out int npc) || !table.TryResolveNext(ask.By, out int by) || !Talks(table, npc)
+        if (!table.TryResolveNext(ask.Npc, out int npc) || !table.TryResolveNext(ask.By, out int by) || table.Cold(npc) is not { IsPlayer: false } || !Talks(table, npc)
             || Vector3.Distance(table.Next[npc].Position, table.Next[by].Position) > Asking) return;
         var heard = Of(faction);
         bool due = settings.Rumours > 0 && (heard.Next < 0 || world.GameHours >= heard.Next);

@@ -36,7 +36,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
     }
 
     sealed record Visit(int Thefts, double Seen);
-    sealed record Crime(int Town, CrimeCode Code);
+    sealed record Crime(int Town, CrimeCode Code, int Faction);
     sealed record Wanted(int Town, CrimeCode Code, double Until);
 
     readonly List<Heist> _heists = [];
@@ -87,7 +87,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
             if (visit.Thefts >= Limit(kind) || _heists.Exists(h => h.Town == cave.Seed && h.Faction == faction)) continue;
 
             var dice = Dice(world, cave.Seed, faction);
-            float standing = data.Relations.Get(data.FactionIndex(Residents.TownFaction), faction);
+            float standing = data.Relations.Get(Owner(world, cave), faction);
             if (dice.NextDouble() >= Chance * settings.Thieves * (kind == TownKind.Dangerous ? 1 : 0.1) * Mood(standing)) continue;
             var victims = inside.Where(i => table.Cold(i)!.Faction == faction && CanBeRobbed(world, i)).ToArray();
             if (victims.Length == 0) continue;
@@ -272,11 +272,13 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
     {
         if (crime.Kind != CrimeEventKind.Witnessed || Price(crime.Code) == 0 || !world.Characters.TryResolveNext(crime.Culprit, out int slot)
             || world.Characters.Cold(slot) is not { IsPlayer: true, LastingId: { IsNone: false } id }
-            || crime.VictimFaction < 0 || crime.VictimFaction != world.SystemOf<PopulationSystem>()?.Data.FactionIndex(Residents.TownFaction)) return;
+            || crime.VictimFaction < 0) return;
         var at = world.Characters.Next[slot].Position;
         foreach (var cave in world.SystemOf<DigWork>()?.Caves ?? [])
-            if (cave.IsTown && TownCharacter.Of(cave.Seed) == TownKind.Lawless && cave.Holds(at)) _seen.TryAdd(id.Value, new(cave.Seed, crime.Code));
+            if (cave.IsTown && TownCharacter.Of(cave.Seed) == TownKind.Lawless && Owner(world, cave) == crime.VictimFaction && cave.Holds(at)) _seen.TryAdd(id.Value, new(cave.Seed, crime.Code, crime.VictimFaction));
     }
+
+    static int Owner(World world, Cave cave) => world.SystemOf<PopulationSystem>()?.Data.FactionIndex(cave.Town?.Identity?.Faction ?? Residents.TownFaction) ?? -1;
 
     static int Price(CrimeCode code) => code switch
     {
@@ -288,7 +290,6 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
 
     void Answer(World world)
     {
-        int town = world.SystemOf<PopulationSystem>()?.Data.FactionIndex(Residents.TownFaction) ?? -1;
         foreach (var (who, crime) in _seen)
         {
             var id = world.LastingIds.Find(new(who));
@@ -297,7 +298,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
             bool known = _wanted.TryGetValue(who, out var before) && Price(before.Code) >= Price(crime.Code);
             _wanted[who] = new(crime.Town, known ? before!.Code : crime.Code, world.GameHours + Hunt);
             if (known) continue;
-            world.SystemOf<CrimeSystem>()?.AssignBounty(world, id, town, Price(crime.Code));
+            world.SystemOf<CrimeSystem>()?.AssignBounty(world, id, crime.Faction, Price(crime.Code));
             DigWork.Notice(world, cold.Faction, $"{TownPlaces.NameOf(crime.Town)} does not forgive. The guards are after {cold.Name}");
         }
         _seen.Clear();
@@ -333,7 +334,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
         h.Add(_visits.Count);
         foreach (var (key, visit) in _visits) { h.Add(key.Town); h.Add(key.Faction); h.Add(visit.Thefts); h.Add(visit.Seen); }
         h.Add(_seen.Count);
-        foreach (var (who, crime) in _seen) { h.Add(who); h.Add(crime.Town); h.Add((int)crime.Code); }
+        foreach (var (who, crime) in _seen) { h.Add(who); h.Add(crime.Town); h.Add((int)crime.Code); h.Add(crime.Faction); }
         h.Add(_wanted.Count);
         foreach (var (who, wanted) in _wanted) { h.Add(who); h.Add(wanted.Town); h.Add((int)wanted.Code); h.Add(wanted.Until); }
     }
@@ -352,7 +353,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
         w.Write(_visits.Count);
         foreach (var (key, visit) in _visits) { w.Write(key.Town); w.Write(key.Faction); w.Write(visit.Thefts); w.Write(visit.Seen); }
         w.Write(_seen.Count);
-        foreach (var (who, crime) in _seen) { w.Write(who); w.Write(crime.Town); w.Write((int)crime.Code); }
+        foreach (var (who, crime) in _seen) { w.Write(who); w.Write(crime.Town); w.Write((int)crime.Code); w.Write(crime.Faction); }
         w.Write(_wanted.Count);
         foreach (var (who, wanted) in _wanted) { w.Write(who); w.Write(wanted.Town); w.Write((int)wanted.Code); w.Write(wanted.Until); }
     }
@@ -369,7 +370,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
                 Fleeing = r.ReadBoolean(), TellAt = r.ReadInt64(), Line = r.ReadString(),
             });
         for (int n = r.ReadInt32(); n > 0; n--) _visits.Add((r.ReadInt32(), r.ReadInt32()), new(r.ReadInt32(), r.ReadDouble()));
-        for (int n = r.ReadInt32(); n > 0; n--) _seen.Add(r.ReadUInt64(), new(r.ReadInt32(), (CrimeCode)r.ReadInt32()));
+        for (int n = r.ReadInt32(); n > 0; n--) _seen.Add(r.ReadUInt64(), new(r.ReadInt32(), (CrimeCode)r.ReadInt32(), r.ReadInt32()));
         for (int n = r.ReadInt32(); n > 0; n--) _wanted.Add(r.ReadUInt64(), new(r.ReadInt32(), (CrimeCode)r.ReadInt32(), r.ReadDouble()));
     }
 

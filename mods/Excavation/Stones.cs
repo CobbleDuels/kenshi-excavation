@@ -28,8 +28,11 @@ static class Stones
         Hooks.Patch(c, typeof(ZoneGeometryGatherer), "AddFoliageObstacle", prefix: new(typeof(Stones), nameof(Stays)));
     }
 
+    /// The engine sets rocks on the ground as it is now, so one that stands over a cave would end up inside it, unseen and in everybody's way.
+    static bool Fell(ZoneGeometryGatherer at, Vector3 p) => at._map.HeightAt(p.X, p.Z, TerrainPatches.Empty) - at.TerrainHeight(p.X, p.Z) > 60;
+
     static bool Stays(ZoneGeometryGatherer __instance, FoliageObstacles.FoliageObstacle o) =>
-        !InTheWay(_digs(), o.Position, o.Transform, o.Walkable ? null : o.Collision, __instance._collision);
+        !Fell(__instance, o.Position) && !InTheWay(_digs(), o.Position, o.Transform, o.Walkable ? null : o.Collision, __instance._collision);
 
     static bool InTheWay(DigView[] digs, Vector3 at, in Matrix4x4 transform, string? collision, CollisionCache shapes)
     {

@@ -9,29 +9,34 @@ namespace Excavation;
 static class TownGround
 {
     const float Entrance = 260;
+    const string Reason = "The people of this town do not let anybody build here";
 
     static bool Within(Cave town, Vector3 p) => Vector2.DistanceSquared(new(p.X, p.Z), town.Mouth) < Entrance * Entrance
         || town.InPlan(p.X, p.Z) && p.Y < town.Ceiling(p.X, p.Z);
 
-    /// Build mode says why. The server decides for itself in Sweep.
-    public static void Install(ModContext c, Func<DigLayouts?> layout, Func<DigActivity?> activity) => c.AddPlacementRule(new()
+    /// Build mode says why before anything is ordered.
+    public static void Install(ModContext c, Func<DigLayouts?> layout, Func<DigActivity?> activity)
     {
-        Refuse = ask =>
+        Hooks.Patch(c, typeof(ConstructionSystem), "Place", prefix: new(typeof(TownGround), nameof(Allow)));
+        c.AddPlacementRule(new()
         {
-            if (layout() is not { } now || activity() is not { } people) return null;
-            foreach (var cave in now.Caves)
-                if (cave.Kind == CaveKind.Town && Within(cave, ask.Position) && people.Residents.Values.Contains(cave.Id))
-                    return "The people of this town do not let anybody build here";
-            return null;
-        },
-    });
+            Refuse = ask =>
+            {
+                if (layout() is not { } now || activity() is not { } people) return null;
+                foreach (var cave in now.Caves)
+                    if (cave.Kind == CaveKind.Town && Within(cave, ask.Position) && people.Residents.Values.Contains(cave.Id)) return Reason;
+                return null;
+            },
+        });
+    }
 
-    /// Takes away what a client had begun to build there all the same.
-    public static void Sweep(World world, Cave town)
+    /// The server refuses it too, whatever the client says. A carrier's own floor is nobody's ground.
+    static bool Allow(World world, PlannedBuilding plan, int faction, ref BuildSite? __result)
     {
-        List<BuildSite>? begun = null;
-        foreach (var site in world.Buildings.All)
-            if (!site.TownBuilt && !site.Complete && Within(town, site.Position)) (begun ??= []).Add(site);
-        if (begun is not null) DigWork.RemoveFurniture(world, begun);
+        if (world.SystemOf<DigWork>() is not { } work || world.CarrierSpaces.OpenAt(plan.Position) is not null
+            || !Array.Exists(work.Caves, c => c.IsTown && c.Groups.Count > 0 && Within(c, plan.Position))) return true;
+        world.PostAbout(faction, Reason);
+        __result = null;
+        return false;
     }
 }
