@@ -14,7 +14,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
     const float Layer = 30; // 3 m; a pick hit goes down half of it
     internal const float MaxReach = 1500; // 150 m from the character
     internal const float MaxSlope = 35; // the game only walks slopes up to 40 degrees
-    const float LowestFloor = 110; // water sits at 100
+    internal const float LowestFloor = 110; // water sits at 100
     const float Step = WorldLayout.SampleSpacing;
 
     internal static bool InWorld(Vector2 p) => MathF.Abs(p.X) < WorldLayout.WorldSize / 2 - Step
@@ -188,6 +188,61 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
             Enter(t % 2 == 0 ? 2 * (n - 1) + 1 : 2 * (n + 1));
         }
         return false;
+    }
+
+    internal Target AimBelow(Vector2 point, int index, float scale, DigView? upper, int owner)
+    {
+        var shape = Shape.All[index].Scaled(scale);
+        var center = ToGrid(point);
+        var middle = upper is null ? center : FloorLink.Center(upper.Plan);
+        Vector2 forward = Plan.ForwardTo(new(middle.X, 0, middle.Y), new(center.X, 0, center.Y));
+        var plan = new Plan(shape, center - forward * ((shape.Start + shape.End) / 2), forward);
+        float floor = WorldLayout.RawToHeight(WorldLayout.HeightToRaw((upper?.Floor ?? Ground(center)) - FloorLink.Depth));
+        Target Refuse(string reason) => new(plan, floor, null, reason, Neighbor: upper);
+
+        if (upper is not { Finished: true, Started: true, Below: null, Breach: null, IsRamp: false } || upper.Owner != owner)
+            return Refuse("Point near a finished excavation of your faction");
+        if (floor < LowestFloor) return Refuse("Too deep: water would flood it");
+
+        // Keep the run parallel to the terrain grid and in line with the cursor.
+        Vector2 head = ToGrid(center + forward * Vector2.Dot(middle - center, forward));
+        Vector2 station = head - forward * FloorLink.Landing;
+        float distance = Vector2.Dot(center - head, forward), run = Run();
+        // From the middle of the room the ramp backs up towards the far wall until people can walk it.
+        while (upper is not null && (run <= 0 || Slope() > MaxSlope) && AtUpper(station - forward * Step))
+        {
+            (head, station, distance) = (head - forward * Step, station - forward * Step, distance + Step);
+            run = Run();
+        }
+        float Run() => MathF.Floor((distance - FloorLink.Landing) / Step) * Step;
+        float Slope() => MathF.Atan((upper.Floor - floor) / run) * 180 / MathF.PI;
+        if (run <= 0 || Slope() > MaxSlope)
+            return Refuse("This room is too small for a ramp to the floor below: point at the end of a longer one");
+        if (distance > FloorLink.MaxDistance) return Refuse("Move closer to the upper excavation");
+        if (!AtUpper(station) || !AtUpper(head - forward * Step))
+            return Refuse("Line up the ramp with a clear floor in the upper excavation");
+
+        var link = new FloorLink(upper.Id, head, run, upper.Floor);
+        float half = shape.CircleRadius > 0 ? shape.CircleRadius : shape.Boxes.Max(b => b.HalfWidth);
+        if (!InWorld(station) || !InWorld(plan.ToMap(new(shape.Start, -half))) || !InWorld(plan.ToMap(new(shape.Start, half)))
+            || !InWorld(plan.ToMap(new(shape.End, -half))) || !InWorld(plan.ToMap(new(shape.End, half))))
+            return Refuse("Too close to the edge of the map");
+        if (digs.Any(d => d.Id != upper.Id && (d.Below?.Parent == upper.Id
+            || FloorLink.Intersects(plan, link, d))))
+            return Refuse("The lower excavation or ramp would cut into another dig");
+
+        Vector2 side = new(-forward.Y, forward.X);
+        for (float x = 0; x <= run + FloorLink.Landing; x += Step)
+            foreach (float offset in new[] { -Step, 0, Step })
+            {
+                var p = head + forward * x + side * offset;
+                if (Ground(p) < link.Grade(p, forward, floor) - 2)
+                    return Refuse("Move the ramp away from the drop in the ground");
+            }
+        return Dig.Create("", plan, floor, true, Read, below: link) is { } dig
+            ? new(plan, floor, dig, null, Neighbor: upper) : Refuse("Nothing left to dig here");
+
+        bool AtUpper(Vector2 p) => upper.IsOpenAt(p) && MathF.Abs(Ground(p) - upper.Floor) <= 3;
     }
 
     /// Why the plan does not work there; null when it does.

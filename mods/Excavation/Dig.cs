@@ -28,6 +28,7 @@ public sealed partial class Dig
     internal string? Planner { get; set; }
     public Plan Plan { get; private set; }
     public bool Downward { get; private init; }
+    public FloorLink? Below { get; private init; }
     public float Volume { get; private set; } // m³ of the whole dig, minus what came from the neighbor
     public float Done => _bites.Sum(m => m.Inherited ? 0 : m.Done);
 
@@ -72,14 +73,14 @@ public sealed partial class Dig
     /// How many are digging and how many m³ they take out per second, for the panel.
     public volatile int People;
     public volatile float Pace;
-    public string Name => Building is not null && !Plan.Shape.IsStairs ? "Hall" : Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
+    public string Name => Building is not null && !Plan.Shape.IsStairs ? "Hall" : Below is not null ? $"{Plan.Shape.Name} (lower level)" : Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
     public float Progress => Volume <= 0 ? 1 : Math.Clamp(Done / Volume, 0, 1);
 
     /// Placed is only a plan; ordered is work for the diggers.
     public volatile bool Ordered;
     public bool Finished => _givenUp || Array.TrueForAll(_bites, m => m.Open);
     volatile bool _givenUp; // the player gave up on the rest; what is already open stays open
-    public bool Started => Building is not null || Array.Exists(_bites, m => m.Open && !m.Inherited);
+    public bool Started => Building is not null || (Below is not null ? !_givenUp && Finished : Array.Exists(_bites, m => m.Open && !m.Inherited));
 
     /// The building this space opened for; null for a dig made by hand.
     internal string? Building => Halls.BuildingOf(Planner);
@@ -92,8 +93,8 @@ public sealed partial class Dig
     }
 
     /// null when there is nothing to take out.
-    public static Dig? Create(string id, Plan plan, float floor, bool downward, Func<int, int, int, int, ushort[]> read, float rise = 0) =>
-        Lay(id, plan, floor, downward, read, rise) is { Volume: >= 1 } o ? o : null;
+    public static Dig? Create(string id, Plan plan, float floor, bool downward, Func<int, int, int, int, ushort[]> read, float rise = 0, FloorLink? below = null) =>
+        Lay(id, plan, floor, downward, read, rise, below) is { Volume: >= 1 } o ? o : null;
 
     /// The space a building needs, open from the start.
     internal static Dig Hall(string planner, Plan plan, float floor, Func<int, int, int, int, ushort[]> read, float rise = 0)
@@ -104,22 +105,27 @@ public sealed partial class Dig
         return o;
     }
 
-    static Dig Lay(string id, Plan plan, float floor, bool downward, Func<int, int, int, int, ushort[]> read, float rise)
+    static Dig Lay(string id, Plan plan, float floor, bool downward, Func<int, int, int, int, ushort[]> read, float rise, FloorLink? below = null)
     {
         // The smallest rectangle that holds the shape and the entrance: the game rebuilds the paths of everything it touches.
-        var f = plan.Shape;
-        float side = (f.CircleRadius > 0 ? f.CircleRadius : f.Boxes.Max(c => c.HalfWidth)) + 30;
-        Vector2[] corners = [.. from x in new[] { f.Start - 90, f.End + 30 } from y in new[] { -side, side } select plan.ToMap(new(x, y))];
+        var corners = below is null ? Corners(plan).ToArray() : Corners(plan).Concat(Corners(below.Cut(plan.Forward))).ToArray();
         var (c0, r0) = WorldLayout.ToSample(corners.Min(p => p.X), corners.Min(p => p.Y));
         var (c1, r1) = WorldLayout.ToSample(corners.Max(p => p.X), corners.Max(p => p.Y));
         int max = WorldLayout.HeightmapSize - 1;
         int column = Math.Clamp((int)Math.Floor(c0), 0, max), row = Math.Clamp((int)Math.Floor(r0), 0, max);
         int columns = Math.Clamp((int)Math.Ceiling(c1), 0, max) - column + 1, rows = Math.Clamp((int)Math.Ceiling(r1), 0, max) - row + 1;
-        var o = new Dig { Id = id, Plan = plan, Downward = downward };
+        var o = new Dig { Id = id, Plan = plan, Downward = downward, Below = below };
         (o._column, o._row, o._columns, o._rows, o._floor, o._rise) = (column, row, columns, rows, floor, rise);
         o._ground = read(column, row, columns, rows);
         o.SplitIntoBites(newPlan: true);
         return o;
+
+        static IEnumerable<Vector2> Corners(Plan p)
+        {
+            var f = p.Shape;
+            float side = (f.CircleRadius > 0 ? f.CircleRadius : f.Boxes.Max(c => c.HalfWidth)) + 30;
+            return from x in new[] { f.Start - 90, f.End + 30 } from y in new[] { -side, side } select p.ToMap(new(x, y));
+        }
     }
 
     /// At the foot of the mountain the ground rises before the wall: goes back to the row of points (every 18) already level with the floor.
@@ -149,7 +155,8 @@ public sealed partial class Dig
     void SplitIntoBites(bool newPlan = false)
     {
         if (!Downward && !IsRamp) Plan = Plan with { Setback = Setback() };
-        var points = new List<(int N, Vector2 P, float Height)>();
+        var corridor = Below?.Cut(Plan.Forward);
+        var points = new List<(int N, Vector2 P, float Height, float Bottom)>();
         float top = _floor;
         for (int n = 0; n < _ground.Length; n++)
         {
@@ -159,28 +166,30 @@ public sealed partial class Dig
             var p = Plan.ToShape(at.X, at.Y);
             bool entrance = p.X < 0 && p.X > -Plan.Setback - 1 && MathF.Abs(p.Y) < Plan.Shape.HalfWidthAt(0) + 9.5f;
             // A ramp cuts what is above it and fills what is missing.
-            bool excess = IsRamp ? MathF.Abs(height - FloorAt(p.X)) > 0.5f : height > FloorAt(p.X);
-            if (!excess || !entrance && !Plan.Shape.Contains(p, Downward || IsRamp ? 0 : 9)) continue;
-            points.Add((n, p, height));
+            float bottom = Below?.Grade(at, Plan.Forward, _floor) ?? FloorAt(p.X);
+            bool excess = IsRamp ? MathF.Abs(height - FloorAt(p.X)) > 0.5f : height > bottom;
+            if (!excess || !entrance && !Plan.Shape.Contains(p, Downward || IsRamp ? 0 : 9)
+                && corridor?.Contains(at.X, at.Y) != true) continue;
+            points.Add((n, p, height, bottom));
             top = MathF.Max(top, height);
         }
 
         Top = top;
-        if (newPlan && Downward && top - _floor > MaxNewPitDepth) return;
+        if (newPlan && Downward && Below is null && top - _floor > MaxNewPitDepth) return;
 
         // In a tunnel only the cavity comes out, not the mountain above it.
         float Cavity(Vector2 p) => Downward || IsRamp ? float.MaxValue : 1.3f * MathF.Min(MathF.Max(Plan.Shape.HalfWidthAt(MathF.Max(p.X, Plan.Shape.Start)), 18), 54) * Plan.Shape.Tallness;
 
-        int layers = Downward ? Math.Max(1, (int)MathF.Ceiling((top - _floor) / LayerHeight)) : 1;
+        int layers = Downward && Below is null ? Math.Max(1, (int)MathF.Ceiling((top - _floor) / LayerHeight)) : 1;
         var all = new Dictionary<(int, int, int), Bite>();
-        foreach (var (n, p, height) in points)
+        foreach (var (n, p, height, below) in points)
         {
             int rank = (int)MathF.Floor((p.X + 1) / Step); // + 1: rounding slack
             float detour = rank % 2 == 0 ? 0 : Step / 2;
             int side = (int)MathF.Floor((p.Y - detour + 1) / Step);
             for (int c = 1; c <= layers; c++)
             {
-                float level = Downward ? top + (_floor - top) * c / layers : _floor;
+                float level = Downward && Below is null ? top + (_floor - top) * c / layers : Below is null ? _floor : below;
                 float bottom = Slope is null ? level : FloorAt(p.X);
                 float before = Downward && c > 1 ? MathF.Min(height, top + (_floor - top) * (c - 1) / layers) : height;
                 if (IsRamp) before = level + MathF.Abs(height - FloorAt(p.X));
@@ -223,14 +232,18 @@ public sealed partial class Dig
         m.Done = MathF.Min(m.Volume, m.Done + m3);
         if (!m.Open) return null;
         _view = null;
-        return Terrain();
+        return Below is null || Started ? Terrain() : null;
     }
 
     float FloorAt(float x) => Slope?.At(x, _floor) ?? (IsRamp ? _floor + _rise * Math.Clamp(x, 0, Plan.Shape.End) : _floor);
+    internal bool WillFinish(Bite bite, float amount) => bite.Done + amount >= bite.Volume
+        && Array.FindLast(_bites, b => !b.Open) == bite && _bites.Count(b => !b.Open) == 1;
+
 
     /// Ground height at that terrain point after the bite.
     float Level(Bite m, int n)
     {
+        if (Below is { } link) return link.Grade(SamplePoint(n), Plan.Forward, _floor);
         if (!IsRamp && !Plan.Shape.IsStairs) return m.Level;
         var at = SamplePoint(n);
         return FloorAt(Plan.ToShape(at.X, at.Y).X);
@@ -294,11 +307,11 @@ public sealed partial class Dig
             for (int n = 0; n < _ground.Length; n++)
                 if (patch.Owns(n % _columns, n / _columns)) SetBit(ref open, n);
         }
-        else foreach (var bite in _bites)
+        else if (Below is null || Started) foreach (var bite in _bites)
             if (bite.Open)
                 foreach (int n in bite.Samples) SetBit(ref open, n);
         return _view = new(Id, Owner, Planner, Plan, Floor, Rise, Top, Downward, Started, Finished, Advance, Tunnel?.End,
-            _column, _row, _columns, _rows, open, EntranceMask(), Breakthrough?.Ramp);
+            _column, _row, _columns, _rows, open, EntranceMask(), Breakthrough?.Ramp, Below);
     }
 
     /// Ground height at a map point, with the bites already taken out (closest terrain point); null outside the dig's area.
@@ -318,6 +331,7 @@ public sealed partial class Dig
     /// Has this dig already opened the closest terrain point?
     public bool IsOpenAt(Vector2 map)
     {
+        if (Below is not null) return Started && View().IsOpenAt(map);
         if (Breakthrough is not null) return View().IsOpenAt(map);
         var (c, l) = WorldLayout.ToSample(map.X, map.Y);
         int column = (int)Math.Round(c) - _column, row = (int)Math.Round(l) - _row;
@@ -326,7 +340,7 @@ public sealed partial class Dig
     }
 
     /// Has any terrain point inside this map box been dug yet?
-    public bool IsOpenInBox(Vector2 min, Vector2 max) => Breakthrough is not null ? View().IsOpenInBox(min, max) : Array.Exists(_bites, m => m.Open && m.Samples.Exists(n =>
+    public bool IsOpenInBox(Vector2 min, Vector2 max) => Breakthrough is not null || Below is not null ? View().IsOpenInBox(min, max) : Array.Exists(_bites, m => m.Open && m.Samples.Exists(n =>
     {
         var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
         return x >= min.X && x <= max.X && z >= min.Y && z <= max.Y;
@@ -357,6 +371,7 @@ public sealed partial class Dig
     /// Where whoever strikes the bite stands; people sharing one stand side by side.
     public Vector2 Station(Bite m, int index, float behind = 0, float sideways = 1)
     {
+        if (Below is { } link) return link.Station(Plan.Forward);
         float x = m.Center.X - (Downward ? 16 : 42) - behind;
         float half = Plan.Shape.HalfWidthAt(MathF.Max(x, Plan.Shape.Start));
         half = MathF.Max(0, Downward ? half - 30 : Tunnel.Walkable(half) - 4);
@@ -374,6 +389,8 @@ public sealed partial class Dig
         w.Write(Downward); w.Write(_floor);
         if (IsRamp || Plan.Shape.IsStairs) w.Write(_rise);
         w.Write(Plan.Link); w.Write(Ordered);
+        w.Write(Below is not null);
+        Below?.Write(w);
         w.Write(_column); w.Write(_row); w.Write(_columns); w.Write(_rows);
         foreach (ushort s in _ground) w.Write(s);
         w.Write(_bites.Length);
@@ -392,11 +409,12 @@ public sealed partial class Dig
         float tallness = version >= 10 ? r.ReadSingle() : 1;
         var shape = pick == -2 ? Shape.Stairs(size) : pick < 0 ? Shape.Ramp(size) : Shape.Known[pick].Scaled(size, tallness);
         var plan = new Plan(shape, new(r.ReadSingle(), r.ReadSingle()), new(r.ReadSingle(), r.ReadSingle()));
-        var o = new Dig { Id = id, Plan = plan, Downward = r.ReadBoolean() };
-        o._floor = r.ReadSingle();
-        if (pick < 0) o._rise = r.ReadSingle();
-        if (version >= 5) o.Plan = plan with { Link = r.ReadSingle() };
-        o.Ordered = version < 5 || r.ReadBoolean();
+        bool downward = r.ReadBoolean();
+        float floor = r.ReadSingle(), rise = pick < 0 ? r.ReadSingle() : 0;
+        if (version >= 5) plan = plan with { Link = r.ReadSingle() };
+        bool ordered = version < 5 || r.ReadBoolean();
+        var below = version >= 13 && r.ReadBoolean() ? FloorLink.Read(r) : null;
+        var o = new Dig { Id = id, Plan = plan, Downward = downward, _floor = floor, _rise = rise, Ordered = ordered, Below = below };
         (o._column, o._row, o._columns, o._rows) = (r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
         o._ground = new ushort[o._columns * o._rows];
         for (int n = 0; n < o._ground.Length; n++) o._ground[n] = r.ReadUInt16();

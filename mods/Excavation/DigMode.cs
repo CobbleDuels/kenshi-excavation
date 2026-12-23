@@ -188,7 +188,8 @@ public static class DigMode
         ? $"{dig.Name} {dig.Progress * 100:0}%: {(dig.People == 0 ? "nobody digging" : $"{dig.People} digging, {Hours(dig.Hours)} left")}{(Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "")}"
         : Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
         : Tool == Tool.Reinforce ? $"The one who reinforces must be within {DigWork.WallReach / 10:0} m of where you click."
-        : Level != 0 ? $"One level {(Level < 0 ? "down" : "up")} [L]: point past a wall of your base, near it for stairs, farther for a ramp."
+        : Level < 0 ? "One level down [L]: point past a wall of your base for stairs or a ramp, or at the floor of a large room to dig right under it."
+        : Level > 0 ? "One level up [L]: point past a wall of your base, near it for stairs, farther for a ramp."
         : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.";
 
     static bool _confirmCleanup;
