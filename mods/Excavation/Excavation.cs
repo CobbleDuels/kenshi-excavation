@@ -35,6 +35,9 @@ public sealed class DigSettings
     [Setting("Days between rumours of towns", Hint = "How often travelers and people in bars tell a faction of an underground town it has not found. 0: never.", Min = 0, Max = 15, Step = 0.05)]
     public float Rumours { get; set; } = 1.5f;
 
+    [Setting("Thieves in underground towns", Hint = "How often residents go for a purse or a bag, most of all in dangerous towns. 0: never.", Min = 0, Max = 30, Step = 0.5)]
+    public float Thieves { get; set; } = 1;
+
     [Setting("Breaching", Hint = "Allow tunnels into an enemy clan at war while its players are online.")]
     public bool Breaching { get; set; } = true;
 }
@@ -84,6 +87,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("breaches", _ => new BreachSource(), anchor);
         Ore.Install(c);
         Rumours.Install(c, _settings);
+        c.AddSystem("town-thieves", _ => new Thieves(c.Id, _settings), anchor);
         DigMode.Install(c);
         Guide.Install(c);
         Pickaxe.Install(c);

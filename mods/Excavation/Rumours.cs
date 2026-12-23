@@ -114,7 +114,7 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
         if (Pick(world, faction, from, heard.Count, town => !heard.Areas.ContainsKey(town.Seed)) is not { } town) return false;
         var area = Area(town.Seed, faction, town.Mouth);
         string name = TownPlaces.NameOf(town.Seed), called = TownPlaces.IsPlaced(town.Seed) ? $" {name}, they call it." : "";
-        string line = $"There is a whole town under the rock, {Heading(area - from)} of here.{called}";
+        string line = $"There is a whole town under the rock, {Heading(area - from)} of here.{called}{TownCharacter.Hint(town.Seed)}";
         if (!Say(world, table.IdOf(npc), table.IdOf(by), line)) return false;
         heard.Areas[town.Seed] = area;
         heard.Count++;

@@ -58,7 +58,7 @@ static class TownLife
             if (!cave.Holds(p.At) && FlatDistance(p.At, cave.Mouth) >= 450) continue;
             if (!cave.IsTown) cave.Known[p.Faction] = "";
             else if (cave.Known.TryAdd(p.Faction, CaveLife.TownName))
-                notice(p.Faction, TownPlaces.IsPlaced(cave.Seed) ? $"Found {TownPlaces.NameOf(cave.Seed)}, an underground town. It is marked on the map"
+                notice(p.Faction, TownPlaces.IsPlaced(cave.Seed) ? $"Found {TownPlaces.NameOf(cave.Seed)}, an underground town. It is marked on the map{(TownCharacter.Hint(cave.Seed) is { Length: > 0 } hint ? "." + hint : "")}"
                     : "Found an underground town. It is marked on the map");
         }
         if (!cave.Accessible || cave.Chambered && !Halls.TownAssets.IsCompletedSuccessfully || (cave.Town ??= TownPlan.Fit(cave)) is not { } town) return;
@@ -155,9 +155,9 @@ static class TownLife
     static IEnumerable<Post> Posts(World world, Cave cave, TownPlan town, int faction)
     {
         var gate = cave.Mouth + cave.Forward * (cave.Setback + 42);
-        yield return new(Gate, Residents.TownGuards, Role.Guard, 2, gate);
-        yield return new(Patrol, Residents.TownGuards, Role.Patrol, 2, town.At(45, 0));
-        foreach (var (name, template, lot) in new[] { ("equipment", Residents.TownShop, 1), ("supplies", Supplies, 2), ("bar", Bar, 0) })
+        yield return new(Gate, Residents.TownGuards, Role.Guard, TownCharacter.Guards(cave.Seed), gate);
+        yield return new(Patrol, Residents.TownGuards, Role.Patrol, TownCharacter.Guards(cave.Seed), town.At(45, 0));
+        foreach (var (name, template, lot) in new[] { ("equipment", Residents.TownShop, 1), ("supplies", TownCharacter.Supplies(cave.Seed, Supplies), 2), ("bar", Bar, 0) })
         {
             if (!cave.IndoorTown)
                 yield return new(name, template, Role.Vendor, 1, CounterAt(town, lot) + town.Axis * 19, lot);
@@ -301,7 +301,7 @@ static class TownLife
             cave.TownPatrolLeg = (cave.TownPatrolLeg + 1) % circuit.Length;
         foreach (var (id, cold, at) in Members(world, platoon))
         {
-            if (post.Role is Role.Guard or Role.Patrol && Defend(world, cave, id, cold, at)) continue;
+            if (post.Role is Role.Guard or Role.Patrol && (Thieves.Punish(world, cave, id, cold, at) || Defend(world, cave, id, cold, at))) continue;
             if (!CanWalk(cold) || cold.Running?.Row == TaskType.MoveCusOrdered) continue;
 
             int hour = (int)(world.GameHours * 4);
