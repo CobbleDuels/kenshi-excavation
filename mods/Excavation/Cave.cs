@@ -53,6 +53,7 @@ public sealed class Cave : ICavity
     // Old towns ended in one segment of width 450 and keep their original field.
     readonly int _square;
     internal bool Chambered => Kind == CaveKind.Town && _square >= 0;
+    internal bool IndoorTown { get; set; }
     internal TownPlan? Town;
     internal long ShopWaitUntil;
     internal readonly SortedDictionary<string, double> TownPosts = new(StringComparer.Ordinal);
@@ -615,7 +616,11 @@ public sealed class Cave : ICavity
         foreach (string site in Furniture) w.Write(site);
         w.Write(LootWave ?? -1);
         w.Write(Gated);
-        if (Kind == CaveKind.Town) TownLife.Write(this, w);
+        if (Kind == CaveKind.Town)
+        {
+            TownLife.Write(this, w);
+            w.Write(IndoorTown);
+        }
     }
 
     public static Cave Read(BinaryReader r, int version)
@@ -653,7 +658,11 @@ public sealed class Cave : ICavity
             if (wave >= 0) cave.LootWave = wave;
         }
         cave.Gated = version >= 12 && r.ReadBoolean();
-        if (version >= 14 && kind == CaveKind.Town) TownLife.Read(cave, r);
+        if (version >= 14 && kind == CaveKind.Town)
+        {
+            TownLife.Read(cave, r);
+            cave.IndoorTown = version >= 15 && r.ReadBoolean();
+        }
         return cave;
 
         Vector2 V() => new(r.ReadSingle(), r.ReadSingle());

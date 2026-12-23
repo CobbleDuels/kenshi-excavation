@@ -25,6 +25,8 @@ static class Net
 {
     internal const int MaxDigs = 1000, MaxPeople = 256;
     const int MaxCaves = 1024, MaxSegments = 1024, MaxFactions = 4096;
+    // Old snapshots use only the low bits for CaveKind.
+    const byte IndoorTownFlag = 128;
     const int MaxIdLength = 10; // digits of a dig id
 
     internal static void Install(ModContext c)
@@ -263,7 +265,7 @@ static class Net
 
     static void WriteCave(BinaryWriter w, Cave c)
     {
-        w.Write(c.Id); w.Write(c.Seed); w.Write((byte)c.Kind); Vector(w, c.Mouth); Vector(w, c.Forward); w.Write(c.Setback);
+        w.Write(c.Id); w.Write(c.Seed); w.Write((byte)((byte)c.Kind | (c.IndoorTown ? IndoorTownFlag : 0))); Vector(w, c.Mouth); Vector(w, c.Forward); w.Write(c.Setback);
         w.Write((ushort)c.Segments.Length);
         foreach (var s in c.Segments)
         {
@@ -276,7 +278,7 @@ static class Net
     {
         string id = r.ReadString();
         int seed = r.ReadInt32();
-        var kind = (CaveKind)r.ReadByte();
+        byte kind = r.ReadByte();
         var mouth = Vector(r);
         var forward = Vector(r);
         float setback = r.ReadSingle();
@@ -284,7 +286,7 @@ static class Net
         if (segments.Length == 0) throw new InvalidDataException("Empty excavation cave");
         for (int i = 0; i < segments.Length; i++)
             segments[i] = new(Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-        return new(id, seed, segments, mouth, forward, setback) { Kind = kind };
+        return new(id, seed, segments, mouth, forward, setback) { Kind = (CaveKind)(kind & ~IndoorTownFlag), IndoorTown = (kind & IndoorTownFlag) != 0 };
     }
 
     static void Mask(BinaryWriter w, ReadOnlyMemory<byte> mask)

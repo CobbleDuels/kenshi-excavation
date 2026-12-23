@@ -22,7 +22,8 @@ static class Residents
     const string DustBandits = "1302-gamedata.base", DustFaction = "200-gamedata.base";
     internal const string TownFaction = "1233-gamedata.base", TownGuards = "98561-rebirth.mod", TownFolk = "1125-gamedata.base";
     internal const string TownShop = "50357-rebirth.mod", TownRecruits = "50563-Dialogue.mod", TownIdle = "3011-gamedata.base";
-    const string Counter = "3469-otto.mod", Table = "3471-otto.mod";
+    internal const string Counter = "3469-otto.mod";
+    const string Table = "3471-otto.mod";
     internal const string TownTag = "/town/";
 
     static readonly HashSet<string> Bandits =
@@ -207,7 +208,9 @@ static class Residents
             string shopId = cave.Furniture[0];
             if (cave.ShopWaitUntil == 0) cave.ShopWaitUntil = world.Tick + (long)MathF.Ceiling(8 / world.TickSeconds);
             if (world.Tick < cave.ShopWaitUntil && !NavigationSync.BuildingReady(shopId, shop.Position)) return false;
-            if (cave.Chambered)
+            if (cave.IndoorTown)
+                TownFurnishing.Place(world, cave, town, digs, owner);
+            else if (cave.Chambered)
             {
                 foreach (var lamp in town.Lamps) Build(Torch, lamp);
                 foreach (var room in town.Chambers.Skip(3))

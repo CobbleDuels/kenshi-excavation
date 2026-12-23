@@ -185,7 +185,7 @@ public sealed partial class Generator
 
         for (int i = 0; i < rooms.Count; i++)
             if (accepted[i]) _segments.Add(rooms[i]);
-        var cave = new Cave(id, seed, [.. _segments], _mouth, _forward, _setback) { Kind = CaveKind.Town };
+        var cave = new Cave(id, seed, [.. _segments], _mouth, _forward, _setback) { Kind = CaveKind.Town, IndoorTown = true };
         while (!Halls.TownAssets.IsCompleted)
             yield return TownWorkPerTick;
         if (!Halls.TownAssets.IsCompletedSuccessfully || (cave.Town = TownPlan.Fit(cave)) is not { } town) yield break;

@@ -383,6 +383,7 @@ static class Halls
             Measure(record);
             foreach (var door in Doors(record)) { }
         }
+        foreach (string record in TownFurnishing.Records) Measure(record);
     });
 
     internal static void Prepare(ModContext c)

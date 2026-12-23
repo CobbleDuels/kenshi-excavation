@@ -146,7 +146,7 @@ sealed record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots)
         var lots = new List<Lot>(4);
         if (!Place(Saloon, center, square.FloorA, hand, 73)
             || !Place(Tallhouse, center, square.FloorA, -hand, 73)
-            || !Place(Houses[0][1], Street(rooms[1]), rooms[1].FloorA, hand, 51)
+            || !Place(Houses[cave.IndoorTown ? 1 : 0][1], Street(rooms[1]), rooms[1].FloorA, hand, 51)
             || !Place(Houses[1][1], Street(rooms[2]), rooms[2].FloorA, hand, 51)) return null;
 
         var patrol = rooms.Select(Street).ToArray();
@@ -167,8 +167,11 @@ sealed record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots)
             if (lamps.Any(l => Vector2.DistanceSquared(l, p) < 125 * 125) || !Light(p)) continue;
             since = 0;
         }
-        Light(center - axis * 118 + side * 36);
-        Light(center + axis * 118 - side * 36);
+        if (!cave.IndoorTown)
+        {
+            Light(center - axis * 118 + side * 36);
+            Light(center + axis * 118 - side * 36);
+        }
 
         return new(center, axis, [.. lots]) { Chambers = rooms, Circuit = circuit, Lamps = [.. lamps] };
 

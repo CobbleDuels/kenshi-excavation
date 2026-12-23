@@ -1,9 +1,11 @@
 using System.Numerics;
 using Meitou.Data.Gameplay;
 using Meitou.Data.Gameplay.Ai;
+using Meitou.Data.World;
 using Meitou.Simulation;
 using Meitou.Simulation.Ai;
 using Meitou.Simulation.Bodies;
+using Meitou.Simulation.Construction;
 using Meitou.Simulation.Crime;
 using Meitou.Simulation.Factions;
 using Meitou.Simulation.Locks;
@@ -19,6 +21,8 @@ static class TownLife
     const string Gate = "gate", Patrol = "patrol", Visit = "visit", Raid = "raid";
     const float Nearby = 1700, SpawnBuffer = 120, OutsideSight = 1500;
     const double VendorHours = 24;
+    const int ShopOpens = 7, ShopCloses = 19;
+    const float KeeperDepth = 19;
 
     enum Role { Vendor, Recruit, Resident, Guard, Patrol }
     readonly record struct Post(string Name, string Template, Role Role, int Count, Vector2 At, int Lot = -1);
@@ -69,8 +73,8 @@ static class TownLife
             if (!cave.Populated) return;
         }
 
-        var posts = Posts(cave, town).ToArray();
-        if (cave.TownPosts.Count == 0) Residents.TownCounters(world, cave, town, faction);
+        var posts = Posts(world, cave, town, faction).ToArray();
+        if (!cave.IndoorTown && cave.TownPosts.Count == 0) Residents.TownCounters(world, cave, town, faction);
         Adopt(world, cave, mod, posts);
         bool livedHere = cave.Groups.Count > 0 || cave.TownPosts.Count > 0;
         bool anyLiving = cave.Groups.Any(group => Living(world, Find(world, mod, group)));
@@ -147,14 +151,21 @@ static class TownLife
         }
     }
 
-    static IEnumerable<Post> Posts(Cave cave, TownPlan town)
+    static IEnumerable<Post> Posts(World world, Cave cave, TownPlan town, int faction)
     {
         var gate = cave.Mouth + cave.Forward * (cave.Setback + 42);
         yield return new(Gate, Residents.TownGuards, Role.Guard, 2, gate);
         yield return new(Patrol, Residents.TownGuards, Role.Patrol, 2, town.At(45, 0));
-        yield return new("equipment", Residents.TownShop, Role.Vendor, 1, CounterAt(town, 1) + town.Axis * 19, 1);
-        yield return new("supplies", Supplies, Role.Vendor, 1, CounterAt(town, 2) + town.Axis * 19, 2);
-        yield return new("bar", Bar, Role.Vendor, 1, CounterAt(town, 0) + town.Axis * 19, 0);
+        foreach (var (name, template, lot) in new[] { ("equipment", Residents.TownShop, 1), ("supplies", Supplies, 2), ("bar", Bar, 0) })
+        {
+            if (!cave.IndoorTown)
+                yield return new(name, template, Role.Vendor, 1, CounterAt(town, lot) + town.Axis * 19, lot);
+            else if (ShopCounter(world, cave, town.Lots[lot], lot, faction) is { } counter)
+            {
+                UpdateShopDoor(world, cave.Furniture[lot], faction, name == "bar");
+                yield return new(name, template, Role.Vendor, 1, Map(counter.Position) - town.Lots[lot].Facing * KeeperDepth, lot);
+            }
+        }
         yield return new("recruit-1", GenericRecruits, Role.Recruit, 1, town.Lots[0].Front + town.Lots[0].Facing * 27 - town.Axis * 20, 0);
         yield return new("recruit-2", GenericRecruits, Role.Recruit, 1, town.Lots[0].Front + town.Lots[0].Facing * 27 - town.Axis * 55, 0);
         for (int lot = 3; lot < town.Lots.Length; lot++)
@@ -162,6 +173,72 @@ static class TownLife
             var house = town.Lots[lot];
             yield return new($"home-{lot}", Residents.TownFolk, Role.Resident, 2, house.Front + house.Facing * 24, lot);
         }
+    }
+
+    static BuildSite? ShopCounter(World world, Cave cave, TownPlan.Lot lot, int index, int faction)
+    {
+        if (index >= cave.Furniture.Count || world.Buildings.Find(cave.Furniture[index]) is not { Complete: true, Destroyed: false } house)
+            return null;
+        foreach (string id in cave.Furniture.Skip(4))
+            if (world.Buildings.Find(id) is { Record: Residents.Counter } counter && counter.Parent == house.Id)
+                return counter;
+
+        if (!NavigationSync.BuildingReady(house.Id, house.Position) || world.SystemOf<ConstructionSystem>() is not { } construction
+            || construction.Data(Residents.Counter) is not { } plan) return null;
+        var side = new Vector2(lot.Facing.Y, -lot.Facing.X);
+        foreach (float depth in new[] { 23f, 31f, 39f, 47f, 55f, 63f })
+            foreach (float offset in new[] { 27f, -27f, 35f, -35f })
+            {
+                var point = lot.Inward(depth) + side * offset;
+                if (ShopFloor(world, house, point) is not { } floor || ShopFloor(world, house, point - lot.Facing * KeeperDepth) is null
+                    || !CounterFits(world, house, floor, point, side, lot.Facing)) continue;
+
+                var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(lot.Facing.X, lot.Facing.Y));
+                var made = construction.NewSite(world, new(Residents.Counter, floor, rotation, Parent: house.Id), plan,
+                    true, faction, assignTown: false, townBuilt: true);
+                cave.Furniture.Add(made.Id);
+                return made;
+            }
+        return null;
+    }
+
+    static bool CounterFits(World world, BuildSite house, Vector3 floor, Vector2 point, Vector2 side, Vector2 facing)
+    {
+        foreach (float across in new[] { -17.5f, 17.5f })
+            foreach (float along in new[] { -6.5f, 6.5f })
+                if (ShopFloor(world, house, point + side * across + facing * along) is not { } corner || MathF.Abs(corner.Y - floor.Y) > 2)
+                    return false;
+        return true;
+    }
+
+    static Vector3? ShopFloor(World world, BuildSite house, Vector2 point) =>
+        world.Walkability.FloorNear(point.X, point.Y, house.Position.Y + 4, 11) is { } floor
+        && Vector2.DistanceSquared(Map(floor), point) < 1 && world.Walkability.InteriorNear(floor, 2) == house.Id ? floor : null;
+
+    static void UpdateShopDoor(World world, string house, int faction, bool bar)
+    {
+        if (world.SystemOf<LockSystem>() is not { } locks) return;
+        bool open = bar || world.Hour >= ShopOpens && world.Hour < ShopCloses;
+        bool locked = false;
+        foreach (var door in world.Fixtures.OfBuilding(house))
+        {
+            if (door.Kind != FixtureKind.Door || door.DoorBroken) continue;
+            if (open)
+            {
+                if (door.Lock is { Locked: true }) world.Fixtures.SetLocked(door, false);
+                if (door.Motion == DoorMotion.Closed) locks.OpenBy(world, door, faction);
+            }
+            else
+            {
+                FixtureRegistry.CloseDoor(door);
+                if (door.Lock is { Locked: false }) world.Fixtures.SetLocked(door, true);
+                locked |= door.Lock is { Locked: true };
+            }
+        }
+
+        if (locks.IsHouseLocked(world, house) == locked) return;
+        if (locked) locks.MarkHouseLocked(house);
+        else locks.ClearHouseLocked(house);
     }
 
     /// The first town layout used numbered tags. Keep its actual NPCs and their state when a saved town is upgraded.
@@ -192,6 +269,21 @@ static class TownLife
     static void KeepPost(World world, Cave cave, TownPlan town, Group group, Platoon platoon, Post post)
     {
         if (world.Squads.Find(platoon.SquadId) is not { } squad) return;
+        Vector3? shopGoal = null;
+        if (cave.IndoorTown && post.Role == Role.Vendor && world.Buildings.Find(cave.Furniture[post.Lot]) is { } house)
+        {
+            shopGoal = ShopFloor(world, house, post.At);
+            // The cave saves the lot's construction ID, even when the population loader cannot resolve a mod-built home in the origin town.
+            if (squad.HomeBuilding?.Key != house.Id)
+            {
+                var lot = town.Lots[post.Lot];
+                var spot = shopGoal ?? new Vector3(post.At.X, house.Position.Y, post.At.Y);
+                var home = new TownBuilding(house.Id, house.Record, post.Name, house.Position,
+                    MathF.Atan2(lot.Facing.X, lot.Facing.Y), post.Name != "bar", post.Name == "bar",
+                    [new(HomeSpotKind.Shopkeeper, spot, MathF.Atan2(lot.Facing.X, lot.Facing.Y))]) { RuntimeKey = house.Id };
+                AiSystem.SetHome(squad, home);
+            }
+        }
         if (group.Squad != squad.Id)
         {
             group.Squad = squad.Id;
@@ -225,7 +317,10 @@ static class TownLife
                     to = lot.Front + lot.Facing * 54 - town.Axis * 24;
             }
             if (post.Role == Role.Guard && id != squad.Leader) to += new Vector2(-cave.Forward.Y, cave.Forward.X) * 23;
-            if (Floor(world, cave, to) is { } goal && Vector3.DistanceSquared(at, goal) > (post.Role == Role.Vendor ? 9 * 9 : 16 * 16))
+            bool indoorVendor = cave.IndoorTown && post.Role == Role.Vendor;
+            if ((indoorVendor ? shopGoal : Floor(world, cave, to)) is { } goal
+                && (Vector3.DistanceSquared(at, goal) > (post.Role == Role.Vendor ? 9 * 9 : 16 * 16)
+                    || indoorVendor && world.Walkability.InteriorNear(at, 2) != squad.HomeBuilding?.Key))
                 world.GiveOrder(id, TaskType.MoveCusOrdered, point: goal);
         }
     }

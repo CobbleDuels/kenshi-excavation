@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Meitou.Data.Ogre;
 using Meitou.Data.Textures;
@@ -82,6 +83,7 @@ static class CaveView
     static Cave[] _caves = [];
     static volatile (InteriorVolume Hole, InteriorVolume InsideMask, ICavity Cavity)[] _holes = [];
     static volatile ICavity[] _tunnels = [];
+    static volatile Cave[] _indoorTowns = [];
     static readonly InteriorVolume Interior = new("excavation", [], 0, 0);
     internal static volatile (FloorGeometry Floor, bool Hidden)[] Floors = [];
 
@@ -317,9 +319,29 @@ static class CaveView
     }
 
     /// What the mod puts in the open is lit by the sun, even where a gate or tower sunk in the mountain counts as an interior.
-    static void RockInside(ObjectStreamer.Instance inst, ref bool __result) =>
-        __result = inst.Placed.MeshPath.StartsWith(Folder, StringComparison.Ordinal) ? !inst.Placed.MeshPath.EndsWith(OpenSky, StringComparison.Ordinal)
-            : __result || _tunnels.Length > 0 && Covered(inst.Transform.Translation + new Vector3(0, 4, 0));
+    static void RockInside(ObjectStreamer.Instance inst, ref bool __result)
+    {
+        if (inst.Placed.MeshPath.StartsWith(Folder, StringComparison.Ordinal))
+        {
+            __result = !inst.Placed.MeshPath.EndsWith(OpenSky, StringComparison.Ordinal);
+            return;
+        }
+
+        __result = __result || InTownRock(inst) || _tunnels.Length > 0 && Covered(inst.Transform.Translation + new Vector3(0, 4, 0));
+    }
+
+    static bool InTownRock(ObjectStreamer.Instance inst)
+    {
+        if (inst.Placed.Kind is not (PlacedKind.BuildingPart or PlacedKind.BuildingDistant)) return false;
+        var root = inst.Placed.Transform.Translation + new Vector3(0, 4, 0);
+        foreach (var town in _indoorTowns)
+        {
+            if (!town.InPlan(root.X, root.Z)
+                || town.Inward(root.X, root.Z) < town.Setback + 52) continue;
+            if (town.Inside(root) > 0 || town.Inside(inst.Centre) > 0) return true;
+        }
+        return false;
+    }
 
     static void CharacterInside(Vector3 p, ref InteriorVolume? __result)
     {
@@ -913,6 +935,7 @@ static class CaveView
         if (lamps.Count > 0) _c.Meshes.Lamps([.. lamps.OrderBy(l => Vector3.DistanceSquared(l.Position, _eye)).Take(10)]);
         Air(caves);
         _tunnels = [.. openCavities.Select(t => t.Cavity)];
+        _indoorTowns = [.. _tunnels.OfType<Cave>().Where(c => c.IndoorTown)];
 
         static void Show(Rendered? rendered, bool within)
         {
@@ -1030,11 +1053,42 @@ static class CaveView
         return Touching[(a, b, near)] = sim;
     }
 
+    // Building material sets are shared with surface copies. Keep their textures and cache a dry variant for the town.
+    static readonly ConditionalWeakTable<ObjectMaterialSet, ObjectMaterialSet> DrySets = new();
+    static readonly ConditionalWeakTable<ObjectMaterialSet, ObjectMaterialSet> OriginalSets = new();
+    static readonly Func<ObjectPartMaterial, object> CopyPart = AccessTools.Method(typeof(object), "MemberwiseClone")
+        .CreateDelegate<Func<ObjectPartMaterial, object>>();
+    static readonly Action<ObjectPartMaterial, bool> SetDust = AccessTools.PropertySetter(typeof(ObjectPartMaterial), nameof(ObjectPartMaterial.Dust))
+        .CreateDelegate<Action<ObjectPartMaterial, bool>>();
+    static readonly Action<ObjectPartMaterial, bool> SetGroundBlend = AccessTools.PropertySetter(typeof(ObjectPartMaterial), nameof(ObjectPartMaterial.GroundBlend))
+        .CreateDelegate<Action<ObjectPartMaterial, bool>>();
+
+    static ObjectMaterialSet DryMaterials(ObjectMaterialSet original)
+    {
+        var parts = original.Parts.Select(part =>
+        {
+            var dry = (ObjectPartMaterial)CopyPart(part);
+            SetDust(dry, false);
+            SetGroundBlend(dry, false);
+            return dry;
+        }).ToArray();
+        var set = new ObjectMaterialSet(parts);
+        OriginalSets.Add(set, original);
+        return set;
+    }
+
     /// The game fades in what it loads; replaced rock has to be whole in the same frame.
     static void NoFade(WorldObjectRenderer __instance, ObjectStreamer.Instance inst, ref float __result)
     {
         _loose = __instance.Moving;
         if (inst.Placed.MeshPath.StartsWith(Folder, StringComparison.Ordinal)) __result = 1;
+        if (inst.Materials is not { } materials) return;
+        bool dry = OriginalSets.TryGetValue(materials, out var original);
+        if (InTownRock(inst))
+        {
+            if (!dry) inst.Materials = DrySets.GetValue(materials, DryMaterials);
+        }
+        else if (dry) inst.Materials = original;
     }
 
     static Rendered Make(string id, ICavity cavity, ICavity[] neighbors, ICavity[] group)
@@ -1210,7 +1264,9 @@ static class CaveView
             if (mood is null) return new(tone, 1);
             float above = p.Y - cavity.FloorAt(p.X, p.Z);
             if (!rock) return new(tone * (0.6f + 0.4f * Mood.Step(-1, 9, above)), 1);
-            float grown = mood.Grown(p, n, above, MathF.Max(0, far - Vector2.Distance(((Cave)cavity).Wall.Point, ((Cave)cavity).Mouth)));
+            float grown = cavity is Cave { IndoorTown: true } town && town.Inward(p.X, p.Z) >= town.Setback + 52
+                && mood.Covers is Mood.Cover.Drift or Mood.Cover.Dust ? 0
+                : mood.Grown(p, n, above, MathF.Max(0, far - Vector2.Distance(((Cave)cavity).Wall.Point, ((Cave)cavity).Mouth)));
             // A dug tunnel is bare rock: what grows here thins out before it.
             float dug = 0;
             foreach (var v in group) if (v is Tunnel) dug = MathF.Max(dug, Mood.Step(-45, -3, v.Field(p)));
