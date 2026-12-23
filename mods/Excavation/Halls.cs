@@ -364,6 +364,12 @@ static class Halls
     /// The size of a building that may need a hall; null for the rest.
     internal static BuildingFootprint? SizeOf(string record) => _c.Data.Find(record) is { } r && _footprints!.Value.Wait(record) is { } f && Wants(BuildingBuildData.From(r), f) ? f : null;
 
+    /// Any building's size, once the game has it.
+    internal static BuildingFootprint? Measure(string record) => _footprints!.Value.Wait(record);
+    internal static BuildingBuildData? BuildData(string record) => _c.Data.Find(record) is { } r ? BuildingBuildData.From(r) : null;
+    internal static IReadOnlyList<(Vector3[] Vertices, int[] Indices)> Walls(string record) => _footprints!.Value.Mesh(record, false);
+    internal static float Mountain(float x, float z) => _c.Terrain.BaseHeightAt(x, z);
+
     #region While placing
 
     static (string Building, Vector2 At, float Yaw, DigView[] Digs, Cave[] Caves)? _asked;
@@ -379,11 +385,12 @@ static class Halls
         Hooks.Patch(c, typeof(BuildMode), "GhostTilt", prefix: new(typeof(Halls), nameof(BeforeTilt)));
         Hooks.Patch(c, typeof(Meitou.Game.DevTools.Agents.AgentOrders), "ControlBuildQuery", prefix: new(typeof(Halls), nameof(BeforeQuery)));
         Hooks.Patch(c, typeof(PlacementCheck), nameof(PlacementCheck.Settle), prefix: new(typeof(Halls), nameof(BeforeSettle)));
-        c.AddPlacementRule(new() { Waive = Explain, Refuse = ask => Ask(ask).Reason });
+        c.AddPlacementRule(new() { Waive = Explain, Refuse = ask => Ask(ask).Reason ?? Set(ask.Building, ask.Position, ask.Yaw, ask.Parent is not null || ask.WallPiece) });
     }
 
     /// The game sees the rock around the ghost as steep ground: when there is a better reason, that is the one shown.
-    static bool Explain(PlacementAsk ask, PlacementFailure failure) => failure == PlacementFailure.NotLevel && Ask(ask).Reason is not null;
+    static bool Explain(PlacementAsk ask, PlacementFailure failure) => failure == PlacementFailure.NotLevel && (Ask(ask).Reason is not null || Fused.Opening is not null
+        || Set(ask.Building, ask.Position, ask.Yaw, ask.Parent is not null || ask.WallPiece) is not null);
 
     internal static void Friends(Func<int, bool> share) => _share = share;
 
@@ -397,9 +404,9 @@ static class Halls
     /// The ghost leans with the ground and finds its height before any rule is asked: by then it has to know that the rock beside it will give way.
     static void BeforeTilt(BuildMode __instance, BuildingBuildData __1, Vector3? __3, Vector2 __4)
     {
-        bool open = Opening is not null;
+        bool open = Opening is not null || Fused.Opening is not null;
         Ask(__1, new(__4.X, 0, __4.Y), __instance._ghostYaw, __3 is not null);
-        if (!open && Opening is not null) __instance._ghostLift = 0; // what it climbed over the rock on the way here
+        if (!open && (Opening is not null || Fused.Opening is not null)) __instance._ghostLift = 0; // what it climbed over the rock on the way here
     }
 
     static void BeforeQuery(BuildingBuildData __1, float __2, float __3, float __4) => Ask(__1, new(__2, 0, __3), __4 * MathF.PI / 180, false);
@@ -408,7 +415,25 @@ static class Halls
 
     static Fit Ask(PlacementAsk ask) => Ask(ask.Building, ask.Position, ask.Yaw, ask.Parent is not null || ask.WallPiece);
 
+    /// On a slope, outside: the mountain opens just for the building.
+    static string? Set(BuildingBuildData building, Vector3 position, float yaw, bool attached)
+    {
+        if (attached || CaveView.OnTop || Opening is not null)
+        {
+            Fused.Forget();
+            return null;
+        }
+        return Fused.Ask(building, new(position.X, position.Z), yaw);
+    }
+
     static Fit Ask(BuildingBuildData building, Vector3 position, float yaw, bool attached)
+    {
+        var fit = Fitting(building, position, yaw, attached);
+        Set(building, position, yaw, attached);
+        return fit;
+    }
+
+    static Fit Fitting(BuildingBuildData building, Vector3 position, float yaw, bool attached)
     {
         var at = new Vector2(position.X, position.Z);
         if (attached || CaveView.OnTop)
@@ -449,19 +474,27 @@ public sealed partial class DigWork
                     if (!Fill(world, hall.Owner, hall, "closed", quiet: true)) break;
                     changed = true;
                 }
-        if (world.Tick % 10 != 0 || _digs.Count == 0 && Caves.Length == 0) return changed;
+        if (world.Tick % 60 == 0) Unfuse(world);
+        if (world.Tick % 10 != 0) return changed;
 
         DigView[]? views = null;
         foreach (var b in world.Buildings.All)
         {
             if (b.TownBuilt || b.Stowed || b.Carried is not null || b.Container is not null || !_fitted.Add(b.Id) || _digs.Exists(d => d.Building == b.Id)) continue;
             var at = new Vector2(b.Position.X, b.Position.Z);
-            if (!_digs.Exists(d => d.Covers(at, 9)) && !Array.Exists(Caves, c => c.InPlan(at.X, at.Y))) continue;
-            if (Halls.SizeOf(b.Record) is not { } shape) continue;
+            if (!_digs.Exists(d => d.Covers(at, 9)) && !Array.Exists(Caves, c => c.InPlan(at.X, at.Y)) || Halls.SizeOf(b.Record) is not { } shape)
+            {
+                Fuse(world, b);
+                continue;
+            }
             views ??= [.. _digs.Select(d => d.View())];
             var fit = Halls.Find(b.Id, shape, at, b.Position.Y, b.Rotation, views, Caves, terrain.ReadSamples, terrain.BaseHeightAt, other => Share(world, b.Owner, other),
                 [.. world.Buildings.All.Where(o => o != b && !o.Stowed && o.Carried is null).Select(o => o.Position)]);
-            if (fit.Dig is null) continue;
+            if (fit.Dig is null)
+            {
+                Fuse(world, b);
+                continue;
+            }
             var pieces = fit.All.ToArray();
             if (_digs.Count + pieces.Length > Net.MaxDigs || world.Terrain.Patches.Count + _digs.Count(o => !o.Started) + pieces.Length > WorldTerrain.MaxPatches)
             {

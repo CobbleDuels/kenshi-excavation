@@ -376,6 +376,7 @@ public sealed class Excavation : IMod, IModDataPhase
         (_layout, _activity, _options, _faction) = (layout, snapshot.Extra<DigActivity>(), snapshot.Extra<DigOptions>(), snapshot.Viewer.Faction);
         Halls.Friends(owner => Share(snapshot, owner));
         Halls.Standing(snapshot);
+        CaveView.Follow(snapshot);
         DigMode.Breaching = _options?.Breaching == true;
         if (!DigMode.Breaching && DigMode.Tool == Tool.Reinforce) DigMode.Tool = Tool.Enter;
         DigMode.Hosting = snapshot.Viewer is { SeatId: 0, Faction: >= 0 };

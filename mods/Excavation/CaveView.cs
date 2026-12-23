@@ -158,6 +158,7 @@ static class CaveView
         _eye = eye;
         foreach (var (hole, insideMask, behind) in _holes)
             if (Vector3.Distance(hole.Node.Translation, eye) < range + 1000) into.Add(behind.Inside(eye) > 0 ? insideMask : hole);
+        into.AddRange(Fused.Near(eye, range));
     }
 
     /// The game decides whether the eye is inside by the convex outline; here the cavity decides.
@@ -359,11 +360,17 @@ static class CaveView
     }
 
     /// Is there rock at this point?
-    internal static bool Rock(Vector3 p, float clearance = 0) => p.Y + clearance < Height(p.X, p.Z) && !InTunnel(p);
+    internal static bool Rock(Vector3 p, float clearance = 0) => p.Y + clearance < Height(p.X, p.Z) && !InTunnel(p) && !Fused.Open(p);
 
     static void FeetOnFloor(float x, float z, float refY, ref float height, ref Vector3 normal, ref bool __result)
     {
-        if (__result || TunnelAt(new(x, refY + 3, z)) is not { } t) return;
+        if (__result) return;
+        if (Fused.At(x, z) is { } set && refY > set.Floor - 12 && refY < set.Floor + 12)
+        {
+            (height, normal, __result) = (set.Floor, Vector3.UnitY, true);
+            return;
+        }
+        if (TunnelAt(new(x, refY + 3, z)) is not { } t) return;
         (height, normal, __result) = (Lowest(t, x, z), t.FloorNormal(x, z), true);
     }
 
@@ -373,7 +380,12 @@ static class CaveView
     }
 
     /// The floor under the rock, counting what the building in hand is about to open. Where a hall and a cave share the ground, the lower one is walked on.
-    static float? Floor(float x, float z)
+    static float? Floor(float x, float z) => Fused.At(x, z) is { } set ? set.Floor : Dug(x, z);
+
+    /// Where people walk there, inside or out.
+    internal static float Walked(float x, float z) => Dug(x, z) ?? Height(x, z);
+
+    internal static float? Dug(float x, float z)
     {
         if (Halls.Opening is { } hall && hall.InPlan(x, z)) return hall.Floor;
         foreach (var way in Halls.Ways)
@@ -594,6 +606,9 @@ static class CaveView
         foreach (var early in patches.All)
             if (early.Id.StartsWith(_c.Id + "/", StringComparison.Ordinal) && char.IsAsciiDigit(early.Id[_c.Id.Length + 1])
                 && !Array.Exists(_digs, o => early.Id.EndsWith("/" + o.Id, StringComparison.Ordinal))) patches = patches.Without(early.Id);
+        // The rock drawn stays up to the walls of what is set into it: a hole in it shows the building.
+        foreach (var set in patches.All)
+            if (set.Id.StartsWith(_c.Id + "/" + Fused.Prefix, StringComparison.Ordinal)) patches = patches.Without(set.Id);
         foreach (var o in _digs)
             if (!o.Downward && !o.IsRamp)
             {
@@ -609,6 +624,8 @@ static class CaveView
         Layer.Publish(patches);
         Layer.PublishMaps(game.Maps);
     }
+
+    internal static void Follow(Meitou.Simulation.WorldSnapshot snapshot) => Fused.Follow(snapshot, TerrainEditLayer.Shared.Current, _c.Id, Folder);
 
     /// Height of the visible terrain.
     public static float Height(float x, float z)
@@ -687,6 +704,24 @@ static class CaveView
         }
     }
 
+    /// Meshes are made one at a time, off the frame.
+    internal static Task<T> Later<T>(Func<T> make)
+    {
+        var made = _queue.ContinueWith(_ => make(), TaskScheduler.Default);
+        _queue = made;
+        return made;
+    }
+
+    /// How far inside a tunnel or cave, negative in the rock.
+    internal static float Room(Vector3 p) => _tunnels.Length == 0 ? -100 : _tunnels.Max(t => t.InPlan(p.X, p.Z) ? t.Inside(p) : -100);
+
+    /// What the mountain is made of there, for rock that is seen in the open.
+    internal static (string Material, Vector3 Tint, string Suffix) RockAt(Vector2 p)
+    {
+        var biome = BiomeAt(p.X, p.Y);
+        return (Material(biome), Tones(ToneAt(p.X, p.Y) ?? new(0.7f), biome).Stone, OutsideStone);
+    }
+
     /// Terrain height before any digging.
     static float Original(float x, float z) => _c.Terrain.BaseHeightAt(x, z);
 
@@ -696,6 +731,7 @@ static class CaveView
         if (!_drawCavities) return;
         (_digs, _caves) = (digs, caves);
         Publish();
+        Fused.Draw(_c);
         (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(o => o.Tunnel is not null).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
             .. Joints.Between(digs).Select(j => (j.Id, (ICavity)j.Piece)),
             .. caves.Where(c => Vector2.Distance(c.Mouth, new(_eye.X, _eye.Z)) < (Drawings.ContainsKey(c.Id) ? SeeUpTo + 600 : SeeUpTo)).OrderBy(c => Vector2.DistanceSquared(c.Mouth, new(_eye.X, _eye.Z))).Select(c => (c.Id, (ICavity)c))];
