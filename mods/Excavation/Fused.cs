@@ -110,6 +110,20 @@ sealed class Fused
 
     #region While placing
 
+    const float Sunk = 12; // from the start of the rock to the middle of a gate
+
+    /// Where a gate goes to stand across a mouth. Walls run along their own Z, so people walk through along X; the origin is at one end.
+    internal static (Vector2 At, float Yaw) Across(BuildingFootprint size, Vector2 mouth, Vector2 forward, float yaw)
+    {
+        var (min, max) = size.Bounds;
+        var now = Vector3.Transform(Vector3.UnitX, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw));
+        // Of the two ways round, the one closer to how it is held.
+        var wanted = now.X * forward.X + now.Z * forward.Y < 0 ? -forward : forward;
+        yaw = -MathF.Atan2(wanted.Y, wanted.X);
+        var middle = Vector3.Transform(new((min.X + max.X) / 2, 0, (min.Y + max.Y) / 2), Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw));
+        return (mouth + forward * Sunk - new Vector2(middle.X, middle.Z), yaw);
+    }
+
     static (string Building, Vector2 At, float Yaw)? _asked;
     static long _askedAt, _until;
     static (Fused? Fits, string? Reason) _answer;

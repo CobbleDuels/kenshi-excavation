@@ -379,6 +379,10 @@ static class CaveView
         if (!_onTop && Floor(x, z) is { } floor) __result = floor;
     }
 
+    /// The closest mouth of a cave or a dig: where the rock starts, and the way in.
+    internal static (Vector2 Point, Vector2 Forward)? MouthNear(Vector2 at, float reach) => _tunnels.Select(t => t.Entrance).OfType<(Vector2 Point, Vector2 Forward)>()
+        .Where(e => Vector2.Distance(e.Point, at) < reach).OrderBy(e => Vector2.Distance(e.Point, at)).Select(e => ((Vector2, Vector2)?)e).FirstOrDefault();
+
     /// The floor under the rock, counting what the building in hand is about to open. Where a hall and a cave share the ground, the lower one is walked on.
     static float? Floor(float x, float z) => Fused.At(x, z) is { } set ? set.Floor : Dug(x, z);
 

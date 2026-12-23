@@ -19,7 +19,7 @@ static class Residents
     const string RobotSpiders = "62778-rebirth.mod", Guards = "55647-rebirth.mod", AncientMachines = "42085-rebirth.mod", Savages = "3943-gamedata.base";
     const string DustBandits = "1302-gamedata.base", DustFaction = "200-gamedata.base";
     const string TownFaction = "1233-gamedata.base", TownGuards = "98561-rebirth.mod", TownFolk = "1125-gamedata.base";
-    const string TownShop = "44856-rebirth.mod", TownRecruits = "50563-Dialogue.mod", TownIdle = "3011-gamedata.base";
+    const string TownShop = "50357-rebirth.mod", TownRecruits = "50563-Dialogue.mod", TownIdle = "3011-gamedata.base";
     const string Counter = "3469-otto.mod", Table = "3471-otto.mod";
     internal const string TownTag = "/town/";
 
@@ -192,7 +192,7 @@ static class Residents
             // Keep the doorway and the middle of the hall free to walk through.
             var counter = hall + side * 58;
             var shopkeeper = counter + side * 30;
-            // The vendor template stocks its own squad shop beside the counter.
+            // This one trades wherever it stands; most shopkeepers only do inside a building of theirs. Its squad has the stock.
             if (!MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, shopkeeper, 4)
                 && !MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false)) return false;
 

@@ -128,7 +128,7 @@ sealed class Scatterer(ModTerrain terrain)
         // Facing the steepest climb: a wall, when there is one.
         var forward = Enumerable.Range(0, 12).Select(a => new Vector2(MathF.Cos(a * MathF.PI / 6), MathF.Sin(a * MathF.PI / 6)))
             .MaxBy(d => ground.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
-        bool roomForTown = (caves.Count + 1) / Excavation.CavesPerTown > caves.Count(o => o.Kind == CaveKind.Town);
+        bool roomForTown = (caves.Count + 4) / Excavation.CavesPerTown > caves.Count(o => o.Kind == CaveKind.Town);
         var drawn = roomForTown ? Excavation.PickKind(s.Seed, town: true) : s.Kind;
         // The last tries accept a small cave, which fits almost any relief.
         var kind = Residents.FitToRegion(world, data, p, s.Tried < OwnKindTries ? drawn : s.Tried < HideoutTries ? CaveKind.Hideout : CaveKind.Empty);

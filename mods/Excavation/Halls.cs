@@ -382,6 +382,7 @@ static class Halls
 
     internal static void Install(ModContext c)
     {
+        Hooks.Patch(c, typeof(BuildMode), "PlaceGhost", prefix: new(typeof(Halls), nameof(BeforeGhost)));
         Hooks.Patch(c, typeof(BuildMode), "GhostTilt", prefix: new(typeof(Halls), nameof(BeforeTilt)));
         Hooks.Patch(c, typeof(Meitou.Game.DevTools.Agents.AgentOrders), "ControlBuildQuery", prefix: new(typeof(Halls), nameof(BeforeQuery)));
         Hooks.Patch(c, typeof(PlacementCheck), nameof(PlacementCheck.Settle), prefix: new(typeof(Halls), nameof(BeforeSettle)));
@@ -400,6 +401,17 @@ static class Halls
     /// What will open around the building in hand. The ground under it already counts as open, so it stands level on the floor of the hall.
     internal static Tunnel? Opening => Environment.TickCount64 < _until ? _opening : null;
     internal static Tunnel[] Ways => Opening is null ? [] : _ways;
+
+    const float Drawn = 70; // a gate this close to a mouth goes to the middle of it
+
+    /// A gate held over the mouth of a cave stands across it by itself, facing the way the player turned it.
+    static void BeforeGhost(BuildMode __instance, BuildingBuildData __1, ref Vector3 __3)
+    {
+        if (!__1.IsWallGate || CaveView.OnTop || CaveView.MouthNear(new(__3.X, __3.Z), Drawn) is not { } mouth || Measure(__1.Id) is not { } size) return;
+        var (at, yaw) = Fused.Across(size, mouth.Point, mouth.Forward, __instance._ghostYaw);
+        __instance._ghostYaw = yaw;
+        __3 = new(at.X, __3.Y, at.Y);
+    }
 
     /// The ghost leans with the ground and finds its height before any rule is asked: by then it has to know that the rock beside it will give way.
     static void BeforeTilt(BuildMode __instance, BuildingBuildData __1, Vector3? __3, Vector2 __4)
