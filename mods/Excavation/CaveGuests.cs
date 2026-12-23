@@ -80,7 +80,13 @@ sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IStateHashed
                 _guests[c.Id] = Guest.Present;
                 return true;
             }
-            if (captive ? cold.IsImprisoned : c.Holds(at) && cold.CarriedBy.IsNone) return true;
+            if (captive && cold.IsImprisoned) return true;
+            if (!captive && cold.CarriedBy.IsNone)
+            {
+                // Left to its own mind it goes off on its rounds: it is lost, so it waits at the far end.
+                if (Inside(world, c, c.Rooms.Reverse()) is { } home && Vector2.DistanceSquared(OnMap(at), OnMap(home)) > 40 * 40) Walk(world, id, cold, home);
+                return true;
+            }
         }
         Release(world, p);
         _guests[c.Id] = Guest.Spent;
