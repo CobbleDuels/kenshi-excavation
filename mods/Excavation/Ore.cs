@@ -135,18 +135,23 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
     internal void Follow(World world, Cave c, PopulationData data, string mod, Action<int, Vector2> off)
     {
         _witnesses.RemoveWhere(tag => tag.StartsWith(c.Id + "/", StringComparison.Ordinal) && (!HasOre(c.Id) || !c.Groups.Exists(g => g.Tag == tag)));
+        Follow(world, c.Id, c.Mouth, data, mod, off);
+    }
+
+    void Follow(World world, string where, Vector2 mouth, PopulationData data, string mod, Action<int, Vector2> off)
+    {
         double now = world.GameHours;
-        foreach (var (tag, run) in _fleeing.Where(f => f.Value.Cave == c.Id).ToArray())
+        foreach (var (tag, run) in _fleeing.Where(f => f.Value.Cave == where).ToArray())
         {
             var p = world.Platoons.FindByTag(mod, tag);
-            if (p is null || p.Dead || !HasOre(c.Id) || !IsAlive(world, p, c.Mouth, out var at))
+            if (p is null || p.Dead || !HasOre(where) || !IsAlive(world, p, mouth, out var at))
             {
                 End(world, tag, p, mod);
                 continue;
             }
             if (run.Place.Length > 0 && now >= run.Until)
             {
-                if (run.Place == Nowhere && at is not null) Learn(c.Id, data.FactionId(p.Faction) ?? "", new(p.TemplateId, "", now));
+                if (run.Place == Nowhere && at is not null) Learn(where, data.FactionId(p.Faction) ?? "", new(p.TemplateId, "", now));
                 if (run.Place != Nowhere || at is not null) End(world, tag, p, mod);
                 continue;
             }
@@ -155,19 +160,19 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
             if (site is null && run.Place != Nowhere)
             {
                 bool first = run.Place.Length == 0;
-                if (first && p.State == PlatoonState.Loaded && Vector2.Distance(here, c.Mouth) <= Away) continue;
+                if (first && p.State == PlatoonState.Loaded && Vector2.Distance(here, mouth) <= Away) continue;
                 site = data.Sites.Where(s => data.FactionOfSite(s.Index) == p.Faction && Vector2.Distance(OnMap(s.Position), here) < Farthest)
                     .MinBy(s => (Vector2.DistanceSquared(OnMap(s.Position), here), s.Index));
                 PopulationSystem.HoldPlatoon(world, p.Id, mod, true);
                 PopulationSystem.SendPlatoon(world, p.Id, mod, site is null ? null : OnMap(site.Position));
-                _fleeing[tag] = new(c.Id, site?.InstanceId ?? Nowhere, first ? now + (site is null ? Meeting : Journey) : run.Until);
+                _fleeing[tag] = new(where, site?.InstanceId ?? Nowhere, first ? now + (site is null ? Meeting : Journey) : run.Until);
                 if (first) off(p.Faction, here);
             }
             if (site is null) continue;
             var goal = OnMap(site.Position);
             if (Vector2.Distance(here, goal) < Arrived)
             {
-                Learn(c.Id, data.FactionId(p.Faction) ?? "", new(p.TemplateId, site.InstanceId, now + Vector2.Distance(goal, c.Mouth) / Walk));
+                Learn(where, data.FactionId(p.Faction) ?? "", new(p.TemplateId, site.InstanceId, now + Vector2.Distance(goal, mouth) / Walk));
                 End(world, tag, p, mod);
             }
             else if (p.State == PlatoonState.Loaded) SendHome(world, p, goal);
@@ -314,6 +319,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
             _published = null;
         }
         if (world.Tick % 30 == 7) LookForVeins(world, work);
+        if (world.Tick % 40 == 13 && world.SystemOf<PopulationSystem>()?.Data is { } data) GuardVeins(world, work, data);
         foreach (var rock in _rocks.Values.ToArray())
         {
             if (rock.Left != 0) _sites.TryAdd(rock.Site, rock.Cave);
@@ -334,6 +340,8 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         _sites.TryRemove(site, out _);
         _knowing.Remove(cave);
         _worked.Remove(cave);
+        if (_raids.TryGetValue(cave, out var raid)) Disband(world, cave, raid);
+        _raids.Remove(cave);
         foreach (string tag in _fleeing.Where(f => f.Value.Cave == cave).Select(f => f.Key).ToArray()) End(world, tag, world.Platoons.FindByTag(_mod, tag), _mod);
         _witnesses.RemoveWhere(tag => tag.StartsWith(cave + "/", StringComparison.Ordinal));
         _published = null;
@@ -368,6 +376,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         foreach (var (tag, run) in _fleeing) { h.Add(Rng.StableHash(tag)); h.Add(Rng.StableHash(run.Place)); h.Add((float)run.Until); }
         foreach (string tag in _witnesses) h.Add(Rng.StableHash(tag));
         foreach (var (vein, left) in _covered) { h.Add(Rng.StableHash(vein)); h.Add(left); }
+        foreach (var (vein, raid) in _raids) { h.Add(Rng.StableHash(vein)); h.Add((float)raid.Next); h.Add((float)raid.Until); h.Add(raid.Count); }
     }
 
     public void Write(Stream s)
@@ -390,6 +399,8 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         foreach (var (cave, hour) in _worked) { w.Write(cave); w.Write(hour); }
         w.Write(_covered.Count);
         foreach (var (vein, left) in _covered) { w.Write(vein); w.Write(left); }
+        w.Write(_raids.Count);
+        foreach (var (vein, raid) in _raids) { w.Write(vein); w.Write(raid.Next); w.Write(raid.Until); w.Write(raid.Count); }
         w.Flush();
     }
 
@@ -409,7 +420,10 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         for (int n = r.ReadInt32(); n > 0; n--) _witnesses.Add(r.ReadString());
         for (int n = r.ReadInt32(); n > 0; n--) _worked.Add(r.ReadString(), r.ReadDouble());
         if (!old)
+        {
             for (int n = r.ReadInt32(); n > 0; n--) _covered.Add(r.ReadString(), r.ReadInt32());
+            for (int n = r.ReadInt32(); n > 0; n--) _raids.Add(r.ReadString(), new(r.ReadDouble(), r.ReadDouble(), r.ReadInt32()));
+        }
         _published = null;
     }
 }

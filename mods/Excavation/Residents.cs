@@ -16,7 +16,7 @@ namespace Excavation;
 static class Residents
 {
     // The game's own behaviors: attack anyone, or only enemies; either way without wandering off across the map.
-    const string AttackAll = "47957-rebirth.mod";
+    internal const string AttackAll = "47957-rebirth.mod";
     internal const string AttackEnemies = "96361-rebirth.mod";
     const string RobotSpiders = "62778-rebirth.mod", Guards = "55647-rebirth.mod", AncientMachines = "42085-rebirth.mod", Savages = "3943-gamedata.base";
     const string DustBandits = "1302-gamedata.base", DustFaction = "200-gamedata.base";

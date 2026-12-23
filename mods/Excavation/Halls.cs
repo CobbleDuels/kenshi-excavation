@@ -208,6 +208,7 @@ static class Halls
                     for (float y = -half; y <= half; y += Step)
                         if (plan.ToMap(new(x, y)) is var p && cave.InPlan(p.X, p.Y) && MathF.Abs(cave.FloorAt(p.X, p.Y) - hall.Floor) > 15) return DigWork.CaveInTheWay;
         if (Array.Exists(caves, c => Ore.AmountIn(c) > 0 && hall.InPlan(c.DeadEnd.X, c.DeadEnd.Z))) return "The ore of this cave is in the way";
+        if (Ore.InTheWay(plan, hall.Floor)) return Ore.MineFirst;
         // Where a cave goes on past the hall, people have to be able to step from one floor to the other.
         foreach (var cave in caves)
         {

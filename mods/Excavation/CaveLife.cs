@@ -117,7 +117,7 @@ static class CaveLife
             (c.ClearedAt, c.Waves) = (world.GameHours, c.Waves + 1);
             return;
         }
-        Vector2? fromOutside = claimed || near || inside ? PointOutside(world, c, people, r, coveted ? Residents.CameFrom(world, data, c) : null) : null;
+        Vector2? fromOutside = claimed || near || inside ? PointOutside(world, c.Mouth, c.Forward, people, r, coveted ? Residents.CameFrom(world, data, c) : null) : null;
         if ((claimed || near || inside) && fromOutside is null || !Residents.Settle(world, c, mod, new(fromOutside, c.Owner, c.Barred(world)))) return;
         (c.ClearedAt, c.Waves, c.EmptyChecks) = (world.GameHours, c.Waves + 1, 0);
         if (c.Groups.Count == 0) return;
@@ -139,7 +139,7 @@ static class CaveLife
         }
     }
 
-    static SortedDictionary<int, List<Vector3>> Players(World world)
+    internal static SortedDictionary<int, List<Vector3>> Players(World world)
     {
         var people = new SortedDictionary<int, List<Vector3>>();
         for (int s = 0; s < world.Characters.HighWater; s++)
@@ -264,22 +264,22 @@ static class CaveLife
     }
 
     /// A walkable point outside, out of the player's sight, on the side where they come from if that is known.
-    static Vector2? PointOutside(World world, Cave c, List<Vector3> people, Random r, Vector2? from = null)
+    internal static Vector2? PointOutside(World world, Vector2 mouth, Vector2 forward, List<Vector3> people, Random r, Vector2? from = null)
     {
         float toward = 0;
-        if (from is { } place && Vector2.DistanceSquared(place, c.Mouth) > 1)
+        if (from is { } place && Vector2.DistanceSquared(place, mouth) > 1)
         {
             // The way out of the mouth is the middle; places behind the mountain are reached around it.
-            var way = Vector2.Normalize(place - c.Mouth);
+            var way = Vector2.Normalize(place - mouth);
             float best = float.MinValue;
             for (float turn = -1; turn <= 1; turn += 0.25f)
-                if (Vector2.Dot(Cave.Outward(c.Forward, turn), way) is var dot && dot > best) (best, toward) = (dot, turn);
+                if (Vector2.Dot(Cave.Outward(forward, turn), way) is var dot && dot > best) (best, toward) = (dot, turn);
         }
         for (int i = 0; i < 24; i++)
         {
             // In front of the mouth, opening to the sides when there is no ground.
             float side = toward * (1 - i / 24f) + (r.NextSingle() - 0.5f) * MathF.PI * ((from is null ? 0.5f : 0.15f) + i / 24f);
-            var p = c.Mouth + Cave.Outward(c.Forward, side) * (1400 + 900 * r.NextSingle());
+            var p = mouth + Cave.Outward(forward, side) * (1400 + 900 * r.NextSingle());
             if (world.Walkability.IsWalkable(p.X, p.Y) && !people.Exists(g => Vector2.Distance(new(g.X, g.Z), p) < 700)) return p;
         }
         return null;

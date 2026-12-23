@@ -79,6 +79,7 @@ public sealed partial class DigWork
             return Refuse("Too far from the selected person");
         if (_digs.Any(d => !Share(world, owner, d.Owner) && !Hidden(d.Owner) && (Meets(target.Plan, d.Plan) || target.Way is { } way && Meets(way.Plan, d.Plan)))) return Refuse(Foreign);
         if (target.Dig is not { } fresh) return Refuse(target.Reason ?? "Nothing left to dig here");
+        if (Ore.InTheWay(target)) return Refuse(Ore.MineFirst);
         if (fresh.Below is { } floor)
         {
             if (views.Any(d => d.Id != floor.Parent && FloorLink.Intersects(fresh.Plan, floor, d)))

@@ -292,7 +292,7 @@ public sealed class Excavation : IMod, IModDataPhase
     {
         static Vector2 Near(Vector2 p) => new(MathF.Round(p.X / 6), MathF.Round(p.Y / 6));
         object now = (Near(new(from.X, from.Z)), Near(point), DigMode.Tool, DigMode.Index, DigMode.Scale, DigMode.Roof, DigMode.Turn, DigMode.Level, below,
-            neighbor?.Id, snapshot.TerrainPatchesRevision, _layout, snapshot.Treaties, snapshot.Coalitions, _options);
+            neighbor?.Id, snapshot.TerrainPatchesRevision, _layout, snapshot.Treaties, snapshot.Coalitions, _options, snapshot.Extra<OreRocks>());
         if (_target is not null && now.Equals(_aimed)) return _target;
         // What an enemy dug is drawn like any other hole, but the preview must not tell where it runs inside the rock.
         var hidden = Digs.Where(d => Hidden(d.Owner)).Select(d => d.Id).Concat(CaveOwners.Where(c => Hidden(c.Owner)).Select(c => c.Id));
@@ -305,6 +305,7 @@ public sealed class Excavation : IMod, IModDataPhase
         if (_target is { Way: { } passage } level && _layout!.Caves.Any(o => !CaveOwners.Any(c => c.Id == o.Id && Hidden(c.Owner))
             && (DigWork.Meets(level.Plan, o) || DigWork.Meets(passage.Plan, o))))
             _target = level with { Dig = null, Way = null, Reason = DigWork.CaveInTheWay };
+        if (_target is { Dig: not null } onOre && Ore.InTheWay(onOre)) _target = onOre with { Dig = null, Way = null, Reason = Ore.MineFirst };
         _aimOwners = _target is { } found
             ? [.. Digs.Where(d => DigWork.Meets(found.Plan, d.Plan) || found.Way is { } way && DigWork.Meets(way.Plan, d.Plan)
                     || found.Dig?.Below is { } link && FloorLink.Intersects(found.Plan, link, d)).Select(d => d.Owner)
