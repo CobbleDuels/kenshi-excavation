@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Meitou.Data.World;
@@ -16,6 +17,9 @@ static class NavigationSync
 
     /// The paths of the game in progress; null before there are any.
     internal static NavWorld? Paths => _nav?.Walkability.World;
+
+    internal static bool BuildingReady(string id, Vector3 at) => _nav is { } nav && nav.Runtime.Contains(id)
+        && nav.BuildStep(WorldLayout.ZoneOf(at.X, at.Z)) == NavBuildStep.None;
 
     internal static void Install(ModContext context)
     {

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Meitou.Data.World;
 
 namespace Excavation;
 
@@ -54,7 +55,8 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
     internal bool Advance(string id, int layouts, out Cave? cave)
     {
         cave = null;
-        for (; layouts > 0 && _tried < Attempts; layouts--, _tried++)
+        int attempts = kind == CaveKind.Town ? 64 : Attempts;
+        for (; layouts > 0 && _tried < attempts; layouts--, _tried++)
         {
             _segments.Clear();
             float width = Between(40, 48);
@@ -63,10 +65,12 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
             if (!Covered(_inside, _depth, width, width)) return true;
 
             if (!LayOut(new(_inside, _depth, width, width, MathF.Atan2(_forward.Y, _forward.X)))) continue;
-            cave = new(id, seed, [.. _segments], _mouth, _forward, _setback) { Kind = kind };
+            var built = new Cave(id, seed, [.. _segments], _mouth, _forward, _setback) { Kind = kind };
+            if (kind == CaveKind.Town && (built.Town = TownPlan.Fit(built)) is null) continue;
+            cave = built;
             return true;
         }
-        return _tried == Attempts;
+        return _tried == attempts;
     }
 
     /// The rooms and corridors of each kind. The dead end is always the last segment.
@@ -83,13 +87,15 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
                 return Corridor(entrance, _r.Next(3, 7), 0.5f) is { } e1 && Room(e1, Between(88, 104), Between(54, 64)) is { } e2 && DeadEnd(Leave(e2, null));
 
             case CaveKind.Base:
-            case CaveKind.Town:
                 // Guardhouse, the hall, and the quarters around it.
                 return Corridor(entrance, _r.Next(3, 6), 0.4f) is { } b1 && Room(b1) is { } guardhouse
                     && Corridor(Leave(guardhouse, Between(-0.8f, 0.8f)), _r.Next(5, 10), 0.5f) is { } b2 && Room(b2, Between(145, 165), Between(78, 88)) is { } hall
                     && Corridor(Leave(hall, Between(0.7f, 1.6f)), _r.Next(3, 6), 0.5f) is { } b3 && Room(b3) is not null
                     && Corridor(Leave(hall, -Between(0.7f, 1.6f)), _r.Next(3, 6), 0.5f) is { } b4 && Room(b4) is not null
                     && DeadEnd(Leave(hall, Between(-0.3f, 0.3f)));
+
+            case CaveKind.Town:
+                return Town(entrance);
 
             case CaveKind.Ruin:
                 return Corridor(entrance, _r.Next(6, 12), 0.5f) is { } r1 && Room(r1, Between(185, 205), Between(92, 100)) is { } gallery
@@ -101,6 +107,64 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
                     && Corridor(Leave(s1, null), _r.Next(5, 11), 0.6f) is { } c3 && Room(c3) is { } s3
                     && DeadEnd(Leave(_r.Next(2) == 0 ? s2 : s3, null));
         }
+    }
+
+    bool Town(Tip entrance)
+    {
+        const float wide = TownPlan.HalfWidth, tall = TownPlan.SectionHeight, lane = 50, landing = 65;
+        float heading = entrance.Heading + Between(-0.24f, 0.24f);
+        var axis = Toward(heading);
+        float run = Between(210, 465);
+        var a = entrance.P + axis * (run + landing + wide);
+        var b = a + axis * TownPlan.Spine;
+        if (Vector2.Dot(a - _face, _forward) < wide + 65) return false;
+
+        float bottom = MathF.Max(MinFloor, entrance.Floor - run * 0.44f);
+        float floor = entrance.Floor;
+        float Roof(float distance)
+        {
+            // Allow for the sculpted relief, blended edges and the terrain cell around a sample.
+            float s = MathF.Sqrt(1 - 0.55f * 0.55f) * MathF.Max(0, distance - 52) / wide;
+            float cap = 1 + 17 / tall;
+            return s >= cap ? -1 : tall * (0.55f + MathF.Sqrt(cap * cap - s * s));
+        }
+
+        bool Lower(Vector2 p, float roof)
+        {
+            floor = MathF.Min(floor, height(p.X, p.Y) - roof - Cover);
+            return floor >= bottom;
+        }
+
+        if (!Lower(a, Roof(0)) || !Lower(b, Roof(0)) || !Lower((a + b) / 2, Roof(0))) return false;
+        const float step = WorldLayout.SampleSpacing;
+        float reach = (1 + 17 / tall) * wide / MathF.Sqrt(1 - 0.55f * 0.55f) + 52;
+        var min = Vector2.Min(a, b) - new Vector2(reach);
+        var max = Vector2.Max(a, b) + new Vector2(reach);
+        var hall = new Segment(a, b, 0, 0, wide, wide, tall, tall);
+        for (float z = MathF.Floor(min.Y / step) * step; z <= max.Y; z += step)
+            for (float x = MathF.Floor(min.X / step) * step; x <= max.X; x += step)
+            {
+                var p = new Vector2(x, z);
+                float roof = Roof(Distance(hall, p));
+                if (roof >= 0 && !Lower(p, roof)) return false;
+            }
+
+        floor = WorldLayout.RawToHeight(WorldLayout.HeightToRaw(floor - 1));
+        if (floor < bottom) return false;
+        int steps = (int)MathF.Ceiling(run / CorridorStep);
+        var from = entrance;
+        for (int i = 1; i <= steps; i++)
+        {
+            float t = (float)i / steps;
+            var to = new Tip(entrance.P + axis * (run * t), entrance.Floor + (floor - entrance.Floor) * t, lane, 40, heading);
+            if (!Covered(to.P, to.Floor, to.Width, to.Height)) return false;
+            _segments.Add(Connect(from, to));
+            from = to;
+        }
+        var end = new Tip(from.P + axis * (landing + 80), floor, lane, 40, heading);
+        _segments.Add(Connect(from, end));
+        _segments.Add(hall with { FloorA = floor, FloorB = floor });
+        return true;
     }
 
     bool DeadEnd(Tip from) => Corridor(from, _r.Next(2, 4), 0.7f, closes: true) is not null;

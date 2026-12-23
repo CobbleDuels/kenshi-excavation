@@ -222,6 +222,12 @@ static class CaveLife
         bool animal = c.Animal;
         c.Groups.Clear();
         (c.Who, c.Animal, c.ClearedAt, c.EmptyChecks, c.ClearedFaction) = ("", false, world.GameHours, 0, faction);
+        if (wasTown)
+        {
+            DigWork.RemoveFurniture(world, Residents.FurnitureIn(world, c).OrderByDescending(site => site.Parent is not null));
+            c.Furniture.Clear();
+            c.Furnished = false;
+        }
         if (faction < 0) return;
         c.Known[faction] = "";
         if (wasTown)

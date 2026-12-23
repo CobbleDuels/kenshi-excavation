@@ -50,15 +50,19 @@ static class Decorations
         MouthRoots();
         Surroundings();
         if (c.Kind == CaveKind.Ruin) Debris();
-        Growth();
-        if (mood.Wet > 0.3f) Puddles();
-        if (Springs.Of(c, mood) is { } spring && !dug(spring.Foot + new Vector3(0, 8, 0), spring.Reach)) Pool(spring);
+        if (c.TownHall is null)
+        {
+            Growth();
+            if (mood.Wet > 0.3f) Puddles();
+            if (Springs.Of(c, mood) is { } spring && !dug(spring.Foot + new Vector3(0, 8, 0), spring.Reach)) Pool(spring);
+        }
         Residents();
         Threshold();
         return [.. parts.Where(p => !p.Value.Empty).Select(p => new Part(p.Value, p.Key.Item1, p.Key.Item2))];
 
         void Corridors()
         {
+            if (c.TownHall is not null) return;
             foreach (var t in c.Segments)
             {
                 var ab = t.B - t.A;
@@ -77,6 +81,7 @@ static class Decorations
 
         void Rooms()
         {
+            if (c.TownHall is not null) return;
             foreach (var (room, radius) in c.Rooms.Zip(c.Radii))
             {
                 var center = new Vector2(room.X, room.Z);

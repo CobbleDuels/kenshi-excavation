@@ -48,6 +48,9 @@ public sealed class Cave : ICavity
     /// Game hour when it was cleared, and how many times the next residents have been picked.
     public double ClearedAt = -1;
     internal bool IsTown => Kind == CaveKind.Town && ClearedAt < 0;
+    internal Segment? TownHall => Kind == CaveKind.Town && Segments[^1].WidthA == TownPlan.HalfWidth ? Segments[^1] : null;
+    internal TownPlan? Town;
+    internal long ShopWaitUntil;
     public int Waves;
     public bool Furnished; // already has the residents' furniture
     public bool Accessible; // already checked that people can get in
@@ -147,7 +150,13 @@ public sealed class Cave : ICavity
             height += w * (s.HeightA + (s.HeightB - s.HeightA) * spot[i]);
         }
         float wrinkles = 4.5f * MathF.Sin(x * 0.071f + _phase) * MathF.Sin(z * 0.083f + _phase * 1.7f) + 2.5f * MathF.Sin(x * 0.17f + z * 0.13f + _phase);
-        return (largest + Blend * MathF.Log(sum) + wrinkles, floor / weights + 1.3f * MathF.Sin(x * 0.083f + _phase) * MathF.Sin(z * 0.091f - _phase), width / weights, height / weights);
+        float ground = floor / weights + 1.3f * MathF.Sin(x * 0.083f + _phase) * MathF.Sin(z * 0.091f - _phase);
+        if (TownHall is { } hall)
+        {
+            float level = Math.Clamp((d[^1] - 20) / 50, 0, 1);
+            ground += (hall.FloorA - ground) * level * level * (3 - 2 * level);
+        }
+        return (largest + Blend * MathF.Log(sum) + wrinkles, ground, width / weights, height / weights);
     }
 
     public float Inward(float x, float z) => Vector2.Dot(new Vector2(x, z) - Mouth, Forward);
@@ -285,9 +294,10 @@ public sealed class Cave : ICavity
 
     Mesh Surface(bool closed)
     {
-        int nx = (int)((_max.X - _min.X) / Cell) + 2, nz = (int)((_max.Y - _min.Y) / Cell) + 2;
-        int ny = (int)((Heights.Max - Heights.Min + 2 * Cell) / Cell) + 2;
-        var sculpture = new Sculpture(new(_min.X, Heights.Min - Cell, _min.Y), nx, ny, nz, Cell);
+        float cell = TownHall is null ? Cell : 12;
+        int nx = (int)((_max.X - _min.X) / cell) + 2, nz = (int)((_max.Y - _min.Y) / cell) + 2;
+        int ny = (int)((Heights.Max - Heights.Min + 2 * cell) / cell) + 2;
+        var sculpture = new Sculpture(new(_min.X, Heights.Min - cell, _min.Y), nx, ny, nz, cell);
         for (int k = 0; k < nz; k++)
             for (int i = 0; i < nx; i++)
             {
@@ -296,7 +306,7 @@ public sealed class Cave : ICavity
                 float open = closed ? OpenSkyDepth(p.X, p.Z) : float.MaxValue;
                 for (int j = 0; j < ny; j++)
                 {
-                    float y = p.Y + j * Cell;
+                    float y = p.Y + j * cell;
                     sculpture.Field[sculpture.I(i, j, k)] = MathF.Min(MathF.Min(Section(c, p.X, y, p.Z), y - c.Floor), open);
                 }
             }

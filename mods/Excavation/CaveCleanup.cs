@@ -96,7 +96,7 @@ public sealed partial class DigWork
         Notice(world, faction, "Natural caves closed. Your digs stay. Save this world before disabling Excavation.");
     }
 
-    static void RemoveFurniture(World world, IEnumerable<BuildSite> sites)
+    internal static void RemoveFurniture(World world, IEnumerable<BuildSite> sites)
     {
         var construction = world.SystemOf<ConstructionSystem>();
         foreach (var site in sites)

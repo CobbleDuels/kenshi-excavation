@@ -1,6 +1,7 @@
 using System.Numerics;
 using Meitou.Data.Fcs;
 using Meitou.Data.Gameplay;
+using Meitou.Data.Gameplay.Construction;
 using Meitou.Simulation;
 using Meitou.Simulation.Ai;
 using Meitou.Data.Gameplay.Ai;
@@ -187,51 +188,89 @@ static class Residents
 
         bool SettleTown()
         {
-            var hall = Planned(rooms[largest]);
-            var side = new Vector2(-cave.Forward.Y, cave.Forward.X);
-            if (r.Next(2) == 0) side = -side;
-            // Keep the doorway and the middle of the hall free to walk through.
-            var counter = hall + side * 58;
-            var shopkeeper = counter + side * 30;
-            // This one trades wherever it stands; most shopkeepers only do inside a building of theirs. Its squad has the stock.
-            if (!MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, shopkeeper, 4)
-                && !MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false)) return false;
-
-            var post = cave.Mouth + cave.Forward * (cave.Setback + 42) + side * 18;
-            int guards = r.Next(2, 4); // they fight for the town; everyone else in it only defends themselves
-            if (!MoveIn(new(TownGuards, TownFaction), 0, guards, AttackEnemies, false, post, 8))
-                MoveIn(new(TownGuards, TownFaction), 0, guards, AttackEnemies, false);
-            MoveIn(new(TownRecruits, TownFaction), largest, 2, TownIdle, false, hall - side * 60, 10);
-
-            Build(Counter, counter, MathF.Atan2(side.X, side.Y));
-            var lamps = post - cave.Forward * 28;
-            Build(Torch, lamps, 0);
-            Build(Torch, lamps - side * 36, 0);
-            for (int i = 0; i < rooms.Length; i++)
+            if ((cave.Town ??= TownPlan.Fit(cave)) is not { } town) return false;
+            int owner = data.FactionIndex(TownFaction);
+            var shop = town.Lots[0];
+            if (cave.Furniture.Count == 0)
             {
-                var center = Planned(rooms[i]);
-                float radius = radii[i], a = r.NextSingle() * MathF.Tau;
-                if (i > 0 && i != largest) MoveIn(new(TownFolk, TownFaction), i, 3, TownIdle, false);
-                int lights = i == largest ? 8 : 6;
-                for (int j = 0; j < lights; j++)
-                    Build(j % 2 == 0 ? Campfire : LargeTorch, center + Toward(a + j * MathF.Tau / lights) * radius * 0.74f, a);
-                if (i == largest)
+                var plans = town.Lots.Select(lot => digs.Data(lot.Record)).ToArray();
+                if (plans.Any(plan => plan is null)) return false;
+                for (int i = 0; i < town.Lots.Length; i++)
                 {
-                    Build(Table, hall - side * 42 + cave.Forward * 32, a);
-                    Build(Barrels, counter + cave.Forward * 34, a);
-                    continue;
+                    var lot = town.Lots[i];
+                    BuildSite(plans[i]!, new(lot.Record, lot.Position, lot.Rotation));
                 }
-                Build(Table, center + Toward(a + 0.6f) * radius * 0.5f, a);
-                Build(Barrels, center + Toward(a + 2.6f) * radius * 0.68f, a);
-                if (i == 0) continue;
-                Build(LargeTent, center + Toward(a + 4.6f) * radius * 0.52f, a);
-                Build(Bed, center + Toward(a + 3.6f) * radius * 0.52f, a);
-                Build(Bed, center + Toward(a + 5.6f) * radius * 0.52f, a);
+                return false;
             }
+
+            string shopId = cave.Furniture[0];
+            if (cave.ShopWaitUntil == 0) cave.ShopWaitUntil = world.Tick + (long)MathF.Ceiling(8 / world.TickSeconds);
+            if (world.Tick < cave.ShopWaitUntil && !NavigationSync.BuildingReady(shopId, shop.Position)) return false;
+            var front = shop.Front + shop.Facing * 33;
+            var outside = front + town.Axis * 42;
+            var counter = outside;
+            var keeper = counter + town.Axis * 19;
+            string? parent = null;
+            float counterHeight = cave.FloorAt(counter.X, counter.Y);
+            var walk = world.Walkability;
+            var inside = shop.Inward(48);
+            foreach (float offset in new[] { 25f, -25f, 40f, -40f })
+            {
+                var desk = inside + town.Axis * offset;
+                var behind = desk - shop.Facing * 19;
+                if (WalkableSpots.GroundLevel(walk, behind) is not { } y || MathF.Abs(y - shop.Position.Y) > 15
+                    || walk.FloorNear(desk.X, desk.Y, y, 5) is not { } step
+                    || !InShop(behind, y) || !InShop(desk + town.Axis * 18, y) || !InShop(desk - town.Axis * 18, y)) continue;
+                (parent, counter, keeper, counterHeight) = (shopId, desk, behind, step.Y);
+                break;
+            }
+            if (!MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, keeper, 0))
+            {
+                if (!MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, outside + town.Axis * 25, 5)
+                    && !MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, front + town.Axis * 19, 4)) return false;
+                (parent, counter, counterHeight) = (null, outside, cave.FloorAt(outside.X, outside.Y));
+            }
+            Build(Counter, counter, MathF.Atan2(shop.Facing.X, shop.Facing.Y), counterHeight, parent);
+
+            var post = cave.Mouth + cave.Forward * (cave.Setback + 42);
+            var side = new Vector2(-cave.Forward.Y, cave.Forward.X);
+            if (!MoveIn(new(TownGuards, TownFaction), largest, r.Next(2, 4), AttackEnemies, false, post + side * 19, 8))
+                MoveIn(new(TownGuards, TownFaction), largest, 2, AttackEnemies, false, post, 10);
+            Build(Torch, post - cave.Forward * 22 + side * 22);
+            Build(Torch, post - cave.Forward * 22 - side * 22);
+
+            var market = shop.Front - town.Axis * 74 + shop.Facing * 32;
+            MoveIn(new(TownRecruits, TownFaction), largest, 2, TownIdle, false, market - shop.Facing * 24, 8);
+            Build(Table, market, MathF.Atan2(town.Side.X, town.Side.Y));
+            Build(Barrels, market - town.Axis * 28, MathF.Atan2(town.Side.X, town.Side.Y));
+            Build(Table, market + shop.Facing * 9 - town.Axis * 56, MathF.Atan2(town.Side.X, town.Side.Y));
+            MoveIn(new(TownFolk, TownFaction), largest, 2, TownIdle, false, town.At(48, -48), 8);
+            foreach (var lot in town.Lots)
+            {
+                Build(LargeTorch, lot.Front + lot.Facing * 11 + town.Axis * 26);
+                if (lot != shop) MoveIn(new(TownFolk, TownFaction), largest, 2, TownIdle, false, lot.Front + lot.Facing * 25 - town.Axis * 16, 8);
+            }
+            for (int i = -4; i <= 4; i++)
+                Build(LargeTorch, town.At(i * 105, (i % 2 == 0 ? 1 : -1) * 45));
+            for (float along = Vector2.Dot(post - town.Center, town.Axis) + 90; along < -470; along += 105)
+                Build(LargeTorch, town.At(along, 21));
             cave.Furnished = true;
             return true;
 
-            void Build(string piece, Vector2 spot, float spin) => Assemble(piece, TownFaction, spot, spin, 16);
+            bool InShop(Vector2 p, float y) => walk.InteriorNear(new(p.X, y, p.Y), 5) == shopId;
+
+            void Build(string piece, Vector2 spot, float spin = 0, float? y = null, string? insideOf = null)
+            {
+                if (cave.Clearance(spot.X, spot.Y) < 18 || digs.Data(piece) is not { } plan) return;
+                var at = new Vector3(spot.X, y ?? cave.FloorAt(spot.X, spot.Y), spot.Y);
+                BuildSite(plan, new(piece, at, Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin), Parent: insideOf));
+            }
+
+            void BuildSite(BuildingBuildData plan, PlannedBuilding place)
+            {
+                var site = digs.NewSite(world, place, plan, true, owner, assignTown: false, townBuilt: true);
+                cave.Furniture.Add(site.Id);
+            }
         }
 
         // Ancient robots don't come back; otherwise the size of the cave favors whoever fits it, and always people or animals of this region.
