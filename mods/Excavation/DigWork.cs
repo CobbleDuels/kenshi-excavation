@@ -22,7 +22,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 11; // of what goes into the save
+    const int Format = 12; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
     const int MaxOrdersPerTick = 16; // dig plans and wall orders, each
     internal const string CavePrefix = "cave-"; // ids of the natural caves
@@ -705,6 +705,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             h.Add((int)c.Kind);
             h.Add(c.IsTown ? 1 : 0);
             h.Add(c.Owner);
+            h.Add(c.Gated ? 1 : 0);
             h.Add(c.ClearedFaction);
             h.Add(c.Waves);
             h.Add(c.LootWave ?? -1);

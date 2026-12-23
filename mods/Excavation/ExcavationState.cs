@@ -62,7 +62,7 @@ readonly record struct DigProgress(float Volume, float Done, float Pace, int Peo
 sealed record DigActivity(IReadOnlyDictionary<string, DigProgress> Progress, IReadOnlyDictionary<CharacterId, DigSound.Worker> Workers,
     IReadOnlyDictionary<int, string> Residents, int[] Diggers);
 
-sealed record CaveKnowledge(string Id, int Owner, IReadOnlyDictionary<int, string> Known);
+sealed record CaveKnowledge(string Id, int Owner, bool Gated, IReadOnlyDictionary<int, string> Known);
 sealed record DigOptions(float Speed, float Hunger, float Wear, float Retake, float Sound, float Stone, bool Breaching, CaveKnowledge[] Survey);
 
 public sealed partial class DigWork
@@ -112,9 +112,9 @@ public sealed partial class DigWork
         bool breaching = settings.Breaching && world.Settings.Server is not null;
         if (_options is not { } old || old.Speed != settings.Speed || old.Hunger != settings.Hunger || old.Wear != settings.Wear
             || old.Retake != settings.Retake || old.Sound != settings.Sound || old.Stone != settings.Stone || old.Breaching != breaching || old.Survey.Length != Caves.Length
-            || Caves.Where((c, i) => c.Id != old.Survey[i].Id || c.Owner != old.Survey[i].Owner || !c.Known.SequenceEqual(old.Survey[i].Known)).Any())
+            || Caves.Where((c, i) => c.Id != old.Survey[i].Id || c.Owner != old.Survey[i].Owner || c.Gated != old.Survey[i].Gated || !c.Known.SequenceEqual(old.Survey[i].Known)).Any())
             _options = new(settings.Speed, settings.Hunger, settings.Wear, settings.Retake, settings.Sound, settings.Stone, breaching,
-                [.. Caves.Select(c => new CaveKnowledge(c.Id, c.Owner, new SortedDictionary<int, string>(c.Known)))]);
+                [.. Caves.Select(c => new CaveKnowledge(c.Id, c.Owner, c.Gated, new SortedDictionary<int, string>(c.Known)))]);
         return _options;
     }
 }

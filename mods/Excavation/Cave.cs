@@ -1,6 +1,8 @@
 using System.Numerics;
 using Meitou.Data.World;
 using Meitou.Simulation;
+using Meitou.Simulation.Construction;
+using Meitou.Simulation.Locks;
 
 namespace Excavation;
 
@@ -39,6 +41,7 @@ public sealed class Cave : ICavity
     /// What each faction knows: absent until found; "?" outside; empty if deserted; otherwise the last residents seen.
     internal readonly SortedDictionary<int, string> Known = [];
     internal int Owner = -1, ClearedFaction = -1; // the player faction that holds it, and the one that last cleared it
+    internal bool Gated; // the owner has a gate standing at the mouth: a base, and not just a camp
     string? _oldKnown;
     bool _oldCleared, _oldBuilt;
 
@@ -422,6 +425,7 @@ public sealed class Cave : ICavity
         w.Write(Furniture.Count);
         foreach (string site in Furniture) w.Write(site);
         w.Write(LootWave ?? -1);
+        w.Write(Gated);
     }
 
     public static Cave Read(BinaryReader r, int version)
@@ -458,6 +462,7 @@ public sealed class Cave : ICavity
             int wave = r.ReadInt32();
             if (wave >= 0) cave.LootWave = wave;
         }
+        cave.Gated = version >= 12 && r.ReadBoolean();
         return cave;
 
         Vector2 V() => new(r.ReadSingle(), r.ReadSingle());
@@ -475,6 +480,19 @@ public sealed class Cave : ICavity
     /// Standing on the cave floor, give or take a step.
     internal bool Holds(Vector3 p) => InPlan(p.X, p.Z) && MathF.Abs(p.Y - FloorAt(p.X, p.Z)) < 25;
 
+    /// Is it a gate across the mouth? Its origin is at one end of it, so it may be well to the side.
+    bool Across(BuildSite site) => Vector2.Distance(new(site.Position.X, site.Position.Z), Wall.Point) < 180 && Halls.BuildData(site.Record) is { IsWallGate: true } && Halls.Measure(site.Record) is { } size
+        && Fused.InPlan(size.Place(site.Position, site.Rotation), Wall.Point + Forward * 12);
+
+    IEnumerable<BuildSite> Gates(World world) => Owner < 0 ? [] : world.Buildings.All.Where(site => site.Owner == Owner && !site.TownBuilt && !site.Stowed && site.Carried is null
+        && site.Complete && !site.Destroyed && Across(site));
+
+    /// true when that changed.
+    internal bool LookForGate(World world) => Gated != (Gated = Gates(world).Any());
+
+    /// Locked and whole: animals give up, people have to break it down.
+    internal bool Barred(World world) => Gated && Gates(world).Any(site => world.Fixtures.IsShut(site.Id));
+
     /// The cave belongs to the first faction of players that builds in it, for as long as something of theirs stands there.
     internal void Claim(World world)
     {
@@ -483,7 +501,7 @@ public sealed class Cave : ICavity
         foreach (var site in world.Buildings.All)
         {
             var p = site.Position;
-            if (site.TownBuilt || site.Stowed || site.Carried is not null || !Holds(p)
+            if (site.TownBuilt || site.Stowed || site.Carried is not null || !Holds(p) && !Across(site)
                 || world.Players.Of(site.Owner) is null) continue;
             if (site.Owner == Owner) return;
             if (heir < 0) heir = site.Owner;

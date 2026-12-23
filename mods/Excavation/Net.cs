@@ -180,7 +180,7 @@ static class Net
         w.Write((ushort)value.Survey.Length);
         foreach (var cave in value.Survey)
         {
-            w.Write(cave.Id); w.Write(cave.Owner);
+            w.Write(cave.Id); w.Write(cave.Owner); w.Write(cave.Gated);
             w.Write((ushort)cave.Known.Count);
             foreach (var (faction, known) in cave.Known) { w.Write(faction); w.Write(known); }
         }
@@ -193,9 +193,10 @@ static class Net
         {
             string id = r.ReadString();
             int owner = r.ReadInt32();
+            bool gated = r.ReadBoolean();
             var known = new Dictionary<int, string>();
             for (int n = Count(r, MaxFactions); n > 0; n--) known.Add(r.ReadInt32(), r.ReadString());
-            survey[i] = new(id, owner, known);
+            survey[i] = new(id, owner, gated, known);
         }
         return new(speed, hunger, wear, retake, sound, stone, breaching, survey);
     });

@@ -88,7 +88,8 @@ static class Residents
     readonly record struct Crew(string Model, string Faction, int Weight = 1);
 
     /// Who comes to take an empty cave. FromOutside: appears there and walks in; without it they are already inside. Owner: the player faction that holds it, or -1.
-    public readonly record struct Wave(Vector2? FromOutside, int Owner);
+    /// Barred: a locked gate at the mouth, which turns animals away.
+    public readonly record struct Wave(Vector2? FromOutside, int Owner, bool Barred = false);
 
     /// What to call a group: the faction, or the name of the animal.
     public static (string Name, bool Animal) Name(PopulationData data, string model, int faction)
@@ -257,10 +258,11 @@ static class Residents
             var (animal, majors) = cave.Kind switch { CaveKind.Den => (60, 8), CaveKind.Empty or CaveKind.Town => (50, 10), CaveKind.Hideout => (30, 15), CaveKind.Ruin => (35, 25), _ => (20, 50) };
             int random = r.Next(100);
             Crew none = default;
+            if (incoming.Barred && random < animal) return;
             var crew = random < animal && beasts.Count > 0 ? Pick(beasts, t => t.Weight, none) : PickKind(random >= 100 - majors, none);
             if (crew.Model is null)
             {
-                if (beasts.Count == 0) return;
+                if (beasts.Count == 0 || incoming.Barred) return;
                 crew = Pick(beasts, t => t.Weight, none);
             }
             bool beast = beasts.Contains(crew), large = cave.Kind == CaveKind.Base;

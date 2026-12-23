@@ -20,7 +20,13 @@ static class CaveLife
     public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify)
     {
         if (world.Tick % 40 != c.Seed % 40) return;
-        if (world.Tick % 400 < 40) c.Claim(world);
+        if (world.Tick % 400 < 40)
+        {
+            int before = c.Owner;
+            c.Claim(world);
+            if (c.LookForGate(world) && (c.Owner >= 0 ? c.Owner : before) is >= 0 and var owner)
+                notify(owner, c.Gated ? "A gate at the mouth: this cave is your base now. Lock it and animals stay out" : "Your cave has no gate left at the mouth");
+        }
         var factions = Players(world);
         var people = factions.Values.SelectMany(p => p).ToList();
         var close = factions.Where(f => f.Value.Exists(p => Distance(p, c.Mouth) < Nearby || Inside(c, p))).Select(f => f.Key).ToArray();
@@ -107,7 +113,7 @@ static class CaveLife
             return;
         }
         Vector2? fromOutside = claimed || near || inside ? PointOutside(world, c, people, r) : null;
-        if ((claimed || near || inside) && fromOutside is null || !Residents.Settle(world, c, mod, new(fromOutside, c.Owner))) return;
+        if ((claimed || near || inside) && fromOutside is null || !Residents.Settle(world, c, mod, new(fromOutside, c.Owner, c.Barred(world)))) return;
         (c.ClearedAt, c.Waves, c.EmptyChecks) = (world.GameHours, c.Waves + 1, 0);
         if (c.Groups.Count == 0) return;
         bool forIron = iron && Platoon(world, c.Groups[^1], mod) is { } arrived && ore!.Coveting(c.Id).ContainsKey(data.FactionId(arrived.Faction) ?? "");
@@ -291,7 +297,7 @@ sealed class CaveMap : IUiExtension
                 yield return new(c.Mouth, "SmallPlace", Green, known, known, 0, 0.8f);
                 continue;
             }
-            var (group, color, row) = survey.Owner == faction ? ("Outpost", Green, "Yours") : known switch
+            var (group, color, row) = survey.Owner == faction ? ("Outpost", Green, survey.Gated ? "Your base" : "Yours") : known switch
             {
                 "" => ("SmallPlace", Grey, "Empty"), "?" => ("SmallPlace", Yellow, "Unexplored"), _ => ("Nest", Red, known),
             };

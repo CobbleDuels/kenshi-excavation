@@ -49,6 +49,7 @@ sealed class Fused
         return least;
     }
 
+    internal static bool InPlan(Vector2[] hull, Vector2 p) => hull.Length > 2 && Depth(hull, p) > 0;
     internal bool InPlan(float x, float z, float margin = 0) => Depth(x, z) > -margin;
     internal bool Holds(Vector3 p) => p.Y > Floor - 2 && p.Y < Top && InPlan(p.X, p.Z, -Skin);
 
@@ -171,7 +172,7 @@ sealed class Fused
     /// The one at this place, counting the building in hand.
     internal static Fused? At(float x, float z, float margin = 0)
     {
-        if (Opening is { } hand && hand.InPlan(x, z, 40)) return hand; // the game also looks at the ground around it
+        if (Opening is { } hand && hand.InPlan(x, z, 90)) return hand; // the game also looks at the ground at the corners around it
         foreach (var f in _standing)
             if (f.InPlan(x, z, margin)) return f;
         return null;
