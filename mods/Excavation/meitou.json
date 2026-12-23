@@ -8,7 +8,7 @@
   "lighting": {
     "file": "underground.glsl",
     "params": {
-      "level": 0.12, "mouthX": 0, "mouthZ": 0,
+      "level": 0.55, "mouthX": 0, "mouthZ": 0,
       "x0": 0, "z0": 0, "r0": 0, "t0": 0,
       "x1": 0, "z1": 0, "r1": 0, "t1": 0,
       "x2": 0, "z2": 0, "r2": 0, "t2": 0,
