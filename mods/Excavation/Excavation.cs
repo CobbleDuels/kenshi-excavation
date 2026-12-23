@@ -32,6 +32,15 @@ public sealed class DigSettings
     [Setting("Days until a cave changes hands", Hint = "How long a cleared cave usually stays empty before people or animals of the region move in. Rivals take longer to fight over an occupied one. 0: caves never change.", Min = 0, Max = 30, Step = 0.5)]
     public float Retake { get; set; } = 3;
 
+    [Setting("Days between rumours of towns", Hint = "How often travelers and people in bars tell a faction of an underground town it has not found. 0: never.", Min = 0, Max = 15, Step = 0.05)]
+    public float Rumours { get; set; } = 1.5f;
+
+    [Setting("Thieves in underground towns", Hint = "How often residents go for a purse or a bag, most of all in dangerous towns. 0: never.", Min = 0, Max = 30, Step = 0.5)]
+    public float Thieves { get; set; } = 1;
+
+    [Setting("Days between guides to towns", Hint = "How often somebody born in an underground town offers to lead you there. 0: never.", Min = 0, Max = 30, Step = 0.05)]
+    public float Guides { get; set; } = 5;
+
     [Setting("Breaching", Hint = "Allow tunnels into an enemy clan at war while its players are online.")]
     public bool Breaching { get; set; } = true;
 }
@@ -73,12 +82,16 @@ public sealed class Excavation : IMod, IModDataPhase
         var anchor = SystemAnchor.AfterPart(StandardParts.Combat);
         Net.Install(c);
         Halls.Prepare(c);
+        c.AddSystem("town-places", _ => new TownPlaces(c.Terrain), anchor);
         c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain, job), anchor);
         c.AddSystem("guests", _ => new CaveGuests(c.Id), anchor);
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
         c.AddSystem("breaches", _ => new BreachSource(), anchor);
         Ore.Install(c);
+        Rumours.Install(c, _settings);
+        TownGuides.Install(c, _settings);
+        c.AddSystem("town-thieves", _ => new Thieves(c.Id, _settings), anchor);
         DigMode.Install(c);
         Guide.Install(c);
         Pickaxe.Install(c);
@@ -353,11 +366,8 @@ public sealed class Excavation : IMod, IModDataPhase
 
     #endregion
 
-    internal const int CavesPerTown = 12;
-
-    /// A rare town where there is room for one. Otherwise keep the original mix of natural caves.
-    internal static CaveKind PickKind(int seed, bool town = false) => town && new Random(unchecked(seed * 31 + 7639)).Next(3) == 0
-        ? CaveKind.Town : new Random(seed * 13 + 5).Next(10) switch
+    /// The mix of natural caves. Towns are settled apart, with the world.
+    internal static CaveKind PickKind(int seed) => new Random(seed * 13 + 5).Next(10) switch
     {
         < 3 => CaveKind.Den, < 6 => CaveKind.Empty, < 8 => CaveKind.Hideout, 8 => CaveKind.Base, _ => CaveKind.Ruin,
     };

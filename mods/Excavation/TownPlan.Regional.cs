@@ -125,7 +125,7 @@ sealed partial record TownPlan
             dice.Shuffle(sideUses);
             byte[] uses = [0, 1, .. (rooms.Length > 2 ? new byte[] { 2 } : []), .. sideUses.Take(Math.Max(0, rooms.Length - 3))];
             var identity = new TownIdentity(size, region.Id, region.Ambience, region.Faction, region.Market,
-                style, $"{region.Name} {namesOf[dice.Next(namesOf.Length)]} {names[dice.Next(names.Length)]}", guard,
+                style, TownPlaces.IsPlaced(cave.Seed) ? TownPlaces.NameOf(cave.Seed) : $"{region.Name} {namesOf[dice.Next(namesOf.Length)]} {names[dice.Next(names.Length)]}", guard,
                 [.. posts], uses, region.Raiders, region.Animals, wanted);
             var plan = RegionalPlan(cave, identity, [.. lots], []);
             var lamps = new List<Vector2>();

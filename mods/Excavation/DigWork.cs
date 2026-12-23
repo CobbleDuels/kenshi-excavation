@@ -21,7 +21,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 16; // of what goes into the save
+    internal const int Format = 16; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
     const int MaxOrdersPerTick = 16; // dig plans and wall orders, each
     internal const string CavePrefix = "cave-"; // ids of the natural caves
@@ -285,7 +285,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     {
         bool Near(Vector3 p) => Vector2.Distance(new(p.X, p.Z), new(c.Origin.X, c.Origin.Z)) < c.Reach + clearance;
         bool IsPlayers(Meitou.Simulation.Construction.BuildSite b) => !b.TownBuilt || !Array.Exists(Caves, o => o == c); // the residents' furniture does not count
-        if (world.Buildings.All.Any(b => IsPlayers(b) && Near(b.Position)) || Caves.Any(o => o != c && Vector3.Distance(o.Origin, c.Origin) < o.Reach + c.Reach + 100)) return true;
+        if (world.Buildings.All.Any(b => IsPlayers(b) && Near(b.Position)) || Settled(world).Any(o => o != c && Vector3.Distance(o.Origin, c.Origin) < o.Reach + c.Reach + 100)) return true;
         for (int s = 0; s < world.Characters.HighWater; s++)
             if (world.Characters.Next[s].Alive && world.Characters.Cold(s) is { IsPlayer: true } && Near(world.Characters.Next[s].Position)) return true;
         return false;
@@ -425,7 +425,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             _cleaning = null;
             Clean(world, faction);
         }
-        if (!_cavesDisabled && _data is { } data && _scatterer.Find(world, data, _cells, _redone, Caves) is { } cell)
+        if (!_cavesDisabled && _data is { } data && _scatterer.Find(world, data, _cells, _redone, Settled(world), WaitsForTown) is { } cell)
         {
             _cells.Add(cell.Cell);
             if (cell.Cave is { } fresh && !Occupied(world, fresh) && world.Terrain.Patches.Count < WorldTerrain.MaxPatches

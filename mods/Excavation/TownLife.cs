@@ -89,13 +89,14 @@ static class TownLife
         int faction = data.FactionIndex(identity?.Faction ?? Residents.TownFaction);
         if (faction < 0 || data.IsPlayerFaction(world, faction)) return;
 
+        string name = identity?.Name ?? TownPlaces.NameOf(cave.Seed);
         foreach (var p in nearby)
         {
             if (!cave.Holds(p.At) && FlatDistance(p.At, cave.Mouth) >= 450) continue;
             if (!cave.IsTown) cave.Known[p.Faction] = "";
-            else if (cave.Known.TryAdd(p.Faction, identity?.Name ?? CaveLife.TownName))
-                notice(p.Faction, identity is null ? "Found an underground town. It is marked on the map"
-                    : $"Found {identity.Name}. It is marked on the map");
+            else if (cave.Known.TryAdd(p.Faction, name))
+                notice(p.Faction, TownPlaces.IsPlaced(cave.Seed) ? $"Found {name}, an underground town. It is marked on the map{(TownCharacter.Hint(cave.Seed) is { Length: > 0 } hint ? "." + hint : "")}"
+                    : "Found an underground town. It is marked on the map");
         }
         if (!cave.Accessible || cave.Chambered && !Halls.TownAssets.IsCompletedSuccessfully || (cave.Town ??= TownPlan.Fit(cave)) is not { } town) return;
         if (!cave.IsTown)
@@ -195,9 +196,11 @@ static class TownLife
         var gate = cave.Mouth + cave.Forward * (cave.Setback + 42);
         if (town.Identity is { } identity)
         {
-            yield return new(Gate, identity.Guard, Role.Guard, 1 + identity.Scale, gate);
+            int firstShop = Array.FindIndex(identity.Posts, p => p.Use == TownUse.Shop);
+            int strict = TownCharacter.Guards(cave.Seed) - 2;
+            yield return new(Gate, identity.Guard, Role.Guard, 1 + identity.Scale + strict, gate);
             if (identity.Size != TownSize.Hamlet)
-                yield return new(Patrol, identity.Guard, Role.Patrol, 1 + identity.Scale, town.At(45, 0));
+                yield return new(Patrol, identity.Guard, Role.Patrol, 1 + identity.Scale + strict, town.At(45, 0));
             for (int i = 0; i < identity.Posts.Length; i++)
             {
                 var post = identity.Posts[i];
@@ -214,7 +217,7 @@ static class TownLife
                     }
                     bool bar = post.Use == TownUse.Bar;
                     UpdateShopDoor(world, cave.Furniture[i], faction, bar);
-                    yield return new(bar ? "bar" : $"shop-{i}", post.Template, Role.Vendor, 1,
+                    yield return new(bar ? "bar" : $"shop-{i}", i == firstShop ? TownCharacter.Supplies(cave.Seed, post.Template) : post.Template, Role.Vendor, 1,
                         Map(counter.Position) - lot.Facing * KeeperDepth, i);
                 }
                 else
@@ -225,9 +228,9 @@ static class TownLife
             }
             yield break;
         }
-        yield return new(Gate, Residents.TownGuards, Role.Guard, 2, gate);
-        yield return new(Patrol, Residents.TownGuards, Role.Patrol, 2, town.At(45, 0));
-        foreach (var (name, template, lot) in new[] { ("equipment", Residents.TownShop, 1), ("supplies", Supplies, 2), ("bar", Bar, 0) })
+        yield return new(Gate, Residents.TownGuards, Role.Guard, TownCharacter.Guards(cave.Seed), gate);
+        yield return new(Patrol, Residents.TownGuards, Role.Patrol, TownCharacter.Guards(cave.Seed), town.At(45, 0));
+        foreach (var (name, template, lot) in new[] { ("equipment", Residents.TownShop, 1), ("supplies", TownCharacter.Supplies(cave.Seed, Supplies), 2), ("bar", Bar, 0) })
         {
             if (!cave.IndoorTown)
                 yield return new(name, template, Role.Vendor, 1, CounterAt(town, lot) + town.Axis * 19, lot);
@@ -379,7 +382,7 @@ static class TownLife
             cave.TownPatrolLeg = (cave.TownPatrolLeg + 1) % circuit.Length;
         foreach (var (id, cold, at) in Members(world, platoon))
         {
-            if (post.Role is Role.Guard or Role.Patrol && Defend(world, cave, id, cold, at)) continue;
+            if (post.Role is Role.Guard or Role.Patrol && (Thieves.Punish(world, cave, id, cold, at) || Defend(world, cave, id, cold, at))) continue;
             if (!CanWalk(cold) || cold.Running?.Row == TaskType.MoveCusOrdered) continue;
 
             int hour = (int)(world.GameHours * 4);

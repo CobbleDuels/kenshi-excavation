@@ -24,7 +24,7 @@ sealed class Scatterer(ModTerrain terrain)
     }
 
     /// A place being tried: first the ways up to it, one per tick, then the layouts. It sees the terrain as it was when the try began.
-    sealed class Candidate(Vector2 outside, Vector2 forward, CaveGround ground, Generator generator)
+    internal sealed class Candidate(Vector2 outside, Vector2 forward, CaveGround ground, Generator generator)
     {
         int _side = -2;
         bool _reachable, _begun;
@@ -65,16 +65,15 @@ sealed class Scatterer(ModTerrain terrain)
 
     /// A square just settled, with its cave or with none. An unfinished search starts over after loading, with the same dice.
     internal (int Cell, Cave? Cave)? Find(World world, PopulationData data, IReadOnlySet<int> made,
-        IReadOnlyDictionary<int, int> redo, IReadOnlyList<Cave> caves)
+        IReadOnlyDictionary<int, int> redo, IReadOnlyList<Cave> caves, Func<int, bool> waits)
     {
         // Nobody is near it any more: it waits, and starts over with the same dice when somebody comes back.
         if (_search is { } left && world.Tick % 60 == 0 && !Viewers(world).Any(eye => Far(left.Cell, eye) < Reach)) _search = null;
         if (_search is null)
         {
-            if (world.Tick % 60 != 0 || Pick(world, made) is not { } next) return null;
+            if (world.Tick % 60 != 0 || Pick(world, made, waits) is not { } next) return null;
             int tries = redo.GetValueOrDefault(next.Cell);
-            int salt = Salt != 0 ? Salt : unchecked((int)(world.Seed ^ (world.Seed >> 32)));
-            var dice = new Random(unchecked((next.Cell + 1) * 7919 + tries * 104729 + salt));
+            var dice = new Random(unchecked((next.Cell + 1) * 7919 + tries * 104729 + SaltOf(world)));
             if (tries == 0 && dice.Next(5) < 3) return (next.Cell, null);
             int seed = (next.Cell + 1) * 1000000 + tries * 100000 + dice.Next(1, 100000);
             _search = new(next.Cell, next.At, seed, Excavation.PickKind(seed), dice);
@@ -90,7 +89,9 @@ sealed class Scatterer(ModTerrain terrain)
         return (s.Cell, cave);
     }
 
-    static (int Cell, Vector2 At)? Pick(World world, IReadOnlySet<int> made)
+    internal int SaltOf(World world) => Salt != 0 ? Salt : unchecked((int)(world.Seed ^ (world.Seed >> 32)));
+
+    static (int Cell, Vector2 At)? Pick(World world, IReadOnlySet<int> made, Func<int, bool> waits)
     {
         (int Id, float Far, Vector2 At) best = (-1, Reach, default);
         foreach (var eye in Viewers(world)) Consider(eye);
@@ -106,13 +107,13 @@ sealed class Scatterer(ModTerrain terrain)
                     int id = z * Sides + x;
                     if (x < 0 || z < 0 || x >= Sides || z >= Sides || made.Contains(id)) continue;
                     float far = Far(id, eye);
-                    if (far < best.Far) best = (id, far, eye);
+                    if (far < best.Far && !waits(id)) best = (id, far, eye);
                 }
         }
     }
 
     /// Where squares are settled around: the view of a lone player, or every player's character on a server.
-    static IEnumerable<Vector2> Viewers(World world)
+    internal static IEnumerable<Vector2> Viewers(World world)
     {
         if (world.Settings.Server is null)
         {
@@ -132,6 +133,12 @@ sealed class Scatterer(ModTerrain terrain)
 
     public static int SquareOf(Vector2 p) => Index(p.Y) * Sides + Index(p.X);
 
+    internal static (Vector2 Min, Vector2 Max) Bounds(int cell)
+    {
+        var corner = Corner(cell % Sides, cell / Sides);
+        return (corner, corner + new Vector2(Cell));
+    }
+
     static int Index(float v) => (int)MathF.Floor((v + WorldLayout.WorldSize / 2f) / Cell);
     static Vector2 Corner(int x, int z) => new(x * Cell - WorldLayout.WorldSize / 2f, z * Cell - WorldLayout.WorldSize / 2f);
 
@@ -141,20 +148,23 @@ sealed class Scatterer(ModTerrain terrain)
         var ground = new CaveGround(terrain._host.Patched, world.Terrain.Patches);
         if (ground.HeightAt(p.X, p.Y) < 125 || Vector2.Distance(p, s.At) < Margin) return null;
         if (data.Sites.Any(o => Vector2.Distance(new(o.Position.X, o.Position.Z), p) < o.Town.Radius + FromTown)) return null;
-        // Facing the steepest climb: a wall, when there is one.
-        var forward = Enumerable.Range(0, 12).Select(a => new Vector2(MathF.Cos(a * MathF.PI / 6), MathF.Sin(a * MathF.PI / 6)))
-            .MaxBy(d => ground.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
-        bool roomForTown = (caves.Count + 4) / Excavation.CavesPerTown > caves.Count(o => o.Kind == CaveKind.Town);
-        var drawn = roomForTown ? Excavation.PickKind(s.Seed, town: true) : s.Kind;
         // The last tries accept a small cave, which fits almost any relief.
-        var kind = Residents.FitToRegion(world, data, p, s.Tried < OwnKindTries ? drawn : s.Tried < HideoutTries ? CaveKind.Hideout : CaveKind.Empty);
+        var kind = Residents.FitToRegion(world, data, p, s.Tried < OwnKindTries ? s.Kind : s.Tried < HideoutTries ? CaveKind.Hideout : CaveKind.Empty);
         if (IsLarge(kind) && NearLarge(caves, p))
             kind = Residents.FitToRegion(world, data, p, CaveKind.Den);
-        return new(p, forward, ground, new(s.Seed, kind, ground.HeightAt)
+        return new(p, Climb(p, ground), ground, new(s.Seed, kind, ground.HeightAt)
         {
             Region = kind == CaveKind.Town ? mouth => TownRegion.At(data, mouth) : null,
         });
     }
+
+    /// Facing the steepest climb: a wall, when there is one.
+    static Vector2 Climb(Vector2 p, CaveGround ground) => Enumerable.Range(0, 12).Select(a => new Vector2(MathF.Cos(a * MathF.PI / 6), MathF.Sin(a * MathF.PI / 6)))
+        .MaxBy(d => ground.HeightAt(p.X + d.X * 260, p.Y + d.Y * 260));
+
+    /// A place for a town, tried with the same care; null under water.
+    internal static Candidate? Look(Vector2 p, CaveGround ground, int seed, PopulationData data) => ground.HeightAt(p.X, p.Y) < 125 ? null
+        : new(p, Climb(p, ground), ground, new(seed, CaveKind.Town, ground.HeightAt) { Region = mouth => TownRegion.At(data, mouth) });
 
     static bool IsLarge(CaveKind kind) => kind is CaveKind.Town or CaveKind.Base or CaveKind.Ruin;
 
