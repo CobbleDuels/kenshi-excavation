@@ -1108,6 +1108,7 @@ public sealed partial class DigWork
     bool Fuse(World world, Meitou.Simulation.Construction.BuildSite b)
     {
         var mouth = Halls.BuildData(b.Record) is { IsWallGate: true } && Halls.Measure(b.Record) is { } frame ? MouthOf(frame.Place(b.Position, b.Rotation)) : null;
+        if (mouth is Cave { IsTown: true }) return false;
         if (world.Terrain.Patches.Count >= WorldTerrain.MaxPatches || Fused.For(world, b, mouth, terrain.ReadSamples, terrain.BaseHeightAt) is not { } cut) return false;
         QueueCut(world, cut, cut.Id);
         Vector2[][] others = [.. world.Buildings.All.Where(o => o != b && !o.Stowed && o.Carried is null && Vector3.Distance(o.Position, b.Position) < 900)

@@ -66,6 +66,17 @@ public sealed partial class DigWork
             Notice(world, faction, "Cave residents are loading. Try closing the caves again in a moment.");
             return;
         }
+        foreach (var group in groups)
+        {
+            if (!group.Pinned && !population!.Data.IsPlayerFaction(world, group.Faction)) continue;
+            bool underground = world.Squads.Find(group.SquadId) is { } squad
+                ? squad.Members.Any(id => world.Characters.TryResolveNext(id, out int slot)
+                    && world.Characters.Next[slot].Alive && AtRisk(world.Characters.Next[slot].Position) is not null)
+                : Caves.Any(c => c.InPlan(group.Position.X, group.Position.Y));
+            if (!underground) continue;
+            Notice(world, faction, "A protected squad is still underground. Move it out before closing the caves.");
+            return;
+        }
 
         if (world.SystemOf<CaveGuests>() is { } guests)
         {
@@ -99,7 +110,7 @@ public sealed partial class DigWork
     internal static void RemoveFurniture(World world, IEnumerable<BuildSite> sites)
     {
         var construction = world.SystemOf<ConstructionSystem>();
-        foreach (var site in sites)
+        foreach (var site in sites.OrderByDescending(site => site.Parent is not null))
             if (construction is not null) construction.Remove(world, site);
             else world.Buildings.Remove(site);
     }

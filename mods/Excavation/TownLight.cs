@@ -10,44 +10,66 @@ static class TownLight
     const float Near = 3200;
     sealed record Room(Vector2 At, float Reach, float Top);
     static readonly Dictionary<string, Room[]> Known = new(StringComparer.Ordinal);
-    static string _shown = "";
+    static readonly string[] X = Names("x"), Z = Names("z"), Radius = Names("r"), Top = Names("t");
+    static readonly int[] Shown = new int[Places];
+    static string? _shown;
 
-    public static void Reset() { Known.Clear(); _shown = ""; }
+    public static void Reset() { Known.Clear(); _shown = null; }
+
+    public static void Hide(ModContext c)
+    {
+        if (c.Lighting is { Enabled: true } light) light.Enabled = false;
+        _shown = null;
+    }
 
     public static void Frame(ModContext c, IReadOnlyList<Cave> caves, Vector3 camera)
     {
         if (c.Lighting is not { } light) return;
         var eye = new Vector2(camera.X, camera.Z);
         Cave? town = null;
-        float best = Near;
+        float best = Near * Near;
         foreach (var cave in caves)
-            if (cave.IndoorTown && Vector2.Distance(eye, cave.Mouth) is var d && d < best) (town, best) = (cave, d);
+            if (cave.IndoorTown && Vector2.DistanceSquared(eye, cave.Mouth) is var d && d < best) (town, best) = (cave, d);
         if (town is null)
         {
-            if (light.Enabled) light.Enabled = false;
-            _shown = "";
+            Hide(c);
             return;
         }
 
         if (!Known.TryGetValue(town.Id, out var rooms)) Known[town.Id] = rooms = Measure(town);
-        var near = rooms.Length <= Places ? rooms : [.. rooms.OrderBy(r => Vector2.DistanceSquared(r.At, eye)).Take(Places)];
-        string shown = town.Id + string.Join(' ', near.Select(r => Array.IndexOf(rooms, r)));
-        if (shown != _shown)
+        Span<int> near = stackalloc int[Places];
+        near.Fill(-1);
+        for (int i = 0; i < Math.Min(Places, rooms.Length); i++)
         {
-            _shown = shown;
+            near[i] = i;
+            if (rooms.Length <= Places) continue;
+            best = float.PositiveInfinity;
+            for (int j = 0; j < rooms.Length; j++)
+            {
+                float distance = Vector2.DistanceSquared(eye, rooms[j].At);
+                if (distance >= best || near[..i].Contains(j)) continue;
+                (near[i], best) = (j, distance);
+            }
+        }
+        if (town.Id != _shown || !near.SequenceEqual(Shown))
+        {
+            _shown = town.Id;
+            near.CopyTo(Shown);
             light.Set("mouthX", town.Mouth.X);
             light.Set("mouthZ", town.Mouth.Y);
             for (int i = 0; i < Places; i++)
             {
-                var r = i < near.Length ? near[i] : null;
-                light.Set($"x{i}", r?.At.X ?? 0);
-                light.Set($"z{i}", r?.At.Y ?? 0);
-                light.Set($"r{i}", r?.Reach ?? 0);
-                light.Set($"t{i}", r?.Top ?? 0);
+                var r = near[i] >= 0 ? rooms[near[i]] : null;
+                light.Set(X[i], r?.At.X ?? 0);
+                light.Set(Z[i], r?.At.Y ?? 0);
+                light.Set(Radius[i], r?.Reach ?? 0);
+                light.Set(Top[i], r?.Top ?? 0);
             }
         }
         if (!light.Enabled) light.Enabled = true;
     }
+
+    static string[] Names(string prefix) => [.. Enumerable.Range(0, Places).Select(i => prefix + i)];
 
     /// As wide as the hill above allows, which takes in the tunnels between the chambers and never the ground on top.
     static Room[] Measure(Cave town)

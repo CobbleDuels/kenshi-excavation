@@ -110,7 +110,7 @@ static class TownFurnishing
 
         bool Add(string record, Vector2 point, float floor, Vector2 facing, TownPlan.Lot? doorLamp = null)
         {
-            if (Halls.Measure(record) is not { } size) return false;
+            if (Halls.TownSizeOf(record) is not { Hull.Length: > 0 } size) return false;
             float radius = MathF.Sqrt(size.Hull.Max(p => p.LengthSquared()));
             if (MathF.Abs(cave.FloorAt(point.X, point.Y) - floor) > 1 || cave.Clearance(point.X, point.Y) < radius + 5
                 || cave.Field(new(point.X, floor + size.YMax + 3, point.Y)) < 4 || TownPlan.InWay(cave, point, radius + 5)

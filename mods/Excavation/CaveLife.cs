@@ -217,7 +217,7 @@ static class CaveLife
         (c.Who, c.Animal, c.ClearedAt, c.EmptyChecks, c.ClearedFaction) = ("", false, world.GameHours, 0, faction);
         if (wasTown)
         {
-            DigWork.RemoveFurniture(world, Residents.FurnitureIn(world, c).OrderByDescending(site => site.Parent is not null));
+            DigWork.RemoveFurniture(world, Residents.FurnitureIn(world, c));
             c.Furniture.Clear();
             c.Furnished = false;
         }

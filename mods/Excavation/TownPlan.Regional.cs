@@ -49,10 +49,12 @@ sealed partial record TownPlan
                 foreach (var building in ordered)
                 {
                     string record = building.Record;
-                    if (Halls.Measure(record) is not { Hull.Length: >= 3 } dimensions
+                    var assets = Halls.TownLot(record);
+                    while (!assets.IsCompleted) yield return Generator.TownWorkPerTick;
+                    if (!assets.IsCompletedSuccessfully || assets.Result.Size is not { Hull.Length: >= 3 } dimensions
                         || use == TownUse.Tower && dimensions.YMax < 128) continue;
                     bool placed = false;
-                    foreach (var door in Halls.Doors(record))
+                    foreach (var door in assets.Result.Doors)
                     {
                         var outward = new Vector2(door.Outward.X, door.Outward.Z);
                         if (door.HalfWidth <= 0 || outward.LengthSquared() < 0.5f || MathF.Abs(door.Foot) > 12) continue;

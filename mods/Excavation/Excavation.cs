@@ -373,6 +373,7 @@ public sealed class Excavation : IMod, IModDataPhase
         var snapshot = frame.Snapshot;
         if (frame.TitleOpen || snapshot.Extra<DigLayouts>() is not { } layout)
         {
+            TownLight.Hide(_c);
             _floors.Frame(frame, null);
             _sound.Stop();
             _caveSound.Stop();

@@ -128,7 +128,7 @@ static class Residents
     {
         var rooms = cave.Rooms;
         if (wave is not { FromOutside: not null } && !Array.TrueForAll(rooms, s => world.Walkability.IsWalkable(s.X, s.Z, s.Y))) return false;
-        if (world.SystemOf<PopulationSystem>() is not { } population || world.SystemOf<ConstructionSystem>() is not { } digs) return true;
+        if (world.SystemOf<PopulationSystem>() is not { } population || world.SystemOf<ConstructionSystem>() is not { } digs) return !cave.IsTown;
 
         var data = population.Data;
         var r = new Random(unchecked(cave.Seed + (wave is null ? 0 : 104729 * (cave.Waves + 1))));
@@ -190,27 +190,26 @@ static class Residents
 
         bool SettleTown()
         {
+            if (!cave.Chambered && cave.TownHall is null) return SettleOldTown();
             if ((cave.Town ??= TownPlan.Fit(cave)) is not { } town) return false;
             int owner = data.FactionIndex(town.Identity?.Faction ?? TownFaction);
             if (owner < 0 || data.IsPlayerFaction(world, owner)) return false;
             if (cave.Furniture.Count == 0)
             {
-                var plans = town.Lots.Select(lot => digs.Data(lot.Record)).ToArray();
-                if (plans.Any(plan => plan is null)) return false;
-                for (int i = 0; i < town.Lots.Length; i++)
+                foreach (var lot in town.Lots)
                 {
-                    var lot = town.Lots[i];
-                    BuildSite(plans[i]!, new(lot.Record, lot.Position, lot.Rotation));
+                    if (digs.Data(lot.Record) is { } plan) BuildSite(plan, new(lot.Record, lot.Position, lot.Rotation));
+                    else cave.Furniture.Add(""); // Keep the remaining buildings at their saved lot indices.
                 }
                 return false;
             }
 
             var shop = town.Lots[0];
-            string shopId = cave.Furniture[0];
-            if (cave.ShopWaitUntil == 0) cave.ShopWaitUntil = world.Tick + (long)MathF.Ceiling(8 / world.TickSeconds);
-            if (world.Tick < cave.ShopWaitUntil && !NavigationSync.BuildingReady(shopId, shop.Position)) return false;
             if (cave.IndoorTown)
-                TownFurnishing.Place(world, cave, town, digs, owner);
+            {
+                if (Halls.TownAssets is { IsCompletedSuccessfully: true })
+                    TownFurnishing.Place(world, cave, town, digs, owner);
+            }
             else if (cave.Chambered)
             {
                 foreach (var lamp in town.Lamps) Build(Torch, lamp);
@@ -276,6 +275,55 @@ static class Residents
             {
                 var site = digs.NewSite(world, place, plan, true, owner, assignTown: false, townBuilt: true);
                 cave.Furniture.Add(site.Id);
+            }
+        }
+
+        bool SettleOldTown()
+        {
+            if (data.FactionIndex(TownFaction) < 0) return false;
+            var hall = Planned(rooms[largest]);
+            var side = new Vector2(-cave.Forward.Y, cave.Forward.X);
+            if (r.Next(2) == 0) side = -side;
+            var counter = hall + side * 58;
+            if (!MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, counter + side * 30, 4)
+                && !MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false)) return false;
+            var post = cave.Mouth + cave.Forward * (cave.Setback + 42) + side * 18;
+            int guards = r.Next(2, 4);
+            if (!MoveIn(new(TownGuards, TownFaction), 0, guards, AttackEnemies, false, post, 8))
+                MoveIn(new(TownGuards, TownFaction), 0, guards, AttackEnemies, false);
+            MoveIn(new(TownRecruits, TownFaction), largest, 2, TownIdle, false, hall - side * 60, 10);
+            bool furnish = !cave.Furnished;
+            var lamps = post - cave.Forward * 28;
+            Build(Counter, counter, MathF.Atan2(side.X, side.Y));
+            Build(Torch, lamps, 0);
+            Build(Torch, lamps - side * 36, 0);
+            for (int i = 0; i < rooms.Length; i++)
+            {
+                var center = Planned(rooms[i]);
+                float radius = radii[i], a = r.NextSingle() * MathF.Tau;
+                if (i > 0 && i != largest) MoveIn(new(TownFolk, TownFaction), i, 3, TownIdle, false);
+                int lights = i == largest ? 8 : 6;
+                for (int j = 0; j < lights; j++)
+                    Build(j % 2 == 0 ? Campfire : LargeTorch, center + Toward(a + j * MathF.Tau / lights) * radius * 0.74f, a);
+                if (i == largest)
+                {
+                    Build(Table, hall - side * 42 + cave.Forward * 32, a);
+                    Build(Barrels, counter + cave.Forward * 34, a);
+                    continue;
+                }
+                Build(Table, center + Toward(a + 0.6f) * radius * 0.5f, a);
+                Build(Barrels, center + Toward(a + 2.6f) * radius * 0.68f, a);
+                if (i == 0) continue;
+                Build(LargeTent, center + Toward(a + 4.6f) * radius * 0.52f, a);
+                Build(Bed, center + Toward(a + 3.6f) * radius * 0.52f, a);
+                Build(Bed, center + Toward(a + 5.6f) * radius * 0.52f, a);
+            }
+            cave.Furnished = true;
+            return true;
+
+            void Build(string piece, Vector2 spot, float spin)
+            {
+                if (furnish) Assemble(piece, TownFaction, spot, spin, 16);
             }
         }
 
@@ -359,7 +407,8 @@ static class Residents
             if (id >= 0)
             {
                 // Held by the mod, so the game does not send it wandering between towns off screen; the tag finds it again after loading.
-                string tag = $"{cave.Id}/{(wave is null ? "" : $"{cave.Waves + 1}.")}{cave.Groups.Count}";
+                string prefix = cave.Kind == CaveKind.Town ? TownTag : "/";
+                string tag = $"{cave.Id}{prefix}{(wave is null ? "" : $"{cave.Waves + 1}.")}{cave.Groups.Count}";
                 if (cave.Groups.Count == 0) (cave.Who, cave.Animal) = Name(data, crew.Model, data.FactionIndex(crew.Faction));
                 PopulationSystem.HoldPlatoon(world, id, mod, true);
                 world.Platoons.Find(id)!.ModTags[mod] = tag;

@@ -92,6 +92,7 @@ public sealed partial class DigWork
         foreach (var cave in Caves)
         {
             if (!Meets(fresh.Plan, cave) && !(target.Way is { } passage && Meets(passage.Plan, cave))) continue;
+            if (cave.IsTown) return Refuse("This excavation would cut into an underground town");
             cave.Claim(world);
             if (target.Way is not null && !Hidden(cave.Owner)) return Refuse(CaveInTheWay);
             if (cave.Owner >= 0 && !Share(world, owner, cave.Owner) && !Hidden(cave.Owner))

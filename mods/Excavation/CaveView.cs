@@ -335,11 +335,7 @@ static class CaveView
         if (inst.Placed.Kind is not (PlacedKind.BuildingPart or PlacedKind.BuildingDistant)) return false;
         var root = inst.Placed.Transform.Translation + new Vector3(0, 4, 0);
         foreach (var town in _indoorTowns)
-        {
-            if (!town.InPlan(root.X, root.Z)
-                || town.Inward(root.X, root.Z) < town.Setback + 52) continue;
-            if (town.Inside(root) > 0 || town.Inside(inst.Centre) > 0) return true;
-        }
+            if (town.CoversBuilding(root, inst.Centre)) return true;
         return false;
     }
 
@@ -1082,7 +1078,7 @@ static class CaveView
     {
         _loose = __instance.Moving;
         if (inst.Placed.MeshPath.StartsWith(Folder, StringComparison.Ordinal)) __result = 1;
-        if (inst.Materials is not { } materials) return;
+        if (inst.Placed.Kind is not (PlacedKind.BuildingPart or PlacedKind.BuildingDistant) || inst.Materials is not { } materials) return;
         bool dry = OriginalSets.TryGetValue(materials, out var original);
         if (InTownRock(inst))
         {

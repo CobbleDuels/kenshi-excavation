@@ -5,7 +5,8 @@ namespace Excavation;
 
 public sealed partial class Generator
 {
-    const int TownAttempts = 4, TownSegments = 89, TownWorkPerTick = 24;
+    const int TownAttempts = 4, TownSegments = 89;
+    internal const int TownWorkPerTick = 24;
     const float TownFall = 0.45f, LevelGap = 16, Rock = 22, Overhang = 22;
     IEnumerator<int>? _townLayout;
     Cave? _finishedTown;
@@ -204,9 +205,10 @@ public sealed partial class Generator
             if (accepted[i]) _segments.Add(rooms[i]);
         if (_segments.Count > TownSegments) yield break;
         var cave = new Cave(id, seed, [.. _segments], _mouth, _forward, _setback) { Kind = CaveKind.Town, IndoorTown = true };
-        while (!Halls.TownAssets.IsCompleted)
+        if (Halls.TownAssets is not { } assets) yield break;
+        while (!assets.IsCompleted)
             yield return TownWorkPerTick;
-        if (!Halls.TownAssets.IsCompletedSuccessfully) yield break;
+        if (!assets.IsCompletedSuccessfully) yield break;
         _townRegion ??= Region?.Invoke(_mouth) ?? TownRegion.Default;
         foreach (int work in TownPlan.FitRegional(cave, _townRegion, TownChambers(seed)))
             yield return work;
