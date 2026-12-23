@@ -37,6 +37,7 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
             }
             floor = MathF.Max(floor, HeightAhead(face - setback));
         }
+        else if (kind == CaveKind.Town) return false; // a straight ramp is a digger's work: the way to a town is a natural cave
         else
         {
             (face, setback, descends) = (0, 60, Ramp);
@@ -109,18 +110,81 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
         }
     }
 
+    /// A winding, uneven cave that goes down for as long as the town has to lie deep, and the great cavern at its end.
     bool Town(Tip entrance)
     {
-        const float wide = TownPlan.HalfWidth, tall = TownPlan.SectionHeight, lane = 50, landing = 65;
-        float heading = entrance.Heading + Between(-0.24f, 0.24f);
-        var axis = Toward(heading);
-        float run = Between(210, 465);
-        var a = entrance.P + axis * (run + landing + wide);
-        var b = a + axis * TownPlan.Spine;
-        if (Vector2.Dot(a - _face, _forward) < wide + 65) return false;
+        const float wide = TownPlan.HalfWidth, tall = TownPlan.SectionHeight, landing = 65;
+        var way = new List<Tip> { entrance };
+        float bend = 0, turn = 0;
+        int from = _r.Next(9, 15), chamber = _r.Next(4, 8);
+        Vector2 a = default, b = default;
+        float floor = 0;
+        for (int n = 1; ; n++)
+        {
+            if (n > LongestWay) return false;
+            // It wanders to both sides of its course, narrows, widens and now and then opens into a chamber.
+            turn = Math.Clamp(turn + Between(-0.34f, 0.34f), -0.42f, 0.42f);
+            bend += turn;
+            if (MathF.Abs(bend) > 0.85f) (bend, turn) = (MathF.CopySign(0.85f, bend), -turn / 2);
+            var last = way[^1];
+            float heading = entrance.Heading + bend, width = Between(36, 56), high = Between(34, 50);
+            if (n == chamber) (width, high, chamber) = (Between(62, 80), Between(48, 60), n + _r.Next(6, 11));
+            way.Add(new(last.P + Toward(heading) * CorridorStep, 0, width, high, heading));
+            if (n < from) continue;
 
-        float bottom = MathF.Max(MinFloor, entrance.Floor - run * 0.44f);
-        float floor = entrance.Floor;
+            var end = way[^1];
+            var axis = Toward(end.Heading);
+            a = end.P + axis * (landing + wide);
+            b = a + axis * TownPlan.Spine;
+            if (Vector2.Dot(a - _face, _forward) < wide + 65 || Vector2.Dot(b - _face, _forward) < wide + 65) continue;
+            // A coarse look finds the place; only the place that fits is looked at sample by sample.
+            float reached = entrance.Floor - n * CorridorStep * TownSlope;
+            if (Deepest(a, b, 4) is not { } rough) return false;
+            if (rough < reached) continue;
+            if (Deepest(a, b, 1) is not { } level) return false;
+            if (level < reached) continue;
+            floor = level;
+            break;
+        }
+
+        // The descent is uneven too: steep stretches and near landings that add up to the depth of the town.
+        int steps = way.Count - 1;
+        float drop = entrance.Floor - floor, most = CorridorStep * Steepest;
+        if (drop > steps * most) return false;
+        var falls = new float[steps];
+        float sum = 0;
+        for (int i = 0; i < steps; i++) sum += falls[i] = Between(0.25f, 1.6f);
+        for (int pass = 0; pass < 8; pass++)
+        {
+            float scale = drop / sum;
+            sum = 0;
+            for (int i = 0; i < steps; i++) sum += falls[i] = MathF.Min(falls[i] * scale, most);
+            if (drop - sum < 0.5f) break;
+        }
+
+        var hall = new Segment(a, b, floor, floor, wide, wide, tall, tall);
+        var tip = entrance;
+        for (int i = 1; i <= steps; i++)
+        {
+            var to = way[i] with { Floor = i == steps ? floor : MathF.Max(floor, tip.Floor - falls[i - 1]) };
+            if (!Covered(to.P, to.Floor, to.Width, to.Height)) return false;
+            if (i < steps - 1 && Distance(hall, to.P) < wide + to.Width + 20) return false;
+            _segments.Add(Connect(tip, to));
+            tip = to;
+        }
+        _segments.Add(Connect(tip, tip with { P = tip.P + Toward(tip.Heading) * (landing + 80), Width = 50, Height = 44 }));
+        _segments.Add(hall);
+        return true;
+    }
+
+    const float TownSlope = 0.36f, Steepest = 0.5f;
+    const int LongestWay = 42;
+
+    /// The highest level floor the great cavern can have there with its rock whole; null when that is under water.
+    float? Deepest(Vector2 a, Vector2 b, int skip)
+    {
+        const float wide = TownPlan.HalfWidth, tall = TownPlan.SectionHeight;
+        float step = WorldLayout.SampleSpacing * skip, floor = _depth;
         float Roof(float distance)
         {
             // Allow for the sculpted relief, blended edges and the terrain cell around a sample.
@@ -132,11 +196,10 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
         bool Lower(Vector2 p, float roof)
         {
             floor = MathF.Min(floor, height(p.X, p.Y) - roof - Cover);
-            return floor >= bottom;
+            return floor >= MinFloor + 1;
         }
 
-        if (!Lower(a, Roof(0)) || !Lower(b, Roof(0)) || !Lower((a + b) / 2, Roof(0))) return false;
-        const float step = WorldLayout.SampleSpacing;
+        if (!Lower(a, Roof(0)) || !Lower(b, Roof(0)) || !Lower((a + b) / 2, Roof(0))) return null;
         float reach = (1 + 17 / tall) * wide / MathF.Sqrt(1 - 0.55f * 0.55f) + 52;
         var min = Vector2.Min(a, b) - new Vector2(reach);
         var max = Vector2.Max(a, b) + new Vector2(reach);
@@ -146,25 +209,9 @@ public sealed class Generator(int seed, CaveKind kind, Func<float, float, float>
             {
                 var p = new Vector2(x, z);
                 float roof = Roof(Distance(hall, p));
-                if (roof >= 0 && !Lower(p, roof)) return false;
+                if (roof >= 0 && !Lower(p, roof)) return null;
             }
-
-        floor = WorldLayout.RawToHeight(WorldLayout.HeightToRaw(floor - 1));
-        if (floor < bottom) return false;
-        int steps = (int)MathF.Ceiling(run / CorridorStep);
-        var from = entrance;
-        for (int i = 1; i <= steps; i++)
-        {
-            float t = (float)i / steps;
-            var to = new Tip(entrance.P + axis * (run * t), entrance.Floor + (floor - entrance.Floor) * t, lane, 40, heading);
-            if (!Covered(to.P, to.Floor, to.Width, to.Height)) return false;
-            _segments.Add(Connect(from, to));
-            from = to;
-        }
-        var end = new Tip(from.P + axis * (landing + 80), floor, lane, 40, heading);
-        _segments.Add(Connect(from, end));
-        _segments.Add(hall with { FloorA = floor, FloorB = floor });
-        return true;
+        return WorldLayout.RawToHeight(WorldLayout.HeightToRaw(floor - 1));
     }
 
     bool DeadEnd(Tip from) => Corridor(from, _r.Next(2, 4), 0.7f, closes: true) is not null;
