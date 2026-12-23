@@ -188,17 +188,14 @@ sealed class Fused
             {
                 if (depth < 45) up += Vector2.Normalize(at - center) * MathF.Max(0, WorldLayout.RawToHeight(samples[n]) - floor);
             });
-            if (up.LengthSquared() < 1) return null;
-            up = Vector2.Normalize(up);
+            up = up.LengthSquared() < 1 ? default : Vector2.Normalize(up);
             var back = new List<float>();
             Each((n, at, depth) =>
             {
                 if (depth < 55 && Vector2.Dot(Vector2.Normalize(at - center), up) > 0.75f) back.Add(WorldLayout.RawToHeight(samples[n]) - floor);
             });
-            if (back.Count == 0) return null;
             back.Sort();
-            float peak = MathF.Min(back[back.Count * 3 / 4], size.YMax * 0.8f);
-            if (peak < Worth) return null;
+            float peak = back.Count == 0 ? 0 : MathF.Min(back[back.Count * 3 / 4], size.YMax * 0.8f);
             var (min, max) = size.Bounds;
             // Where each door is and the way out of it.
             var doors = Halls.Doors(b.Record).Select(d => (At: Turned(new(d.Centre.X, d.Centre.Z)) + new Vector2(b.Position.X, b.Position.Z),
@@ -207,15 +204,32 @@ sealed class Fused
             Each((n, at, depth) =>
             {
                 var d = Vector2.Normalize(at - center);
-                float turned = MathF.Acos(Math.Clamp(Vector2.Dot(d, up), -1, 1)) * 180 / MathF.PI, hold = 1 - Smooth((turned - 65) / 70);
-                if (hold <= 0.02f || busy(at)) return;
-                float then = floor + peak * hold - depth * (1.25f + 0.25f * Rough(at.Y, at.X)) + 14 * hold * Rough(at.X, at.Y);
-                // Nobody's way out is closed: in front of a door it stays as low as it was, and rises to both sides of it.
+                float turned = MathF.Acos(Math.Clamp(Vector2.Dot(d, up), -1, 1)) * 180 / MathF.PI, hold = peak < Worth ? 0 : 1 - Smooth((turned - 65) / 70);
+                if (busy(at)) return;
+                float now = WorldLayout.RawToHeight(samples[n]), then = now;
+                if (hold > 0.02f) then = MathF.Max(now, floor + peak * hold - depth * (1.25f + 0.25f * Rough(at.Y, at.X)) + 14 * hold * Rough(at.X, at.Y));
+                // Nobody's way out is closed: in front of a door the ground is level with it, and rises to both sides.
                 foreach (var (door, way, half) in doors)
-                    if (at - door is var off && Vector2.Dot(off, way) > -12) then = MathF.Min(then, floor + 0.9f * MathF.Max(0, MathF.Abs(off.X * way.Y - off.Y * way.X) - half - 26));
-                if (then <= WorldLayout.RawToHeight(samples[n]) + 1) return;
+                    if (at - door is var off && Vector2.Dot(off, way) is > -12 and var ahead)
+                        then = MathF.Min(then, floor + 0.9f * MathF.Max(0, MathF.Abs(off.X * way.Y - off.Y * way.X) - half - 26) + 0.9f * MathF.Max(0, ahead - Porch));
+                if (MathF.Abs(then - now) < 1) return;
                 (samples[n], changed[n]) = (WorldLayout.HeightToRaw(then), true);
             });
+            // What is drawn still has the mountain where the building stands, and would lean out of its walls: where the land outside is open it goes down there too.
+            for (int n = 0; n < samples.Length; n++)
+            {
+                int c = n % columns, r = n / columns;
+                if (!Inside(c, r)) continue;
+                var (x, z) = WorldLayout.FromSample(column + c, row + r);
+                var at = new Vector2((float)x, (float)z);
+                bool open = Array.Exists(doors, d => Vector2.Dot(at - d.At, d.Way) > -45 && MathF.Abs((at - d.At).X * d.Way.Y - (at - d.At).Y * d.Way.X) < d.Half + 26);
+                // Two samples away: the walls stand further in than the plan goes.
+                for (int k = 0; k < 25 && !open; k++)
+                    open = c + k % 5 - 2 is var i && r + k / 5 - 2 is var j && i >= 0 && j >= 0 && i < columns && j < rows && !Inside(i, j)
+                        && WorldLayout.RawToHeight(samples[j * columns + i]) < floor + 20;
+                if (open) (samples[n], changed[n]) = (Math.Min(samples[n], WorldLayout.HeightToRaw(floor)), true);
+            }
+            bool Inside(int c, int r) => WorldLayout.FromSample(column + c, row + r) is var (x, z) && InPlan(hull, new((float)x, (float)z));
             float far = hull.Max(p => Vector2.Dot(p - center, -up));
             return Array.Exists(changed, c => c) ? (new TerrainPatch(WayPrefix + b.Id, column, row, columns, rows, samples, changed), center - up * (far + 40)) : null;
 
@@ -237,6 +251,7 @@ sealed class Fused
         }
     }
 
+    const float Porch = 90; // of level ground in front of a door
     const float Face = 34; // from the middle of a gate to the front of the rock beside it
 
     #endregion
@@ -538,10 +553,11 @@ sealed class Fused
             // The hole takes the ground too: without a floor under it the sky shows through while it is being built.
             for (int t = 0; t < Turns; t++)
             {
-                Mesh.Vertex middle = Under(default), a = Under(Edge(t)), b = Under(Edge(t + 1));
+                Mesh.Vertex middle = Under(default), a = Under(Wall(t)), b = Under(Wall(t + 1)); // no further than the walls: outside it would lie on the ground
                 rock.Triangle(middle, a, b);
                 rock.Triangle(middle, b, a);
             }
+        Vector2 Wall(int turn) => Toward(turn % Turns) * outline[0][turn % Turns];
         Vector2 Edge(int turn)
         {
             var d = Toward(turn % Turns);
