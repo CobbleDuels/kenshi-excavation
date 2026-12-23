@@ -198,9 +198,9 @@ static class Residents
                 && !MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false)) return false;
 
             var post = cave.Mouth + cave.Forward * (cave.Setback + 42) + side * 18;
-            int guards = r.Next(2, 4);
-            if (!MoveIn(new(TownGuards, TownFaction), 0, guards, TownIdle, false, post, 8))
-                MoveIn(new(TownGuards, TownFaction), 0, guards, TownIdle, false);
+            int guards = r.Next(2, 4); // they fight for the town; everyone else in it only defends themselves
+            if (!MoveIn(new(TownGuards, TownFaction), 0, guards, AttackEnemies, false, post, 8))
+                MoveIn(new(TownGuards, TownFaction), 0, guards, AttackEnemies, false);
             MoveIn(new(TownRecruits, TownFaction), largest, 2, TownIdle, false, hall - side * 60, 10);
 
             Build(Counter, counter, MathF.Atan2(side.X, side.Y));

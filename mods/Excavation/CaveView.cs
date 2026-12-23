@@ -189,20 +189,22 @@ static class CaveView
             "leaf" => material with { Alpha = AlphaSource.NormalAlpha, AlphaThreshold = 0.4f, DoubleSided = true, Foliage = true },
             "glow" => material with { Emissive = true },
             "water" => material with { SpecularMult = 5 },
-            "falling" => material with { Diffuse = FallTexture(), Normal = null, Alpha = AlphaSource.Opacity, Opacity = FallTexture(true), DoubleSided = true, SpecularMult = 2 },
+            "falling" => material with { Diffuse = WaterTexture(p[1], false), Normal = null, Alpha = AlphaSource.Opacity, Opacity = WaterTexture(p[1], true), DoubleSided = true, SpecularMult = 2 },
             "web" => material with { Diffuse = WebTexture(), Normal = null, Alpha = AlphaSource.DiffuseAlpha, AlphaThreshold = 0.3f, DoubleSided = true },
             "coat" => material with { Diffuse2 = p[4] == "moss" ? MossTexture(false) : p[4], Normal2 = p[5] == "moss" ? MossTexture(true) : p[5], SpecularMult = float.Parse(p[6], CultureInfo.InvariantCulture) },
             _ => material,
         });
     }
 
-    static string? _fall, _fallClear;
+    static readonly ConcurrentDictionary<(string, bool), string> WaterTextures = [];
 
-    static string FallTexture(bool clear = false)
+    /// The threads of falling water or the flakes of foam: their colour, or how clear they are.
+    static string WaterTexture(string kind, bool clear)
     {
         const int side = 256;
-        if ((clear ? _fallClear : _fall) is { } done && File.Exists(done)) return done;
-        return clear ? _fallClear = Picture("fall-clear", side, i => new(new Vector3(Springs.Threads(i, side).W), 1)) : _fall = Picture("fall", side, i => Springs.Threads(i, side) with { W = 1 });
+        if (WaterTextures.TryGetValue((kind, clear), out string? done) && File.Exists(done)) return done;
+        Func<int, int, Vector4> of = kind == "foam" ? Springs.Foam : Springs.Threads;
+        return WaterTextures[(kind, clear)] = Picture(clear ? kind + "-clear" : kind, side, i => clear ? new(new Vector3(of(i, side).W), 1) : of(i, side) with { W = 1 });
     }
 
     static string? _web;
@@ -884,7 +886,7 @@ static class CaveView
             bool within = cavity is Tunnel && Array.Exists(group, c => c.Inside(_eye) > 0);
             Show(d.Current, within);
             if (d.Current is { Falls.Length: > 0 } wet && Vector3.Distance(cavity.Origin, _eye) < cavity.Reach + 900)
-                for (int i = 0; i < wet.Falls.Length; i++) _c.Meshes.Draw($"{id}-fall-{i}", [Springs.Moved(wet.Falls[i], i, _waterClock)], null);
+                foreach (var (part, water) in Springs.Moving(wet.Falls, _waterClock)) _c.Meshes.Draw($"{id}-fall-{part}", [water], null);
             Show(d.Next, within);
             if (d.Current is { Glows.Length: > 0 } lit && Vector3.Distance(cavity.Origin, _eye) < cavity.Reach + 900)
                 foreach (var g in lit.Glows) lamps.Add(new WorldLight(g + new Vector3(0, 5, 0), new Vector3(0.35f, 0.85f, 0.8f), 0.55f, 75, WorldLightType.Point, -Vector3.UnitY, 0, 0, 1,
@@ -1095,11 +1097,11 @@ static class CaveView
             foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius), Fused.Taken(cave), mood!, Decorations.Of(cave), glows))
                 Save(mesh, material.StartsWith(Prefix, StringComparison.Ordinal) ? material : Prefix + material, inside);
             if (Springs.Of(cave, mood!) is { } spring && !neighbors.Any(v => v is Tunnel && v.Field(spring.Foot + new Vector3(0, 8, 0)) > -spring.Reach))
-                for (int i = 0; i < 2; i++)
+                foreach (var (water, at) in Springs.Water(spring))
                 {
-                    string file = Path.Combine(Folder, $"excavation-{name}-fall{i}.mesh");
-                    Springs.Fall(spring, origin, i == 1).Save(file, Prefix + Springs.Falling, (p, n) => new Vector4(0.62f, 0.66f, 0.68f, 1));
-                    falls.Add(new(file, Matrix4x4.CreateTranslation(origin)));
+                    string file = Path.Combine(Folder, $"excavation-{name}-fall{falls.Count}.mesh");
+                    water.Save(file, Prefix + (falls.Count < 2 ? Springs.Falling : Springs.Foaming), (p, n) => new Vector4(0.62f, 0.66f, 0.68f, 1));
+                    falls.Add(new(file, Matrix4x4.CreateTranslation(at)));
                 }
         }
         (cavity is Tunnel dug ? dug.Mask(Height, (x, z) => dug.Entrance is null || dug.Plan.ToShape(x, z).X >= roofStart ? float.MaxValue : Beyond(dug, x, z, 1.2f)) : cavity.Mask()).Save(holeFile, "");

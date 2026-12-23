@@ -335,16 +335,31 @@ static class Decorations
             var sheet = new Mesh();
             for (float x = -s.Reach; x < s.Reach; x += step)
                 for (float z = -s.Reach; z < s.Reach; z += step) sheet.Quad(Q(x, z), Q(x, z + step), Q(x + step, z + step), Q(x + step, z));
-            MeshFor(Water, true).Append(sheet.Clip(m => s.Reach - 1 - Vector2.Distance(new(m.X + c.Origin.X, m.Z + c.Origin.Z), middle)), Matrix4x4.Identity);
+            MeshFor(Water, true).Append(sheet.Clip(m => Shore(new Vector2(m.X + c.Origin.X, m.Z + c.Origin.Z) - middle)), Matrix4x4.Identity);
             for (float a = 0; a < MathF.Tau; a += Between(2.2f, 4) / s.Reach)
             {
-                var p = middle + Toward(a) * (s.Reach + Between(-0.6f, 1.4f));
+                var p = middle + Toward(a) * (s.Reach + Shore(Toward(a) * s.Reach) + Between(0.2f, 2));
                 if (c.Clearance(p.X, p.Y) < -3) continue;
                 float size = Between(0.14f, 0.3f);
                 Place(Stone(Stones), cliff, true, At(p, s.Foot.Y + Between(-0.6f, 0.4f)), size, RandomSpin());
             }
             for (int i = 5; i > 0; i--) // wet stones the water breaks on
-                Place(Stone(Stones), cliff, true, At(middle + Toward(Between(0, MathF.Tau)) * Between(3, 8), s.Foot.Y), Between(0.12f, 0.26f), RandomSpin());
+                Place(Stone(Stones), cliff, true, At(new Vector2(s.Pour.X, s.Pour.Z) + Toward(Between(0, MathF.Tau)) * Between(3, 8), s.Foot.Y), Between(0.12f, 0.26f), RandomSpin());
+            // The cleft it comes out of: rocks that hang around the water, so it does not just start at a flat ceiling.
+            for (int i = 0; i < 9; i++)
+            {
+                float a = i * MathF.Tau / 9 + Between(-0.2f, 0.2f);
+                var along = Turn(s.Wall);
+                var p = new Vector2(s.Pour.X, s.Pour.Z) + along * (MathF.Cos(a) * Between(9.5f, 12)) + s.Wall * (MathF.Sin(a) * Between(5.5f, 8));
+                if (c.CeilingAt(p.X, p.Y) is { } roof) Place(Stone(Stones), cliff, true, At(p, roof - Between(0, 3)), Between(0.3f, 0.55f), RandomSpin());
+            }
+
+            // Never a circle: how far that point is inside the water.
+            float Shore(Vector2 d)
+            {
+                var way = d.LengthSquared() > 0.01f ? Vector2.Normalize(d) : Vector2.UnitX;
+                return s.Reach * (0.8f + 0.22f * Mood.Noise(new Vector3(way.X * 1.6f + 7, c.Seed % 97, way.Y * 1.6f + 7))) - d.Length();
+            }
 
             Mesh.Vertex Q(float x, float z) => new(new Vector3(middle.X + x, s.Level, middle.Y + z) - c.Origin, Vector3.UnitY, Vector3.UnitX, new Vector2(x, z) / 60);
         }
