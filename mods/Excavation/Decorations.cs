@@ -49,6 +49,7 @@ static class Decorations
         if (c.Kind == CaveKind.Ruin) Debris();
         Growth();
         if (mood.Wet > 0.3f) Puddles();
+        if (Springs.Of(c, mood) is { } spring && !dug(spring.Foot + new Vector3(0, 8, 0), spring.Reach)) Pool(spring);
         Residents();
         Threshold();
         return [.. parts.Where(p => !p.Value.Empty).Select(p => new Part(p.Value, p.Key.Item1, p.Key.Item2))];
@@ -324,6 +325,28 @@ static class Decorations
 
                     Mesh.Vertex Q(float x, float z) => new(new Vector3(p.X + x, level + 0.35f, p.Y + z) - c.Origin, Vector3.UnitY, Vector3.UnitX, new Vector2(x, z) / 60);
                 }
+        }
+
+        /// The basin the water falls in: a sheet with a ring of stones around it.
+        void Pool(Springs.Spring s)
+        {
+            const float step = 4;
+            var middle = new Vector2(s.Foot.X, s.Foot.Z);
+            var sheet = new Mesh();
+            for (float x = -s.Reach; x < s.Reach; x += step)
+                for (float z = -s.Reach; z < s.Reach; z += step) sheet.Quad(Q(x, z), Q(x, z + step), Q(x + step, z + step), Q(x + step, z));
+            MeshFor(Water, true).Append(sheet.Clip(m => s.Reach - 1 - Vector2.Distance(new(m.X + c.Origin.X, m.Z + c.Origin.Z), middle)), Matrix4x4.Identity);
+            for (float a = 0; a < MathF.Tau; a += Between(2.2f, 4) / s.Reach)
+            {
+                var p = middle + Toward(a) * (s.Reach + Between(-0.6f, 1.4f));
+                if (c.Clearance(p.X, p.Y) < -3) continue;
+                float size = Between(0.14f, 0.3f);
+                Place(Stone(Stones), cliff, true, At(p, s.Foot.Y + Between(-0.6f, 0.4f)), size, RandomSpin());
+            }
+            for (int i = 5; i > 0; i--) // wet stones the water breaks on
+                Place(Stone(Stones), cliff, true, At(middle + Toward(Between(0, MathF.Tau)) * Between(3, 8), s.Foot.Y), Between(0.12f, 0.26f), RandomSpin());
+
+            Mesh.Vertex Q(float x, float z) => new(new Vector3(middle.X + x, s.Level, middle.Y + z) - c.Origin, Vector3.UnitY, Vector3.UnitX, new Vector2(x, z) / 60);
         }
 
         /// What tells who lives here before they are seen.

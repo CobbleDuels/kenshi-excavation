@@ -27,9 +27,13 @@
 | <img src="docs/images/plan.jpg" alt="Blue preview of rooms and tunnels inside a cliff"> | <img src="docs/images/digging.jpg" alt="Four people digging a tunnel with pickaxes"> |
 | **Plan it.** A blue preview shows exactly what will be dug. Planning is free. | **Dig it.** Your people take the rock out one bite at a time. |
 | <img src="docs/images/camp.jpg" alt="A faction camp under a tent inside a cave"> | <img src="docs/images/bones.jpg" alt="A cave full of bones and fog"> |
-| **Find who lives there.** Animal dens, bandit hideouts, faction camps and ruins. Each cave looks and sounds like its region: moss in the swamps, sand in the deserts, ash in the Ashlands. | **Make it yours.** Clear a cave, build inside, and dig on from its walls. |
+| **Find who lives there.** Animal dens, bandit hideouts, faction camps, ruins and a few whole towns. Each cave looks and sounds like its region: moss in the swamps, sand in the deserts, ash in the Ashlands. | **Make it yours.** Clear a cave, build inside, and dig on from its walls. |
 
 - **Build on several levels**, joined by stairs or ramps inside the rock.
+- **Put whole buildings underground.** Place one inside a dig or a cave and the rock opens a hall deep enough for it.
+- **Let the mountain hold your walls.** Towers set into a slope and gates across a cave mouth get the rock closed around them.
+- **Fight for iron.** Some caves end in a rich vein that runs out, and factions come for it.
+- **Meet people down there.** Prisoners, a lost explorer, caravans hiding from storms, and towns with guards, a shop and recruits.
 - **Live under the mountain.** It is safe from acid rain and dust storms, and dark without lamps. Farms need water there.
 - **Play together.** Each faction owns its digs, and allies can join theirs.
 - **Raid through the rock.** In a clan war, tunnel into the enemy base. Servers can turn this off.

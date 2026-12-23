@@ -23,7 +23,7 @@ sealed class CaveSound(ModStreams streams)
     Vector3[] _spots = [];
     Random _dice = new(0);
     int _world = -1;
-    double _clock, _nextTrace;
+    double _clock, _nextTrace, _nextSplash;
 
     public void Frame(ModFrame frame, float volume, IReadOnlyList<Cave> caves, Action<Vector3> splash)
     {
@@ -84,6 +84,18 @@ sealed class CaveSound(ModStreams streams)
         Keep(Bed.Kind.Drone, quiet * mood.Drone * (inside ? 0.25f + 0.75f * deep : 0.2f), inside ? eye : mouth, -19, 400);
         Keep(Bed.Kind.Surf, mood.Surf * (inside ? 1 - 0.55f * deep : 0.4f), mouth, -15, 1400);
         Keep(Bed.Kind.Insects, quiet * mood.Insects * (inside ? 1 - 0.6f * deep : 0.6f), mouth, -27, 900);
+
+        if (CaveView.SpringOf(cave) is { } spring)
+        {
+            Keep(Bed.Kind.Water, inside ? 1 : 0.35f, spring.Foot + new Vector3(0, 8, 0), -14, 520);
+            if (inside && _clock >= _nextSplash)
+            {
+                _nextSplash = _clock + 0.12;
+                float a = MathF.Tau * _dice.NextSingle(), far = 1 + 6 * _dice.NextSingle();
+                splash(new(spring.Foot.X + far * MathF.Cos(a), spring.Level, spring.Foot.Z + far * MathF.Sin(a)));
+            }
+        }
+        else if (_beds.TryGetValue(Bed.Kind.Water, out var dry)) dry.Bed.Level = 0;
 
         if (!inside || _clips is not { IsCompletedSuccessfully: true } || _spots.Length == 0) return;
         Now(Kind.Drop, mood.Drips, -13, 520);
@@ -319,7 +331,7 @@ sealed class CaveSound(ModStreams streams)
     /// Something that never ends, on the audio thread. Only its level comes from outside.
     internal sealed class Bed(Bed.Kind kind) : ISampleStream
     {
-        public enum Kind { Wind, Drone, Surf, Insects }
+        public enum Kind { Wind, Drone, Surf, Insects, Water }
         public volatile float Level;
         float _level, _a, _b, _c, _phase, _second;
         long _at;
@@ -339,6 +351,7 @@ sealed class CaveSound(ModStreams streams)
                     Kind.Wind => Wind(x, t),
                     Kind.Drone => Drone(x, t),
                     Kind.Surf => Surf(x, t),
+                    Kind.Water => Water(x, t),
                     _ => Insects(t),
                 };
             }
@@ -372,6 +385,16 @@ sealed class CaveSound(ModStreams streams)
             _a += (x - _a) * (0.02f + 0.07f * wave);
             _b += (_a - _b) * 0.12f;
             return (0.18f + wave) * 2.1f * _b;
+        }
+
+        /// Water falling in a pool: a hiss over a rumble, neither of them even.
+        float Water(float x, float t)
+        {
+            _a += (x - _a) * 0.35f;
+            _b += (_a - _b) * 0.06f;
+            _c += (_b - _c) * 0.02f;
+            float splash = 0.7f + 0.18f * MathF.Sin(t * 5.3f) * MathF.Sin(t * 3.1f + 1) + 0.12f * MathF.Sin(t * 11.7f + 2 * MathF.Sin(t * 1.9f));
+            return splash * (0.22f * (_a - _b) + 1.3f * (_b - _c));
         }
 
         static float Insects(float t)

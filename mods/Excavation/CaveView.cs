@@ -64,6 +64,7 @@ static class CaveView
         (string Key, Vector3? Tint, ModMesh Mesh)? Screen)
     {
         public Vector3[] Glows { get; init; } = [];
+        public ModMesh[] Falls { get; init; } = [];
     }
 
     static readonly Dictionary<string, Drawing> Drawings = [];
@@ -188,10 +189,20 @@ static class CaveView
             "leaf" => material with { Alpha = AlphaSource.NormalAlpha, AlphaThreshold = 0.4f, DoubleSided = true, Foliage = true },
             "glow" => material with { Emissive = true },
             "water" => material with { SpecularMult = 5 },
+            "falling" => material with { Diffuse = FallTexture(), Normal = null, Alpha = AlphaSource.Opacity, Opacity = FallTexture(true), DoubleSided = true, SpecularMult = 2 },
             "web" => material with { Diffuse = WebTexture(), Normal = null, Alpha = AlphaSource.DiffuseAlpha, AlphaThreshold = 0.3f, DoubleSided = true },
             "coat" => material with { Diffuse2 = p[4] == "moss" ? MossTexture(false) : p[4], Normal2 = p[5] == "moss" ? MossTexture(true) : p[5], SpecularMult = float.Parse(p[6], CultureInfo.InvariantCulture) },
             _ => material,
         });
+    }
+
+    static string? _fall, _fallClear;
+
+    static string FallTexture(bool clear = false)
+    {
+        const int side = 256;
+        if ((clear ? _fallClear : _fall) is { } done && File.Exists(done)) return done;
+        return clear ? _fallClear = Picture("fall-clear", side, i => new(new Vector3(Springs.Threads(i, side).W), 1)) : _fall = Picture("fall", side, i => Springs.Threads(i, side) with { W = 1 });
     }
 
     static string? _web;
@@ -783,7 +794,7 @@ static class CaveView
             if (Vector3.Distance(c.Origin, _eye) > c.Reach + 1200) continue;
             var mood = MoodOf(c);
             float fog = (c.Kind == CaveKind.Town ? 0.06f : 0.15f) * MathF.Sqrt(mood.Fog);
-            foreach (var (s, radius) in rooms.Zip(c.Radii)) _c.KeepEffect(Fog, EffectAnchor.At(s + new Vector3(0, 6, 0)).Scaled(fog * radius / 80), 8, mood.Haze);
+            foreach (var (s, radius) in rooms.Zip(c.Radii).Where(o => !Halls.Near(o.First, 170))) _c.KeepEffect(Fog, EffectAnchor.At(s + new Vector3(0, 6, 0)).Scaled(fog * radius / 80), 8, mood.Haze);
             if (MoodOf(c).Flakes)
                 foreach (var s in rooms) _c.KeepEffect(Flakes, EffectAnchor.At(s + new Vector3(0, 60, 0)).Scaled(0.7f), 8);
             if (c.Kind is CaveKind.Den or CaveKind.Empty) _c.KeepEffect(Flies, EffectAnchor.At(rooms.MaxBy(s => Vector2.DistanceSquared(new(s.X, s.Z), c.Mouth)) + new Vector3(0, 10, 0)), 8);
@@ -810,6 +821,14 @@ static class CaveView
 
     /// Terrain height before any digging.
     static float Original(float x, float z) => _c.Terrain.BaseHeightAt(x, z);
+
+    static double _waterClock;
+
+    /// The water that falls in this cave right now: digging through its place ends it.
+    public static Springs.Spring? SpringOf(Cave c) => Drawings.TryGetValue(c.Id, out var d) && d.Current is { Falls.Length: > 0 } ? Springs.Of(c, MoodOf(c)) : null;
+
+    /// Water stands still while the game is paused.
+    public static void Flow(float seconds) => _waterClock = (_waterClock + seconds) % 3600;
 
     /// Draws this frame's tunnels and caves.
     public static void Draw(DigView[] digs, Cave[] caves)
@@ -857,6 +876,8 @@ static class CaveView
 
             bool within = cavity is Tunnel && Array.Exists(group, c => c.Inside(_eye) > 0);
             Show(d.Current, within);
+            if (d.Current is { Falls.Length: > 0 } wet && Vector3.Distance(cavity.Origin, _eye) < cavity.Reach + 900)
+                for (int i = 0; i < wet.Falls.Length; i++) _c.Meshes.Draw($"{id}-fall-{i}", [Springs.Moved(wet.Falls[i], i, _waterClock)], null);
             Show(d.Next, within);
             if (d.Current is { Glows.Length: > 0 } lit && Vector3.Distance(cavity.Origin, _eye) < cavity.Reach + 900)
                 foreach (var g in lit.Glows) lamps.Add(new WorldLight(g + new Vector3(0, 5, 0), new Vector3(0.35f, 0.85f, 0.8f), 0.55f, 75, WorldLightType.Point, -Vector3.UnitY, 0, 0, 1,
@@ -1057,6 +1078,7 @@ static class CaveView
             cliff = $"{bare}|coat|{coat}|{(1 + 2.2f * mood.Wet).ToString(CultureInfo.InvariantCulture)}";
         }
         var glows = new List<Vector3>();
+        var falls = new List<ModMesh>();
         var mouth = holder is Cave natural ? natural.Mouth : holder.Entrance?.Point ?? new(holder.Origin.X, holder.Origin.Z);
         var colour = ToneAt(mouth.X, mouth.Y);
         var rockTint = CliffTint(biome, colour);
@@ -1067,6 +1089,13 @@ static class CaveView
         {
             foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius), Fused.Taken(cave), mood!, Decorations.Of(cave), glows))
                 Save(mesh, material.StartsWith(Prefix, StringComparison.Ordinal) ? material : Prefix + material, inside);
+            if (Springs.Of(cave, mood!) is { } spring && !neighbors.Any(v => v is Tunnel && v.Field(spring.Foot + new Vector3(0, 8, 0)) > -spring.Reach))
+                for (int i = 0; i < 2; i++)
+                {
+                    string file = Path.Combine(Folder, $"excavation-{name}-fall{i}.mesh");
+                    Springs.Fall(spring, origin, i == 1).Save(file, Prefix + Springs.Falling, (p, n) => new Vector4(0.62f, 0.66f, 0.68f, 1));
+                    falls.Add(new(file, Matrix4x4.CreateTranslation(origin)));
+                }
         }
         (cavity is Tunnel dug ? dug.Mask(Height, (x, z) => dug.Entrance is null || dug.Plan.ToShape(x, z).X >= roofStart ? float.MaxValue : Beyond(dug, x, z, 1.2f)) : cavity.Mask()).Save(holeFile, "");
         cavity.MaskFromInside(group).Save(insideFile, "");
@@ -1078,8 +1107,8 @@ static class CaveView
             .Select(g => (Path.GetFileName(g.First().File), g.Key, g.Select(m => new ModMesh(m.File, place)).ToArray()));
         string screenFile = Path.Combine(Folder, $"excavation-{name}-screen.mesh");
         if (!screen.Empty) screen.Save(screenFile, cliff);
-        return new([.. parts], [.. meshes.Select(m => m.File), holeFile, insideFile, .. screen.Empty ? Array.Empty<string>() : [screenFile]], Volume(holeFile), Volume(insideFile),
-            screen.Empty ? null : (Path.GetFileName(screenFile), rockTint, new ModMesh(screenFile, place))) { Glows = [.. glows] };
+        return new([.. parts], [.. meshes.Select(m => m.File), .. falls.Select(f => f.Mesh), holeFile, insideFile, .. screen.Empty ? Array.Empty<string>() : [screenFile]], Volume(holeFile), Volume(insideFile),
+            screen.Empty ? null : (Path.GetFileName(screenFile), rockTint, new ModMesh(screenFile, place))) { Glows = [.. glows], Falls = [.. falls] };
 
         void Save(Mesh mesh, string material, bool inside)
         {
