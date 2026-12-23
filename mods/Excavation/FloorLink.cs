@@ -33,13 +33,16 @@ public sealed record FloorLink(string Parent, Vector2 Head, float Run, float Upp
 
     const float Lid = Depth - 12;
 
+    /// One shape per length. Shapes compare their boxes by reference, and a new one every frame would make the view link all the caves again every frame.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<float, Shape> Ways = [];
+
     /// What is seen of the room below and of the way down: rock carved like that of any other piece. The way down opens the floor above it.
     internal static IEnumerable<(string Id, Tunnel Piece)> Carved(DigView dig)
     {
         if (dig is not { Below: { } link, Started: true }) yield break;
         yield return (dig.Id, new(dig.Plan with { Link = 1 }, dig.Floor, dig.Plan.Shape.End + 4, Lid: Lid));
         float end = link.Run + Landing;
-        yield return (dig.Id + "-way", new(new(new Shape("Way down", [new(0, end, RampHalf)]), link.Head, dig.Plan.Forward, 0, 1), link.Upper, end + 4,
+        yield return (dig.Id + "-way", new(new(Ways.GetOrAdd(end, x => new("Way down", [new(0, x, RampHalf)])), link.Head, dig.Plan.Forward, 0, 1), link.Upper, end + 4,
             Ramp: new(0, link.Run, dig.Floor)));
     }
 
