@@ -67,6 +67,8 @@ sealed class Scatterer(ModTerrain terrain)
     internal (int Cell, Cave? Cave)? Find(World world, PopulationData data, IReadOnlySet<int> made,
         IReadOnlyDictionary<int, int> redo, IReadOnlyList<Cave> caves)
     {
+        // Nobody is near it any more: it waits, and starts over with the same dice when somebody comes back.
+        if (_search is { } left && world.Tick % 60 == 0 && !Viewers(world).Any(eye => Far(left.Cell, eye) < Reach)) _search = null;
         if (_search is null)
         {
             if (world.Tick % 60 != 0 || Pick(world, made) is not { } next) return null;
@@ -91,27 +93,41 @@ sealed class Scatterer(ModTerrain terrain)
     static (int Cell, Vector2 At)? Pick(World world, IReadOnlySet<int> made)
     {
         (int Id, float Far, Vector2 At) best = (-1, Reach, default);
-        if (world.Settings.Server is null && world.ViewPosition is { } view) Consider(view);
-        else if (world.Settings.Server is not null)
-            for (int slot = 0; slot < world.Characters.HighWater; slot++)
-                if (world.Characters.Next[slot].Alive && world.Characters.Cold(slot) is { IsPlayer: true }) Consider(world.Characters.Next[slot].Position);
+        foreach (var eye in Viewers(world)) Consider(eye);
 
         return best.Id < 0 ? null : (best.Id, best.At);
 
-        void Consider(Vector3 at)
+        void Consider(Vector2 eye)
         {
-            var eye = new Vector2(at.X, at.Z);
-            int radius = (int)(Reach / Cell) + 1, cx = Index(at.X), cz = Index(at.Z);
+            int radius = (int)(Reach / Cell) + 1, cx = Index(eye.X), cz = Index(eye.Y);
             for (int z = cz - radius; z <= cz + radius; z++)
                 for (int x = cx - radius; x <= cx + radius; x++)
                 {
                     int id = z * Sides + x;
                     if (x < 0 || z < 0 || x >= Sides || z >= Sides || made.Contains(id)) continue;
-                    var corner = Corner(x, z);
-                    float far = Vector2.Distance(eye, Vector2.Clamp(eye, corner, corner + new Vector2(Cell)));
+                    float far = Far(id, eye);
                     if (far < best.Far) best = (id, far, eye);
                 }
         }
+    }
+
+    /// Where squares are settled around: the view of a lone player, or every player's character on a server.
+    static IEnumerable<Vector2> Viewers(World world)
+    {
+        if (world.Settings.Server is null)
+        {
+            if (world.ViewPosition is { } view) yield return new(view.X, view.Z);
+            yield break;
+        }
+        for (int slot = 0; slot < world.Characters.HighWater; slot++)
+            if (world.Characters.Next[slot].Alive && world.Characters.Cold(slot) is { IsPlayer: true })
+                yield return new(world.Characters.Next[slot].Position.X, world.Characters.Next[slot].Position.Z);
+    }
+
+    static float Far(int cell, Vector2 eye)
+    {
+        var corner = Corner(cell % Sides, cell / Sides);
+        return Vector2.Distance(eye, Vector2.Clamp(eye, corner, corner + new Vector2(Cell)));
     }
 
     public static int SquareOf(Vector2 p) => Index(p.Y) * Sides + Index(p.X);

@@ -5,7 +5,7 @@ namespace Excavation;
 
 public sealed partial class Generator
 {
-    const int TownAttempts = 4, TownSegments = 96, TownWorkPerTick = 8;
+    const int TownAttempts = 4, TownSegments = 96, TownWorkPerTick = 24;
     const float TownFall = 0.45f, LevelGap = 16, Rock = 22, Overhang = 22;
     IEnumerator<int>? _townLayout;
     Cave? _finishedTown;
