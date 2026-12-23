@@ -295,7 +295,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
             var id = world.LastingIds.Find(new(who));
             if (!world.Characters.TryResolveNext(id, out int slot) || world.Characters.Cold(slot) is not { } cold) continue;
             // Several witnesses of one deed are one deed.
-            bool known = _wanted.TryGetValue(who, out var before) && Price(before.Code) >= Price(crime.Code);
+            bool known = _wanted.TryGetValue(who, out var before) && before.Town == crime.Town && Price(before.Code) >= Price(crime.Code);
             _wanted[who] = new(crime.Town, known ? before!.Code : crime.Code, world.GameHours + Hunt);
             if (known) continue;
             world.SystemOf<CrimeSystem>()?.AssignBounty(world, id, crime.Faction, Price(crime.Code));

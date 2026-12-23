@@ -88,7 +88,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
             _planned = true;
             Plan();
         }
-        _none = Residents.FitToRegion(world, data, default, CaveKind.Town) != CaveKind.Town;
+        if (_done.Count < Sides * Sides) _none = Residents.FitToRegion(world, data, default, CaveKind.Town) != CaveKind.Town;
         if (_done.Count < Sides * Sides && !_none && Halls.TownAssets is { IsCompletedSuccessfully: true }) Advance(world, work, data);
         Approach(world, work);
     }

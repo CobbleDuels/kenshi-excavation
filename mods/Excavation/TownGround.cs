@@ -18,11 +18,12 @@ static class TownGround
     public static void Install(ModContext c, Func<DigLayouts?> layout, Func<DigActivity?> activity)
     {
         Hooks.Patch(c, typeof(ConstructionSystem), "Place", prefix: new(typeof(TownGround), nameof(Allow)));
+        Hooks.Patch(c, typeof(ConstructionSystem), "RelocateSite", prefix: new(typeof(TownGround), nameof(AllowMove)));
         c.AddPlacementRule(new()
         {
             Refuse = ask =>
             {
-                if (layout() is not { } now || activity() is not { } people) return null;
+                if (ask.Carrier is not null || layout() is not { } now || activity() is not { } people) return null;
                 foreach (var cave in now.Caves)
                     if (cave.Kind == CaveKind.Town && Within(cave, ask.Position) && people.Residents.Values.Contains(cave.Id)) return Reason;
                 return null;
@@ -33,10 +34,18 @@ static class TownGround
     /// The server refuses it too, whatever the client says. A carrier's own floor is nobody's ground.
     static bool Allow(World world, PlannedBuilding plan, int faction, ref BuildSite? __result)
     {
-        if (world.SystemOf<DigWork>() is not { } work || world.CarrierSpaces.OpenAt(plan.Position) is not null
-            || !Array.Exists(work.Caves, c => c.IsTown && c.Groups.Count > 0 && Within(c, plan.Position))) return true;
-        world.PostAbout(faction, Reason);
+        if (Free(world, plan.Position, faction)) return true;
         __result = null;
+        return false;
+    }
+
+    static bool AllowMove(World world, MoveBuilding move, int faction) => Free(world, move.Position, faction);
+
+    static bool Free(World world, Vector3 at, int faction)
+    {
+        if (world.SystemOf<DigWork>() is not { } work || !float.IsFinite(at.X + at.Y + at.Z) || world.CarrierSpaces.OpenAt(at) is not null
+            || !Array.Exists(work.Caves, c => c.IsTown && c.Groups.Count > 0 && Within(c, at))) return true;
+        world.PostAbout(faction, Reason);
         return false;
     }
 }

@@ -17,6 +17,7 @@ static class Stones
     const float Far = 500; // the largest pile of rocks
     const float Body = 9;
     static Func<DigView[]> _digs = null!;
+    static string _prefix = "";
     static CollisionCache? _shapes;
     static GameDatabase? _data;
     static Func<GameInstall?> _install = null!;
@@ -24,12 +25,21 @@ static class Stones
 
     public static void Install(ModContext c, Func<DigView[]> digs)
     {
+        _prefix = c.Id + "/";
         (_digs, _data, _install) = (digs, c.Data, () => c.Terrain._host.Install);
         Hooks.Patch(c, typeof(ZoneGeometryGatherer), "AddFoliageObstacle", prefix: new(typeof(Stones), nameof(Stays)));
     }
 
     /// The engine sets rocks on the ground as it is now, so one that stands over a cave would end up inside it, unseen and in everybody's way.
-    static bool Fell(ZoneGeometryGatherer at, Vector3 p) => at._map.HeightAt(p.X, p.Z, TerrainPatches.Empty) - at.TerrainHeight(p.X, p.Z) > 60;
+    static bool Fell(ZoneGeometryGatherer at, Vector3 p)
+    {
+        if (at._map.HeightAt(p.X, p.Z, TerrainPatches.Empty) - at.TerrainHeight(p.X, p.Z) <= 60 || at._map.Edits?.Current is not { } edits) return false;
+        var (column, row) = WorldLayout.ToSample(p.X, p.Z);
+        int c = (int)Math.Round(column), r = (int)Math.Round(row);
+        foreach (var patch in edits.All)
+            if (patch.Id.StartsWith(_prefix, StringComparison.Ordinal) && patch.TryGet(c, r, out _)) return true;
+        return false;
+    }
 
     static bool Stays(ZoneGeometryGatherer __instance, FoliageObstacles.FoliageObstacle o) =>
         !Fell(__instance, o.Position) && !InTheWay(_digs(), o.Position, o.Transform, o.Walkable ? null : o.Collision, __instance._collision);
