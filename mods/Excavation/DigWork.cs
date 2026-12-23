@@ -252,6 +252,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     bool CloseCave(World world, Cave c)
     {
         if (Occupied(world, c, 200)) return false;
+        world.SystemOf<CaveGuests>()?.Remove(world, c);
         if (world.SystemOf<Meitou.Simulation.Population.PopulationSystem>() is { } population)
             foreach (var g in c.Groups)
                 if (world.Platoons.FindByTag(mod, g.Tag) is { } p) population.DespawnPlatoon(world, p.Id);
@@ -399,7 +400,9 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     public void SlowWorld(World world)
     {
         Migrate(world);
-        _data ??= world.SystemOf<Meitou.Simulation.Population.PopulationSystem>()?.Data;
+        var population = world.SystemOf<Meitou.Simulation.Population.PopulationSystem>();
+        _data ??= population?.Data;
+        var guests = world.SystemOf<CaveGuests>();
         if (_cleaning is { } faction)
         {
             _cleaning = null;
@@ -417,6 +420,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         }
         if (world.Tick % 60 == 0) UpdateReady(world);
         foreach (var c in Caves)
+        {
             if (!c.Accessible)
             {
                 if (c.Populated) Residents.Update(world, c, mod);
@@ -432,6 +436,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 Residents.Update(world, c, mod);
                 if (_data is not null) CaveLife.Update(world, c, _data, mod, settings.Retake, (faction, line) => Notice(world, faction, line));
             }
+            if (c.Populated && population is not null) guests?.Update(world, c, population);
+        }
         DoRepairs(world);
         SealBreaches(world);
         if (_oldStairs.Count > 0) CloseOldStairs(world);

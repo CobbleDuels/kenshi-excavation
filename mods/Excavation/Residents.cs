@@ -56,7 +56,8 @@ static class Residents
         "62658-Dialogue.mod", "42087-rebirth.mod", // traveller and skeleton searcher
     ];
 
-    const string Campfire = "16848-nodes_otto1.mod", Bed = "16845-nodes_otto1.mod", Chest = "3466-otto.mod", Torch = "5437-new_furniture_otto.mod", LargeTorch = "44905-rebirth.mod", Cage = "1783-gamedata.base",
+    internal const string Cage = "1783-gamedata.base";
+    const string Campfire = "16848-nodes_otto1.mod", Bed = "16845-nodes_otto1.mod", Chest = "3466-otto.mod", Torch = "5437-new_furniture_otto.mod", LargeTorch = "44905-rebirth.mod",
         Boxes = "5193-TwoStorey.mod", Throne = "56107-Newwworld.mod", Barrels = "896-gamedata.base";
     static readonly string[] Tents = ["18026-small_changes_otto.mod", "2330-Cannibals.mod", "2614-Cannibals.mod"];
     const string LargeTent = "18028-small_changes_otto.mod";
@@ -136,6 +137,9 @@ static class Residents
         cave.Furnished = cave.Kind is not (CaveKind.Den or CaveKind.Empty);
         switch (cave.Kind)
         {
+            case CaveKind.Den when CaveGuests.HasGuest(cave):
+                break;
+
             case CaveKind.Den:
                 var animal = Pick(beasts, t => t.Weight, new(RobotSpiders, AncientMachines));
                 MoveIn(animal, deep, r.Next(3, 7), AttackAll, false);
@@ -272,6 +276,7 @@ static class Residents
             var rest = new List<string> { Chest, Torch, Boxes };
             if (headquarters) rest.AddRange([Torch, Chest, Torch, Chest, LargeTorch, Barrels, Torch, Boxes, LargeTorch, Cage, Torch, Cage, LargeTorch]);
             else if (radius > 70) rest.Add(LargeTorch);
+            if (cave.Kind == CaveKind.Hideout && wave is null && CaveGuests.HasGuest(cave)) rest.Add(Cage);
             rest.AddRange(furniture.OrderBy(_ => r.Next()).Take(headquarters ? 6 : 2));
             for (int i = 0; i < rest.Count; i++) Build(rest[i], center + Toward(a + i * MathF.Tau / rest.Count) * radius * 0.74f, a + i * MathF.Tau / rest.Count);
             if (radius < 85) return;

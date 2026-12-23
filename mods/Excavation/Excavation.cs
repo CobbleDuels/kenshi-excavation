@@ -72,6 +72,7 @@ public sealed class Excavation : IMod, IModDataPhase
         Net.Install(c);
         Halls.Prepare(c);
         c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain, job), anchor);
+        c.AddSystem("guests", _ => new CaveGuests(c.Id), anchor);
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
         c.AddSystem("breaches", _ => new BreachSource(), anchor);
