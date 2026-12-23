@@ -372,6 +372,17 @@ static class CaveView
         return best;
     }
 
+    /// The same for someone at that height, where one room is under another.
+    static ICavity? CavityAt(float x, float z, float y)
+    {
+        if (Floors.Length == 0) return Under(x, z);
+        ICavity? best = null;
+        float highest = float.NegativeInfinity;
+        foreach (var t in _tunnels)
+            if (t.InPlan(x, z) && t.FloorAt(x, z) is var floor && y >= floor - 24 && floor > highest && t.Inside(new(x, floor + 4, z)) > 0) (best, highest) = (t, floor);
+        return best ?? Under(x, z);
+    }
+
     /// Is there rock at this point?
     internal static bool Rock(Vector3 p, float clearance = 0) => p.Y + clearance < Height(p.X, p.Z) && !InTunnel(p) && !Fused.Open(p);
 
@@ -396,13 +407,16 @@ static class CaveView
     static float? LowerFloor(float x, float z, float y)
     {
         foreach (var (floor, _) in Floors)
-        {
-            var link = floor.Lower.Below!;
-            if (y > floor.Origin.Y - 12 || y < floor.Lower.Floor - 24) continue;
-            if (link.Cut(floor.Lower.Plan.Forward).Contains(x, z)) return FloorView.Surface(floor.Ramp, x, z) ?? link.Grade(new(x, z), floor.Lower.Plan.Forward, floor.Lower.Floor);
-            if (floor.Lower.IsOpenAt(new(x, z))) return floor.Lower.Floor;
-        }
+            if (LowerFloor(floor, x, z, y) is { } low) return low;
         return null;
+    }
+
+    static float? LowerFloor(FloorGeometry floor, float x, float z, float y)
+    {
+        var link = floor.Lower.Below!;
+        if (y > floor.Origin.Y - 12 || y < floor.Lower.Floor - 24) return null;
+        if (link.Cut(floor.Lower.Plan.Forward).Contains(x, z)) return FloorView.Surface(floor.Ramp, x, z) ?? link.Grade(new(x, z), floor.Lower.Plan.Forward, floor.Lower.Floor);
+        return floor.Lower.IsOpenAt(new(x, z)) ? floor.Lower.Floor : null;
     }
 
     static bool FloorNear(float x, float z, float y, out float height, out Vector3 normal)
@@ -507,49 +521,17 @@ static class CaveView
             var p = origin + direction * before;
             var inside = TunnelAt(p);
             _onTop = inside is null && Under(p.X, p.Z) is not null;
-            if (inside is Tunnel && Floors.Any(f => f.Floor.Lower.Below?.Opens(new(p.X, p.Z), f.Floor.Lower.Plan.Forward) == true
-                && MathF.Abs(f.Floor.Origin.Y - inside.FloorAt(p.X, p.Z)) < 5))
-                return deck ?? p with { Y = Height(p.X, p.Z) };
             return p with { Y = inside?.FloorAt(p.X, p.Z) ?? Height(p.X, p.Z) };
         }
         if (deck is not null) _onTop = false;
         return deck;
     }
 
-    internal static ModMesh[] FloorMesh(FloorGeometry floor, NavBox[] boxes, string name)
-    {
-        if (boxes.Length == 0) return [];
-        var mesh = new Mesh();
-        foreach (var box in boxes)
-        {
-            var corners = box.Corners();
-            var indices = NavBox.Indices;
-            for (int i = 0; i < indices.Length; i += 3)
-            {
-                var a = corners[indices[i]] - floor.Origin;
-                var b = corners[indices[i + 1]] - floor.Origin;
-                var c = corners[indices[i + 2]] - floor.Origin;
-                var normal = Vector3.Normalize(Vector3.Cross(b - a, c - a));
-                var u = Vector3.Normalize(Vector3.Cross(normal, MathF.Abs(normal.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitY));
-                var v = Vector3.Cross(normal, u);
-                mesh.Triangle(Vertex(a), Vertex(b), Vertex(c));
-
-                Mesh.Vertex Vertex(Vector3 p) => new(p, normal, u, new(Vector3.Dot(p, u) / 24, Vector3.Dot(p, v) / 24));
-            }
-        }
-        string file = Path.Combine(Folder, $"{name}-{Interlocked.Increment(ref _made)}.mesh");
-        mesh.Save(file, Material(BiomeAt(floor.Origin.X, floor.Origin.Z)));
-        return [new(file, Matrix4x4.CreateTranslation(floor.Origin))];
-    }
-
-    internal static void RetireFloorMeshes(ModMesh[]? slab, ModMesh[]? ramp) =>
-        Trash.Enqueue((Environment.TickCount64 + KeepFor, [.. (slab ?? []).Concat(ramp ?? []).Select(m => m.Mesh)]));
-
     static ICavity? CameraTunnel(StrategyCamera? c)
     {
         if (c is null) return null;
         var (x, z) = (c.PivotXz.X, c.PivotXz.Y);
-        if (Under(x, z) is not { } t) return null;
+        if (CavityAt(x, z, c._pivotY) is not { } t) return null;
         float floor = t.FloorAt(x, z);
         // Where pieces join, the highest ceiling of that level counts: the end of a small one is lower than the camera, which would come out over the mountain.
         return Height(x, z) > floor + 20
@@ -598,9 +580,10 @@ static class CaveView
         _fits = float.PositiveInfinity;
         if (_tunnels.Length == 0) return;
         var camera = game.Camera;
-        if (game.Session.Camera.IsFree || CameraTunnel(game.Session.Camera.Strategy) is null || Under(camera.Target.X, camera.Target.Z) is not { } t) return;
+        if (game.Session.Camera.IsFree || game.Session.Camera.Strategy is not { } looking || CameraTunnel(looking) is null
+            || CavityAt(camera.Target.X, camera.Target.Z, looking._pivotY) is not { } t) return;
         // The game has just lifted the camera over the mountain; here it looks at whoever is on the floor.
-        var target = camera.Target with { Y = t.FloorAt(camera.Target.X, camera.Target.Z) + LookHeight };
+        var target = camera.Target with { Y = (LowerFloor(camera.Target.X, camera.Target.Z, looking._pivotY) ?? t.FloorAt(camera.Target.X, camera.Target.Z)) + LookHeight };
         if (!InTunnel(target)) return;
 
         camera.Target = target;
@@ -694,7 +677,7 @@ static class CaveView
             // Follows the cavity floor, or leaves through the mouth to ground on the same level.
             var p = from + d;
             float terrain = Height(p.X, p.Y);
-            if (Under(p.X, p.Y) is not { } t) return terrain < __instance._pivotY + 12;
+            if (CavityAt(p.X, p.Y, __instance._pivotY) is not { } t) return terrain < __instance._pivotY + 12;
             float floor = t.FloorAt(p.X, p.Y);
             return terrain < floor + 12 || t.Inside(new(p.X, floor + 4, p.Y)) > 0;
         }
@@ -726,7 +709,8 @@ static class CaveView
         foreach (var set in patches.All)
             if (set.Id.StartsWith(_c.Id + "/" + Fused.Prefix, StringComparison.Ordinal)) patches = patches.Without(set.Id);
         foreach (var o in _digs)
-            if (!o.Downward && !o.IsRamp)
+            if (o.Below is not null) patches = patches.Without(_c.Id + "/" + o.Id);
+            else if (!o.Downward && !o.IsRamp)
             {
                 patches = patches.Without(_c.Id + "/" + o.Id);
                 // Coming out of a cave there is no mouth on the outside: the mountain above stays as it is.
@@ -862,6 +846,7 @@ static class CaveView
         Publish();
         Fused.Draw(_c);
         (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(o => o.Tunnel is not null).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
+            .. digs.SelectMany(FloorLink.Carved).Select(p => (p.Id, (ICavity)p.Piece)),
             .. Joints.Between(digs).Select(j => (j.Id, (ICavity)j.Piece)),
             .. caves.Where(c => Vector2.Distance(c.Mouth, new(_eye.X, _eye.Z)) < (Drawings.ContainsKey(c.Id) ? SeeUpTo + 600 : SeeUpTo)).OrderBy(c => Vector2.DistanceSquared(c.Mouth, new(_eye.X, _eye.Z))).Select(c => (c.Id, (ICavity)c))];
         foreach (string id in Drawings.Keys.Except(openCavities.Select(t => t.Id)).ToArray())
@@ -878,13 +863,11 @@ static class CaveView
         foreach (var (id, cavity) in openCavities)
         {
             var (neighbors, group, signature) = _links[id];
-            var floor = Floors.Select(f => f.Floor).FirstOrDefault(f => f.Lower.Below?.Parent == id);
-            if (floor is not null) signature += "/floor-" + floor.Lower.Id;
             if (!Drawings.TryGetValue(id, out var d)) Drawings[id] = d = new();
             if (d.Next is null && d.Making is null && d.Requested != signature)
             {
                 d.Requested = signature;
-                _queue = d.Making = _queue.ContinueWith(_ => Make(id, cavity, neighbors, group, floor), TaskScheduler.Default);
+                _queue = d.Making = _queue.ContinueWith(_ => Make(id, cavity, neighbors, group), TaskScheduler.Default);
             }
             if (d.Making is { IsCompleted: true } finished)
             {
@@ -1027,7 +1010,7 @@ static class CaveView
         if (inst.Placed.MeshPath.StartsWith(Folder, StringComparison.Ordinal)) __result = 1;
     }
 
-    static Rendered Make(string id, ICavity cavity, ICavity[] neighbors, ICavity[] group, FloorGeometry? floor)
+    static Rendered Make(string id, ICavity cavity, ICavity[] neighbors, ICavity[] group)
     {
         var origin = cavity.Origin;
         float roofStart = cavity is Tunnel tunnel ? tunnel.RoofStart(Height) : float.PositiveInfinity;
@@ -1069,8 +1052,6 @@ static class CaveView
                 if (cavity is Cave) high = MathF.Max(high, Original(m.X, m.Z));
                 f = MathF.Max(high - m.Y + (m.Y < cavity.FloorAt(m.X, m.Z) + 0.5f ? 12 : 1), pastRoofStart);
             }
-            if (floor is not null && floor.Lower.IsOpenAt(new(m.X, m.Z)))
-                f = MathF.Min(f, MathF.Abs(m.Y - floor.Origin.Y) - 5);
             return f;
         }
 

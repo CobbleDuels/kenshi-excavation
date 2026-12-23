@@ -5,10 +5,11 @@ namespace Excavation;
 /// The cavity of a dig that goes into the mountain: rounded above, flat floor, domed end. It is what is seen;
 /// the walkable ground is the trench of the TerrainPatch, hidden by CaveView.
 /// In the plane of the dig, X goes into the mountain and Y is sideways.
+/// Lid is the highest its roof can go above the floor, for a room with another one on top.
 /// Throat is how far a piece dug from a cave moves back into it; null when it is entered from outside or from another piece.
-public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = null, BreachRamp? Ramp = null) : ICavity
+public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = null, BreachRamp? Ramp = null, float Lid = float.MaxValue) : ICavity
 {
-    public string Signature => $"{Plan} {Floor} {End} {Throat} {Ramp}";
+    public string Signature => $"{Plan} {Floor} {End} {Throat} {Ramp} {Lid}";
     public Vector3 Origin => new(Plan.Origin.X, Floor, Plan.Origin.Y);
     public float Reach => Plan.Shape.Reach + 20;
     public (float Min, float Max) Heights => (MathF.Min(Floor, Ramp?.Floor ?? Floor), MathF.Max(Floor, Ramp?.Floor ?? Floor) + MathF.Max(100, (1 + FloorCut) * MaxHeight * Plan.Shape.Tallness + 10));
@@ -69,7 +70,7 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
         float width = MathF.Max(Plan.Shape.CircleRadius > 0 ? half : (Walkable(half) + 3) / MathF.Cos(MathF.Asin(FloorCut)), 4);
         float missing = Math.Clamp((End - x) / Tip, 0, 1);
         float tip = MathF.Sqrt(MathF.Max(0, 1 - (1 - missing) * (1 - missing)));
-        return (width * tip, MathF.Min(width, MaxHeight) * Plan.Shape.Tallness * tip);
+        return (width * tip, MathF.Min(MathF.Min(width, MaxHeight) * Plan.Shape.Tallness, Lid / (1 + FloorCut)) * tip);
     }
 
     static float CenterHeight(float height) => FloorCut * height; // height of the center above the floor: the floor cuts the circle

@@ -10,7 +10,7 @@ namespace Excavation;
 sealed class FloorView(ModContext context)
 {
     readonly uint _owner = CarrierId.OwnerOf(context.Id);
-    readonly Dictionary<string, (FloorGeometry Floor, bool Installed, ModMesh[]? Slab, ModMesh[]? Ramp)> _draw = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (FloorGeometry Floor, bool Installed)> _draw = new(StringComparer.Ordinal);
     DigLayouts? _layout;
     TerrainPatches? _patches;
     int _generation = -1, _world = -1;
@@ -34,7 +34,7 @@ sealed class FloorView(ModContext context)
                 foreach (string id in _draw.Keys.Where(id => !active.ContainsKey(id)).ToArray()) Remove(id);
                 foreach (var (id, lower) in active)
                     if (!_draw.ContainsKey(id) && layout!.Digs.FirstOrDefault(d => d.Id == lower.Below!.Parent) is { } upper)
-                        _draw.Add(id, (FloorGeometry.Create(_owner, lower, upper), false, null, null));
+                        _draw.Add(id, (FloorGeometry.Create(_owner, lower, upper), false));
             }
         }
 
@@ -50,13 +50,6 @@ sealed class FloorView(ModContext context)
                 && (floor.Lower.IsOpenAt(new(target.X, target.Z)) || link.Cut(floor.Lower.Plan.Forward).Contains(target.X, target.Z)))
                 hidden.Add(floor.Slab.Carrier);
 
-            if (Vector3.DistanceSquared(target, floor.Origin) < 3000 * 3000)
-            {
-                item.Slab ??= CaveView.FloorMesh(floor, floor.Slabs, floor.Key + "-slab");
-                item.Ramp ??= CaveView.FloorMesh(floor, [floor.Ramp], floor.Key + "-ramp");
-                if (item.Slab.Length > 0) context.Meshes.Draw(floor.Key, item.Slab, null, floor.Slab.Carrier);
-                context.Meshes.Draw(floor.Key + "-ramp", item.Ramp);
-            }
             _draw[id] = item;
         }
         frame.HiddenCarriers = hidden;
@@ -73,7 +66,6 @@ sealed class FloorView(ModContext context)
     {
         if (!_draw.Remove(id, out var item)) return;
         context.Navigation.Remove(item.Floor.Key);
-        CaveView.RetireFloorMeshes(item.Slab, item.Ramp);
     }
 
     internal static Vector3 Normal(NavBox box) => Vector3.Transform(Vector3.UnitY, box.Rotation);

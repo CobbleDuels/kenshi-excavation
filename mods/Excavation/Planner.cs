@@ -215,14 +215,14 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
             run = Run();
         }
         float Run() => MathF.Floor((distance - FloorLink.Landing) / Step) * Step;
-        float Slope() => MathF.Atan((upper.Floor - floor) / run) * 180 / MathF.PI;
+        float Slope() => MathF.Atan((upper!.Floor - floor) / run) * 180 / MathF.PI;
         if (run <= 0 || Slope() > MaxSlope)
             return Refuse("This room is too small for a ramp to the floor below: point at the end of a longer one");
         if (distance > FloorLink.MaxDistance) return Refuse("Move closer to the upper excavation");
         if (!AtUpper(station) || !AtUpper(head - forward * Step))
             return Refuse("Line up the ramp with a clear floor in the upper excavation");
 
-        var link = new FloorLink(upper.Id, head, run, upper.Floor);
+        var link = new FloorLink(upper!.Id, head, run, upper.Floor);
         float half = shape.CircleRadius > 0 ? shape.CircleRadius : shape.Boxes.Max(b => b.HalfWidth);
         if (!InWorld(station) || !InWorld(plan.ToMap(new(shape.Start, -half))) || !InWorld(plan.ToMap(new(shape.Start, half)))
             || !InWorld(plan.ToMap(new(shape.End, -half))) || !InWorld(plan.ToMap(new(shape.End, half))))
@@ -242,7 +242,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
         return Dig.Create("", plan, floor, true, Read, below: link) is { } dig
             ? new(plan, floor, dig, null, Neighbor: upper) : Refuse("Nothing left to dig here");
 
-        bool AtUpper(Vector2 p) => upper.IsOpenAt(p) && MathF.Abs(Ground(p) - upper.Floor) <= 3;
+        bool AtUpper(Vector2 p) => upper!.IsOpenAt(p) && MathF.Abs(Ground(p) - upper.Floor) <= 3;
     }
 
     /// Why the plan does not work there; null when it does.

@@ -142,7 +142,7 @@ static class Stones
     {
         var (x, z) = WorldLayout.ZoneOrigin(zone.Zone.Zone);
         Vector2 middle = new((float)x + WorldLayout.ZoneSize / 2f, (float)z + WorldLayout.ZoneSize / 2f);
-        digs = Array.FindAll(digs, dig => dig.Started && (dig.IsRamp || dig.Downward)
+        digs = Array.FindAll(digs, dig => dig.Started && dig.Below is null && (dig.IsRamp || dig.Downward)
             && Vector2.Distance(dig.Plan.Origin, middle) < WorldLayout.ZoneSize + dig.Plan.Shape.Reach + Far);
         if (digs.Length == 0) return zone;
 

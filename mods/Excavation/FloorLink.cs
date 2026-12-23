@@ -31,6 +31,18 @@ public sealed record FloorLink(string Parent, Vector2 Head, float Run, float Upp
             ? float.Lerp(Upper, low, Math.Clamp(local.X / Run, 0, 1)) : low;
     }
 
+    const float Lid = Depth - 12;
+
+    /// What is seen of the room below and of the way down: rock carved like that of any other piece. The way down opens the floor above it.
+    internal static IEnumerable<(string Id, Tunnel Piece)> Carved(DigView dig)
+    {
+        if (dig is not { Below: { } link, Started: true }) yield break;
+        yield return (dig.Id, new(dig.Plan with { Link = 1 }, dig.Floor, dig.Plan.Shape.End + 4, Lid: Lid));
+        float end = link.Run + Landing;
+        yield return (dig.Id + "-way", new(new(new Shape("Way down", [new(0, end, RampHalf)]), link.Head, dig.Plan.Forward, 0, 1), link.Upper, end + 4,
+            Ramp: new(0, link.Run, dig.Floor)));
+    }
+
     Vector2 Local(Vector2 p, Vector2 forward)
     {
         var d = p - Head;
