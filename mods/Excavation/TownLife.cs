@@ -1,0 +1,520 @@
+using System.Numerics;
+using Meitou.Data.Gameplay;
+using Meitou.Data.Gameplay.Ai;
+using Meitou.Simulation;
+using Meitou.Simulation.Ai;
+using Meitou.Simulation.Bodies;
+using Meitou.Simulation.Crime;
+using Meitou.Simulation.Factions;
+using Meitou.Simulation.Locks;
+using Meitou.Simulation.Population;
+
+namespace Excavation;
+
+/// The underground settlement uses normal NPC templates, shops, combat and recruitment.
+static class TownLife
+{
+    const string Bar = "44856-rebirth.mod", Mechanic = "44855-rebirth.mod", Traveller = "62658-Dialogue.mod", Drifters = "51707-rebirth.mod";
+    const string GenericRecruits = "43975-rebirth.mod";
+    const string Gate = "gate", Patrol = "patrol", Visit = "visit", Raid = "raid";
+    const float Nearby = 1700, SpawnBuffer = 120, OutsideSight = 1500;
+    const double VendorHours = 24;
+
+    enum Role { Vendor, Recruit, Resident, Guard, Patrol }
+    readonly record struct Post(string Name, string Template, Role Role, int Count, Vector2 At, int Lot = -1);
+    readonly record struct Eye(Vector3 At, float Range);
+
+    internal static Vector2 CounterAt(TownPlan town, int lot)
+    {
+        var building = town.Lots[lot];
+        return building.Front + building.Facing * 33 + town.Axis * 42;
+    }
+
+    internal static void Update(World world, Cave cave, PopulationSystem population, string mod, Action<int, string> notice)
+    {
+        bool turn = world.Tick % 40 == (uint)cave.Seed % 40;
+        if (!turn && (cave.Accessible || !cave.IsTown)) return;
+        var viewers = Players(world);
+        var nearby = viewers.Where(p => FlatDistance(p.At, cave.Mouth) <= Nearby || cave.Holds(p.At)).ToArray();
+        if (nearby.Length == 0)
+        {
+            if (turn && cave.TownVisits > 0) StopStandIn(Visit);
+            if (turn && cave.TownRaids > 0) StopStandIn(Raid);
+            return;
+        }
+        if (!cave.Accessible && cave.IsTown && cave.Passage.Check(world, cave) is { } pass) cave.Accessible = pass;
+        if (!turn) return;
+        var data = population.Data;
+        int faction = data.FactionIndex(Residents.TownFaction);
+        if (faction < 0 || data.IsPlayerFaction(world, faction)) return;
+
+        foreach (var p in nearby)
+        {
+            if (!cave.Holds(p.At) && FlatDistance(p.At, cave.Mouth) >= 450) continue;
+            if (!cave.IsTown) cave.Known[p.Faction] = "";
+            else if (cave.Known.TryAdd(p.Faction, CaveLife.TownName))
+                notice(p.Faction, "Found an underground town. It is marked on the map");
+        }
+        if (!cave.Accessible || (cave.Town ??= TownPlan.Fit(cave)) is not { } town) return;
+        if (!cave.IsTown)
+        {
+            Traffic(world, cave, town, population, mod, -1, faction, viewers, false);
+            Traffic(world, cave, town, population, mod, -1, faction, viewers, true);
+            return;
+        }
+        if (!cave.Populated)
+        {
+            cave.Populated = Residents.Settle(world, cave, mod);
+            if (!cave.Populated) return;
+        }
+
+        var posts = Posts(cave, town).ToArray();
+        if (cave.TownPosts.Count == 0) Residents.TownCounters(world, cave, town, faction);
+        Adopt(world, cave, mod, posts);
+        bool livedHere = cave.Groups.Count > 0 || cave.TownPosts.Count > 0;
+        bool anyLiving = cave.Groups.Any(group => Living(world, Find(world, mod, group)));
+        if (livedHere && !anyLiving && ++cave.EmptyChecks >= 4)
+        {
+            foreach (int viewer in nearby.Select(p => p.Faction).Distinct())
+                cave.Known[viewer] = "";
+            CaveLife.MakeEmpty(world, cave, data, mod, nearby[0].Faction, notice);
+            return;
+        }
+        if (anyLiving) cave.EmptyChecks = 0;
+        if (livedHere && !anyLiving) return;
+
+        // SpawnPlatoon needs a real origin. Prefer places without a town roaming pool.
+        int home = data.Sites.Where(s => s.Town.RoamingSquads.Count == 0 && (s.Record.Type is TownType.NestMarker or TownType.Null))
+            .MinBy(s => FlatDistance(s.Position, cave.Mouth))?.Index
+            ?? data.Sites.Where(s => s.Town.RoamingSquads.Count == 0)
+                .MinBy(s => FlatDistance(s.Position, cave.Mouth))?.Index
+            ?? data.Sites.MinBy(s => FlatDistance(s.Position, cave.Mouth))?.Index ?? -1;
+        var eyes = Eyes(world);
+        foreach (var post in posts)
+        {
+            string tag = Tag(cave, post.Name);
+            var group = cave.Groups.Find(g => g.Tag == tag);
+            var platoon = group is null ? null : Find(world, mod, group);
+            if (Living(world, platoon))
+            {
+                cave.TownPosts[post.Name] = -1;
+                if (platoon!.State == PlatoonState.Loaded)
+                    KeepPost(world, cave, town, group!, platoon, post);
+                continue;
+            }
+
+            if (cave.TownPosts.TryGetValue(post.Name, out double missing))
+            {
+                double hours = post.Role switch
+                {
+                    Role.Vendor => world.Settings.Server is null || world.VendorRespawn ? VendorHours : 0,
+                    Role.Recruit => world.Settings.Server is null ? ServerScaling.Default.BarRecruitRespawnHours : world.BarRecruitRespawnHours,
+                    _ => 0,
+                };
+                if (hours <= 0) continue;
+                if (missing < 0)
+                {
+                    cave.TownPosts[post.Name] = world.GameHours;
+                    continue;
+                }
+                if (world.GameHours - missing < hours) continue;
+            }
+            if (IndoorSpawn(world, cave, town, post, viewers, eyes) is not { } at) continue;
+            if (Spawn(world, population, mod, tag, faction, post.Template, home, at, post.Count) is not { } made) continue;
+            if (group is not null)
+            {
+                if (platoon is not null) Release(world, platoon, mod);
+                cave.Groups.Remove(group);
+            }
+            string behavior = post.Role is Role.Guard or Role.Patrol ? Residents.AttackEnemies : Residents.TownIdle;
+            cave.Groups.Add(new(tag, behavior, post.Role == Role.Patrol) { Platoon = made.Id });
+            cave.TownPosts[post.Name] = -1;
+        }
+
+        if (anyLiving)
+        {
+            Traffic(world, cave, town, population, mod, home, faction, viewers, false, eyes);
+            if (Traffic(world, cave, town, population, mod, home, faction, viewers, true, eyes))
+                foreach (int viewer in nearby.Select(p => p.Faction).Distinct())
+                    notice(viewer, "Bandits are approaching the underground town");
+        }
+
+        void StopStandIn(string role)
+        {
+            if (world.Platoons.FindByTag(mod, Tag(cave, role)) is { State: PlatoonState.Unloaded, ModGoal: not null } p)
+                PopulationSystem.SendPlatoon(world, p.Id, mod, (Vector2?)null);
+        }
+    }
+
+    static IEnumerable<Post> Posts(Cave cave, TownPlan town)
+    {
+        var gate = cave.Mouth + cave.Forward * (cave.Setback + 42);
+        yield return new(Gate, Residents.TownGuards, Role.Guard, 2, gate);
+        yield return new(Patrol, Residents.TownGuards, Role.Patrol, 2, town.At(45, 0));
+        yield return new("equipment", Residents.TownShop, Role.Vendor, 1, CounterAt(town, 1) + town.Axis * 19, 1);
+        yield return new("supplies", Mechanic, Role.Vendor, 1, CounterAt(town, 2) + town.Axis * 19, 2);
+        yield return new("bar", Bar, Role.Vendor, 1, CounterAt(town, 0) + town.Axis * 19, 0);
+        yield return new("recruit-1", GenericRecruits, Role.Recruit, 1, town.Lots[0].Front + town.Lots[0].Facing * 27 - town.Axis * 20, 0);
+        yield return new("recruit-2", GenericRecruits, Role.Recruit, 1, town.Lots[0].Front + town.Lots[0].Facing * 27 - town.Axis * 55, 0);
+        for (int lot = 3; lot < town.Lots.Length; lot++)
+        {
+            var house = town.Lots[lot];
+            yield return new($"home-{lot}", Residents.TownFolk, Role.Resident, 2, house.Front + house.Facing * 24, lot);
+        }
+    }
+
+    /// The first town layout used numbered tags. Keep its actual NPCs and their state when a saved town is upgraded.
+    static void Adopt(World world, Cave cave, string mod, Post[] posts)
+    {
+        if (cave.TownPosts.Count != 0) return;
+        for (int i = 0; i < cave.Groups.Count; i++)
+        {
+            var old = cave.Groups[i];
+            int prefix = cave.Id.Length + Residents.TownTag.Length;
+            if (old.Tag.Length <= prefix || !int.TryParse(old.Tag.AsSpan(prefix), out _)) continue;
+            var platoon = Find(world, mod, old);
+            string? template = platoon?.TemplateId ?? old.Behavior switch
+            {
+                Residents.AttackEnemies => Residents.TownGuards,
+                _ => null,
+            };
+            if (template == Residents.TownRecruits) template = GenericRecruits;
+            var post = posts.FirstOrDefault(p => p.Template == template && !cave.TownPosts.ContainsKey(p.Name));
+            if (post.Name is null) continue;
+            string tag = Tag(cave, post.Name);
+            if (platoon is not null) platoon.ModTags[mod] = tag;
+            cave.Groups[i] = old with { Tag = tag };
+            cave.TownPosts[post.Name] = -1;
+        }
+    }
+
+    static void KeepPost(World world, Cave cave, TownPlan town, Group group, Platoon platoon, Post post)
+    {
+        if (world.Squads.Find(platoon.SquadId) is not { } squad) return;
+        if (group.Squad != squad.Id)
+        {
+            group.Squad = squad.Id;
+            squad.HomeCentre = post.Role == Role.Patrol ? town.Center : post.At;
+            squad.HomeRadius = post.Role == Role.Patrol ? 550 : 85;
+            world.Defer(new SetSquadPackages(squad.Id, [new SquadPackage(0, group.Behavior)]) { Tick = world.Tick + 1 });
+        }
+
+        Vector2[] circuit = post.Role == Role.Patrol
+            ? [town.At(-325, 0), town.At(-325, 55), town.At(325, 55), town.At(325, 0), town.At(325, -55), town.At(-325, -55)] : [];
+        if (circuit.Length > 0 && world.Characters.TryResolveNext(squad.Leader, out int leader)
+            && FlatDistance(world.Characters.Next[leader].Position, circuit[cave.TownPatrolLeg]) <= 28)
+            cave.TownPatrolLeg = (cave.TownPatrolLeg + 1) % circuit.Length;
+        foreach (var (id, cold, at) in Members(world, platoon))
+        {
+            if (post.Role is Role.Guard or Role.Patrol && Defend(world, cave, id, cold, at)) continue;
+            if (!CanWalk(cold) || cold.Running?.Row == TaskType.MoveCusOrdered) continue;
+
+            int hour = (int)(world.GameHours * 4);
+            Vector2 to = post.At;
+            if (post.Role == Role.Patrol) to = circuit[cave.TownPatrolLeg];
+            else if (post.Role is Role.Resident or Role.Recruit)
+            {
+                var lot = town.Lots[post.Lot];
+                if ((world.Hour < 7 || world.Hour >= 19 || post.Role == Role.Recruit)
+                    && Floor(world, cave, lot.Inward(36)) is { } inside
+                    && post.Lot < cave.Furniture.Count && world.Walkability.InteriorNear(inside, 8) == cave.Furniture[post.Lot])
+                    to = lot.Inward(36) + (post.Role == Role.Recruit && post.Name == "recruit-2" ? town.Axis * 12 : Vector2.Zero);
+                else if (post.Role == Role.Resident && (hour + id.Slot) % 3 == 0)
+                    to = lot.Front + lot.Facing * 54 - town.Axis * 24;
+            }
+            if (post.Role == Role.Guard && id != squad.Leader) to += new Vector2(-cave.Forward.Y, cave.Forward.X) * 23;
+            if (Floor(world, cave, to) is { } goal && Vector3.DistanceSquared(at, goal) > (post.Role == Role.Vendor ? 9 * 9 : 16 * 16))
+                world.GiveOrder(id, TaskType.MoveCusOrdered, point: goal);
+        }
+    }
+
+    static bool Defend(World world, Cave cave, CharacterId guard, CharacterCold cold, Vector3 at)
+    {
+        if (!CanWalk(cold) || world.SystemOf<CrimeSystem>() is not { } crime) return false;
+        var table = world.Characters;
+        int suspect = -1;
+        float distance = 240 * 240;
+        for (int i = 0; i < table.HighWater; i++)
+        {
+            if (i == guard.Slot || !table.Next[i].Alive
+                || table.Cold(i) is not { Medical.Incapacitated: false, Pending: { Code: CrimeCode.Assault or CrimeCode.Terrorism2 } offence } culprit) continue;
+            var pos = table.Next[i].Position;
+            float d = Vector3.DistanceSquared(at, pos);
+            if (d >= distance || !table.TryResolveNext(offence.Victim, out int victim) || !cave.Holds(table.Next[victim].Position)
+                || crime.Factions.Lawless(offence.VictimFaction) || crime.Relations.IsHostile(cold.Faction, offence.VictimFaction)
+                || crime.Factions.Books(cold.Faction) && crime.Factions.Bandit(offence.VictimFaction)
+                || crime.Friendly(cold.Faction, culprit.Faction) && offence.VictimFaction != cold.Faction
+                || !world.Walkability.LineOfSight(at, pos)) continue;
+            suspect = i;
+            distance = d;
+        }
+        return suspect >= 0 && world.GiveOrder(guard, TaskType.FocusedMeleeAttack, table.IdOf(suspect)).CanRun;
+    }
+
+    static bool Traffic(World world, Cave cave, TownPlan town, PopulationSystem population, string mod, int home,
+        int owner, (int Faction, Vector3 At)[] players, bool raid, Eye[]? eyes = null)
+    {
+        string tag = Tag(cave, raid ? Raid : Visit);
+        ref double due = ref (raid ? ref cave.TownRaid : ref cave.TownVisit);
+        ref double until = ref (raid ? ref cave.TownRaidUntil : ref cave.TownVisitUntil);
+        ref int waves = ref (raid ? ref cave.TownRaids : ref cave.TownVisits);
+        var random = new Random(unchecked(cave.Seed * 31 + waves * 7919 + (raid ? 83737 : 37861)));
+        double now = world.GameHours;
+        Vector3? exit = Roadside(world, cave, 138);
+        Vector2 outside = exit is { } path ? Map(path) : cave.Mouth - cave.Forward * 138;
+        Vector2 approach = Roadside(world, cave, 60) is { } entry ? Map(entry) : cave.Mouth;
+        var party = world.Platoons.FindByTag(mod, tag);
+        if (party is { Dead: false })
+        {
+            var relations = population.Data.Relations;
+            bool leaving = !cave.IsTown || now >= until || (raid
+                ? relations.IsTacticalAlly(party.Faction, owner)
+                : Hostile(population.Data, party.Faction, owner));
+            if (party.State == PlatoonState.Loaded)
+            {
+                var members = Members(world, party).ToArray();
+                bool leaveStragglers = now >= until + 4;
+                if (leaving && members.All(m => !m.Cold.InCombat
+                    && (!cave.Holds(m.At) && FlatDistance(m.At, cave.Mouth) > 65 || leaveStragglers && !CanWalk(m.Cold))))
+                    Release(world, party, mod);
+                else
+                {
+                    var victims = raid && !leaving
+                        ? cave.Groups.Select(g => Find(world, mod, g)).OfType<Platoon>()
+                            .SelectMany(p => Members(world, p)).Where(m => cave.Holds(m.At) && m.Cold.Medical is { Incapacitated: false }).ToArray()
+                        : [];
+                    Vector3? target = leaving ? exit
+                        : Floor(world, cave, raid ? town.Center : town.Lots[0].Front + town.Lots[0].Facing * 45);
+                    foreach (var m in members)
+                    {
+                        if (!CanWalk(m.Cold)) continue;
+                        // The assault has a town as its objective. The squad keeps its normal faction towards everyone else.
+                        var victim = victims.Where(v => Vector3.DistanceSquared(v.At, m.At) < 210 * 210
+                            && world.Walkability.LineOfSight(m.At, v.At)).MinBy(v => Vector3.DistanceSquared(v.At, m.At));
+                        if (victim.Cold is not null && world.GiveOrder(m.Id, TaskType.FocusedMeleeAttack, victim.Id).CanRun) continue;
+                        if (target is { } goal && (m.Cold.Running?.Row != TaskType.MoveCusOrdered || leaving && goal != m.Cold.OrderQueue.Front?.Point)
+                            && Vector3.DistanceSquared(goal, m.At) > 18 * 18)
+                            world.GiveOrder(m.Id, TaskType.MoveCusOrdered, point: goal);
+                    }
+                }
+            }
+            else if (party.State == PlatoonState.Unloaded)
+            {
+                if (leaving && !cave.InPlan(party.Position.X, party.Position.Y)) Release(world, party, mod);
+                else
+                {
+                    Vector2 goal = leaving ? outside : approach;
+                    if (party.ModGoal != goal) PopulationSystem.SendPlatoon(world, party.Id, mod, goal);
+                }
+            }
+            return false;
+        }
+        if (party is not null) Release(world, party, mod);
+        if (!cave.IsTown) return false;
+        if (due == 0) due = now + (raid ? 96 + random.Next(97) : 18 + random.Next(19));
+        if (now < due || cave.Barred(world)) return false;
+
+        var data = population.Data;
+        (int Faction, string Model)[] candidates = raid ? Residents.TownRaiders(world, data, cave, owner)
+            : [(data.FactionIndex(Drifters), Traveller)];
+        if (candidates.Length == 0 || !raid && Hostile(data, candidates[0].Faction, owner))
+        {
+            due = now + 24;
+            return false;
+        }
+        var position = OutsideSpawn(world, cave, players, eyes ?? [], new Random(unchecked(cave.Seed ^ (int)world.Tick ^ (raid ? 13 : 23))));
+        if (position is not { } at) return false;
+        int start = random.Next(candidates.Length);
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            var crew = candidates[(start + i) % candidates.Length];
+            if (Spawn(world, population, mod, tag, crew.Faction, crew.Model, home, at, raid ? 5 : 1) is not { } made) continue;
+            PopulationSystem.SendPlatoon(world, made.Id, mod, approach);
+            until = now + (raid ? 18 : 12);
+            due = now + (raid ? 96 + random.Next(97) : 18 + random.Next(19));
+            waves++;
+            return raid;
+        }
+        return false;
+    }
+
+    static bool Hostile(PopulationData data, int a, int b) => a >= 0 && b >= 0
+        && (data.Relations.IsHostile(a, b) || data.Relations.IsHostile(b, a));
+
+    static Platoon? Spawn(World world, PopulationSystem population, string mod, string tag, int faction, string template, int home, Vector3 at, int count)
+    {
+        int id = population.SpawnPlatoon(world, faction, template, home, Map(at), 0, 0, maxMembers: count);
+        if (world.Platoons.Find(id) is not { } made) return null;
+        PopulationSystem.HoldPlatoon(world, id, mod, true);
+        made.ModTags[mod] = tag;
+        return made;
+    }
+
+    static void Release(World world, Platoon p, string mod)
+    {
+        PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
+        p.ModTags.Remove(mod);
+    }
+
+    static string Tag(Cave cave, string role) => cave.Id + Residents.TownTag + role;
+
+    static Platoon? Find(World world, string mod, Group group)
+    {
+        var p = world.Platoons.Find(group.Platoon);
+        if (p is null || p.ModTags.GetValueOrDefault(mod) != group.Tag)
+        {
+            p = world.Platoons.FindByTag(mod, group.Tag);
+            group.Platoon = p?.Id ?? -1;
+        }
+        return p;
+    }
+
+    static bool Living(World world, Platoon? p) => p is { Dead: false }
+        && (p.State != PlatoonState.Loaded || Members(world, p).Any());
+
+    static bool CanWalk(CharacterCold cold) => !cold.InCombat && !cold.Fleeing && cold.InSomething == HeldState.None
+        && cold.CarriedBy.IsNone && cold.Medical is not { Incapacitated: true };
+
+    static IEnumerable<(CharacterId Id, CharacterCold Cold, Vector3 At)> Members(World world, Platoon platoon)
+    {
+        if (world.Squads.Find(platoon.SquadId) is not { } squad) yield break;
+        var table = world.Characters;
+        foreach (var id in squad.Members)
+            if (table.TryResolveNext(id, out int slot) && table.Next[slot].Alive
+                && table.Cold(slot) is { IsPlayer: false, DiedTick: < 0, Medical: not { Dead: true } } cold)
+                yield return (id, cold, table.Next[slot].Position);
+    }
+
+    static (int Faction, Vector3 At)[] Players(World world)
+    {
+        var table = world.Characters;
+        var spots = new List<(int, Vector3)>();
+        foreach (int i in table.Slots(ColdColumn.Player))
+            if (table.Next[i].Alive && table.Cold(i) is { IsPlayer: true, DiedTick: < 0 } cold)
+                spots.Add((cold.Faction, table.Next[i].Position));
+        return [.. spots];
+    }
+
+    static Vector3? IndoorSpawn(World world, Cave cave, TownPlan town, Post post, (int Faction, Vector3 At)[] players, Eye[] eyes)
+    {
+        int start = (int)(Rng.StableHash(post.Name) % (ulong)town.Lots.Length);
+        var lots = town.Lots.Skip(start).Concat(town.Lots.Take(start));
+        foreach (var point in lots.SelectMany(l => new[] { l.Inward(38), l.Front + l.Facing * 25 }).Prepend(post.At))
+        {
+            if (Floor(world, cave, point) is not { } floor || Ground(world, point) is not { } ground || MathF.Abs(ground.Y - floor.Y) > 12) continue;
+            var edge = point + SquadFactory.Offset(post.Count - 1);
+            if (Ground(world, edge) is { } end && (!cave.Holds(end) || !Hidden(world, cave, end, players, eyes, false))) continue;
+            if (Hidden(world, cave, ground, players, eyes, false)) return ground;
+        }
+        return null;
+    }
+
+    static Eye[] Eyes(World world)
+    {
+        if (world.Settings.Server is null)
+            return world.View is null && world.ViewPosition is { } position ? [new(position, MedicalTimeBudget.NpcRange)] : [];
+
+        var eyes = new List<Eye>();
+        foreach (var seat in world.Players.Seats)
+            if (seat.ViewPosition is { } at)
+                eyes.Add(new(at, seat.Reach?.Near ?? world.NearRadius));
+        return [.. eyes];
+    }
+
+    static Vector3? OutsideSpawn(World world, Cave cave, (int Faction, Vector3 At)[] players, Eye[] eyes, Random random)
+    {
+        float far = Math.Max(OutsideSight, eyes.Select(e => Math.Min(e.Range, 9500)).DefaultIfEmpty().Max());
+        if (world.Settings.Server is null && world.View is { } view) far = Math.Max(far, Math.Min(view.NpcRange, 9500));
+        for (int i = 0; i < 32; i++)
+        {
+            float angle = (random.NextSingle() - 0.5f) * MathF.PI;
+            float radius = 1050 + i / 31f * (far + 1300) + random.NextSingle() * 550;
+            var point = cave.Mouth + Cave.Outward(cave.Forward, angle) * radius;
+            if (!cave.InPlan(point.X, point.Y) && Ground(world, point) is { } ground && Hidden(world, cave, ground, players, eyes, true))
+                return ground;
+        }
+        return null;
+    }
+
+    // The server receives a view position and reach from each client, without a camera direction.
+    static bool Hidden(World world, Cave cave, Vector3 at, (int Faction, Vector3 At)[] players, Eye[] eyes, bool outside)
+    {
+        if (world.Settings.Server is null && world.View is { } view
+            && MedicalClock.OnScreen(view with { NpcRange = view.NpcRange + SpawnBuffer }, at)
+            && (outside || !RockBetween(cave, at, view.Eye))) return false;
+
+        foreach (var eye in eyes)
+        {
+            float reach = eye.Range + SpawnBuffer;
+            if (Vector3.DistanceSquared(eye.At, at) <= reach * reach && (outside || !RockBetween(cave, at, eye.At)))
+                return false;
+        }
+
+        foreach (var player in players)
+        {
+            float d = Vector3.DistanceSquared(player.At, at);
+            if (d < SpawnBuffer * SpawnBuffer) return false;
+            if (d >= OutsideSight * OutsideSight) continue;
+            if (outside && cave.Holds(player.At) && RockBetween(cave, player.At, at + Vector3.UnitY * 32)
+                || !outside && RockBetween(cave, at, player.At + Vector3.UnitY * 32)) continue;
+            if (world.Walkability.LineOfSight(player.At, at)) return false;
+        }
+        return true;
+    }
+
+    static bool RockBetween(Cave cave, Vector3 inside, Vector3 eye)
+    {
+        var from = inside + Vector3.UnitY * 30;
+        int steps = Math.Max(1, (int)MathF.Ceiling(Vector3.Distance(from, eye) / 12));
+        for (int i = 1; i < steps; i++)
+        {
+            var p = Vector3.Lerp(from, eye, i / (float)steps);
+            if (cave.Inward(p.X, p.Z) <= cave.Setback) return false;
+            if (cave.Field(p) < -18) return true;
+        }
+        return false;
+    }
+
+    static Vector3? Roadside(World world, Cave cave, float distance)
+    {
+        foreach (float angle in (float[])[0, -0.3f, 0.3f, -0.65f, 0.65f])
+            if (Ground(world, cave.Mouth + Cave.Outward(cave.Forward, angle) * distance) is { } at
+                && !world.Walkability.AwaitsMesh(at.X, at.Z)) return at;
+        return null;
+    }
+
+    static Vector3? Floor(World world, Cave cave, Vector2 p) => world.Walkability.FloorNear(p.X, p.Y, cave.FloorAt(p.X, p.Y), 14) is { } floor
+        && cave.Holds(floor) ? floor : null;
+    static Vector3? Ground(World world, Vector2 p) => WalkableSpots.GroundLevel(world.Walkability, p) is { } y ? new(p.X, y, p.Y) : null;
+    static Vector2 Map(Vector3 at) => new(at.X, at.Z);
+    static float FlatDistance(Vector3 at, Vector2 point) => Vector2.Distance(Map(at), point);
+
+    internal static void Write(Cave cave, BinaryWriter w)
+    {
+        w.Write(cave.TownPosts.Count);
+        foreach (var (name, since) in cave.TownPosts) { w.Write(name); w.Write(since); }
+        w.Write(cave.TownVisit); w.Write(cave.TownVisitUntil); w.Write(cave.TownVisits);
+        w.Write(cave.TownRaid); w.Write(cave.TownRaidUntil); w.Write(cave.TownRaids);
+        w.Write(cave.EmptyChecks); w.Write(cave.TownPatrolLeg);
+    }
+
+    internal static void Read(Cave cave, BinaryReader r)
+    {
+        for (int n = r.ReadInt32(); n > 0; n--) cave.TownPosts.Add(r.ReadString(), r.ReadDouble());
+        cave.TownVisit = r.ReadDouble(); cave.TownVisitUntil = r.ReadDouble(); cave.TownVisits = r.ReadInt32();
+        cave.TownRaid = r.ReadDouble(); cave.TownRaidUntil = r.ReadDouble(); cave.TownRaids = r.ReadInt32();
+        cave.EmptyChecks = r.ReadInt32(); cave.TownPatrolLeg = r.ReadInt32();
+    }
+
+    internal static void Hash(Cave cave, ref StateHasher h)
+    {
+        h.Add(cave.Populated ? 1 : 0);
+        h.Add(cave.ClearedAt);
+        h.Add(cave.EmptyChecks);
+        h.Add(cave.TownPatrolLeg);
+        h.Add(cave.TownPosts.Count);
+        foreach (var (name, since) in cave.TownPosts) { h.Add(Rng.StableHash(name)); h.Add(since); }
+        h.Add(cave.TownVisit); h.Add(cave.TownVisitUntil); h.Add(cave.TownVisits);
+        h.Add(cave.TownRaid); h.Add(cave.TownRaidUntil); h.Add(cave.TownRaids);
+    }
+}

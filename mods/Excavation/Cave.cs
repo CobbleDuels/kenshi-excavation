@@ -51,6 +51,9 @@ public sealed class Cave : ICavity
     internal Segment? TownHall => Kind == CaveKind.Town && Segments[^1].WidthA == TownPlan.HalfWidth ? Segments[^1] : null;
     internal TownPlan? Town;
     internal long ShopWaitUntil;
+    internal readonly SortedDictionary<string, double> TownPosts = new(StringComparer.Ordinal);
+    internal double TownVisit, TownVisitUntil, TownRaid, TownRaidUntil;
+    internal int TownVisits, TownRaids, TownPatrolLeg;
     public int Waves;
     public bool Furnished; // already has the residents' furniture
     public bool Accessible; // already checked that people can get in
@@ -439,6 +442,7 @@ public sealed class Cave : ICavity
         foreach (string site in Furniture) w.Write(site);
         w.Write(LootWave ?? -1);
         w.Write(Gated);
+        if (Kind == CaveKind.Town) TownLife.Write(this, w);
     }
 
     public static Cave Read(BinaryReader r, int version)
@@ -476,6 +480,7 @@ public sealed class Cave : ICavity
             if (wave >= 0) cave.LootWave = wave;
         }
         cave.Gated = version >= 12 && r.ReadBoolean();
+        if (version >= 14 && kind == CaveKind.Town) TownLife.Read(cave, r);
         return cave;
 
         Vector2 V() => new(r.ReadSingle(), r.ReadSingle());

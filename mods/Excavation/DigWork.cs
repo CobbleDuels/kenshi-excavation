@@ -7,7 +7,6 @@ using Meitou.Simulation;
 using Meitou.Simulation.Ai;
 using Meitou.Simulation.Bodies;
 using Meitou.Simulation.Carriers;
-using Meitou.Simulation.Combat;
 using Meitou.Simulation.Ground;
 using Meitou.Simulation.Movement;
 using Meitou.Simulation.Player;
@@ -17,12 +16,12 @@ namespace Excavation;
 
 /// The digs, finished ones included (drawing the tunnel needs them), and who works on them. The "Dig" job sits in the character's job list, like the game's own;
 /// only people carrying a pickaxe work. Everything here runs in the serial step of the simulation.
-public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain terrain, TaskType job) : ISnapshotSource, IPausedCommandHandler, IStateHashed, IModSaveData, IChooserOwner, IJobSource, INeedRateFilter, ITargetScoreFilter
+public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain terrain, TaskType job) : ISnapshotSource, IPausedCommandHandler, IStateHashed, IModSaveData, IChooserOwner, IJobSource, INeedRateFilter
 {
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
     const float Near = 22;
-    const int Format = 13; // of what goes into the save
+    const int Format = 14; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
     const int MaxOrdersPerTick = 16; // dig plans and wall orders, each
     internal const string CavePrefix = "cave-"; // ids of the natural caves
@@ -60,17 +59,6 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     /// The id of the terrain patch this mod keeps for a dig or a cave.
     string PatchId(string id) => mod + "/" + id;
-
-    // The town's guards hold their posts even when the faction has enemies elsewhere.
-    float ITargetScoreFilter.Score(World world, in TargetScoreAsk ask)
-    {
-        if (world.Characters.Cold(ask.Chooser.Slot) is { IsPlayer: false } cold
-            && world.Squads.Find(cold.SquadId) is { } squad
-            && world.Platoons.Find(squad.PlatoonId) is { } platoon
-            && platoon.ModTags.TryGetValue(mod, out string? tag) && tag.StartsWith(CavePrefix, StringComparison.Ordinal)
-            && tag.Contains(Residents.TownTag, StringComparison.Ordinal)) return float.MinValue;
-        return ask.Score;
-    }
 
     void QueueCut(World world, TerrainPatch patch, string id) =>
         _cuts.Add(new SetTerrainPatch(patch.WithId(PatchId(id))) { Tick = world.Tick + 1 });
@@ -449,6 +437,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (world.Tick % 60 == 0) UpdateReady(world);
         foreach (var c in Caves)
         {
+            if (c.Kind == CaveKind.Town)
+            {
+                if (population is not null) TownLife.Update(world, c, population, mod, (faction, line) => Notice(world, faction, line));
+                continue;
+            }
             if (!c.Accessible)
             {
                 if (c.Populated) Residents.Update(world, c, mod);
@@ -742,6 +735,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             h.Add(c.Gated ? 1 : 0);
             h.Add(c.ClearedFaction);
             h.Add(c.Waves);
+            if (c.Kind == CaveKind.Town) TownLife.Hash(c, ref h);
             h.Add(c.LootWave ?? -1);
             foreach (var (faction, name) in c.Known)
             {

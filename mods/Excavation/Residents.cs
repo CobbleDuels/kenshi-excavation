@@ -16,11 +16,12 @@ namespace Excavation;
 static class Residents
 {
     // The game's own behaviors: attack anyone, or only enemies; either way without wandering off across the map.
-    const string AttackAll = "47957-rebirth.mod", AttackEnemies = "96361-rebirth.mod";
+    const string AttackAll = "47957-rebirth.mod";
+    internal const string AttackEnemies = "96361-rebirth.mod";
     const string RobotSpiders = "62778-rebirth.mod", Guards = "55647-rebirth.mod", AncientMachines = "42085-rebirth.mod", Savages = "3943-gamedata.base";
     const string DustBandits = "1302-gamedata.base", DustFaction = "200-gamedata.base";
-    const string TownFaction = "1233-gamedata.base", TownGuards = "98561-rebirth.mod", TownFolk = "1125-gamedata.base";
-    const string TownShop = "50357-rebirth.mod", TownRecruits = "50563-Dialogue.mod", TownIdle = "3011-gamedata.base";
+    internal const string TownFaction = "1233-gamedata.base", TownGuards = "98561-rebirth.mod", TownFolk = "1125-gamedata.base";
+    internal const string TownShop = "50357-rebirth.mod", TownRecruits = "50563-Dialogue.mod", TownIdle = "3011-gamedata.base";
     const string Counter = "3469-otto.mod", Table = "3471-otto.mod";
     internal const string TownTag = "/town/";
 
@@ -206,50 +207,17 @@ static class Residents
             string shopId = cave.Furniture[0];
             if (cave.ShopWaitUntil == 0) cave.ShopWaitUntil = world.Tick + (long)MathF.Ceiling(8 / world.TickSeconds);
             if (world.Tick < cave.ShopWaitUntil && !NavigationSync.BuildingReady(shopId, shop.Position)) return false;
-            var front = shop.Front + shop.Facing * 33;
-            var outside = front + town.Axis * 42;
-            var counter = outside;
-            var keeper = counter + town.Axis * 19;
-            string? parent = null;
-            float counterHeight = cave.FloorAt(counter.X, counter.Y);
-            var walk = world.Walkability;
-            var inside = shop.Inward(48);
-            foreach (float offset in new[] { 25f, -25f, 40f, -40f })
-            {
-                var desk = inside + town.Axis * offset;
-                var behind = desk - shop.Facing * 19;
-                if (WalkableSpots.GroundLevel(walk, behind) is not { } y || MathF.Abs(y - shop.Position.Y) > 15
-                    || walk.FloorNear(desk.X, desk.Y, y, 5) is not { } step
-                    || !InShop(behind, y) || !InShop(desk + town.Axis * 18, y) || !InShop(desk - town.Axis * 18, y)) continue;
-                (parent, counter, keeper, counterHeight) = (shopId, desk, behind, step.Y);
-                break;
-            }
-            if (!MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, keeper, 0))
-            {
-                if (!MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, outside + town.Axis * 25, 5)
-                    && !MoveIn(new(TownShop, TownFaction), largest, 1, TownIdle, false, front + town.Axis * 19, 4)) return false;
-                (parent, counter, counterHeight) = (null, outside, cave.FloorAt(outside.X, outside.Y));
-            }
-            Build(Counter, counter, MathF.Atan2(shop.Facing.X, shop.Facing.Y), counterHeight, parent);
-
             var post = cave.Mouth + cave.Forward * (cave.Setback + 42);
             var side = new Vector2(-cave.Forward.Y, cave.Forward.X);
-            if (!MoveIn(new(TownGuards, TownFaction), largest, r.Next(2, 4), AttackEnemies, false, post + side * 19, 8))
-                MoveIn(new(TownGuards, TownFaction), largest, 2, AttackEnemies, false, post, 10);
             Build(Torch, post - cave.Forward * 22 + side * 22);
             Build(Torch, post - cave.Forward * 22 - side * 22);
 
             var market = shop.Front - town.Axis * 74 + shop.Facing * 32;
-            MoveIn(new(TownRecruits, TownFaction), largest, 2, TownIdle, false, market - shop.Facing * 24, 8);
             Build(Table, market, MathF.Atan2(town.Side.X, town.Side.Y));
             Build(Barrels, market - town.Axis * 28, MathF.Atan2(town.Side.X, town.Side.Y));
             Build(Table, market + shop.Facing * 9 - town.Axis * 56, MathF.Atan2(town.Side.X, town.Side.Y));
-            MoveIn(new(TownFolk, TownFaction), largest, 2, TownIdle, false, town.At(48, -48), 8);
             foreach (var lot in town.Lots)
-            {
                 Build(LargeTorch, lot.Front + lot.Facing * 11 + town.Axis * 26);
-                if (lot != shop) MoveIn(new(TownFolk, TownFaction), largest, 2, TownIdle, false, lot.Front + lot.Facing * 25 - town.Axis * 16, 8);
-            }
             for (int i = -4; i <= 4; i++)
                 Build(LargeTorch, town.At(i * 105, (i % 2 == 0 ? 1 : -1) * 45));
             for (float along = Vector2.Dot(post - town.Center, town.Axis) + 90; along < -470; along += 105)
@@ -257,13 +225,11 @@ static class Residents
             cave.Furnished = true;
             return true;
 
-            bool InShop(Vector2 p, float y) => walk.InteriorNear(new(p.X, y, p.Y), 5) == shopId;
-
-            void Build(string piece, Vector2 spot, float spin = 0, float? y = null, string? insideOf = null)
+            void Build(string piece, Vector2 spot, float spin = 0)
             {
                 if (cave.Clearance(spot.X, spot.Y) < 18 || digs.Data(piece) is not { } plan) return;
-                var at = new Vector3(spot.X, y ?? cave.FloorAt(spot.X, spot.Y), spot.Y);
-                BuildSite(plan, new(piece, at, Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin), Parent: insideOf));
+                var at = new Vector3(spot.X, cave.FloorAt(spot.X, spot.Y), spot.Y);
+                BuildSite(plan, new(piece, at, Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin)));
             }
 
             void BuildSite(BuildingBuildData plan, PlannedBuilding place)
@@ -340,8 +306,8 @@ static class Residents
         {
             // Some of the game's groups come out of the draw empty; then another one of the same faction goes in.
             int id = -1;
-            var alternatives = cave.IsTown ? Enumerable.Empty<Crew>()
-                : beasts.Concat(people).Where(t => t.Faction == crew.Faction && beasts.Contains(t) == beasts.Contains(crew)).OrderBy(_ => r.Next());
+            var alternatives = beasts.Concat(people)
+                .Where(t => t.Faction == crew.Faction && beasts.Contains(t) == beasts.Contains(crew)).OrderBy(_ => r.Next());
             foreach (var t in alternatives.Prepend(crew))
             {
                 id = population.SpawnPlatoon(world, data.FactionIndex(t.Faction), t.Model, 0, at ?? wave?.FromOutside ?? Planned(rooms[room]), 0,
@@ -353,8 +319,7 @@ static class Residents
             if (id >= 0)
             {
                 // Held by the mod, so the game does not send it wandering between towns off screen; the tag finds it again after loading.
-                string prefix = cave.IsTown ? TownTag : "/";
-                string tag = $"{cave.Id}{prefix}{(wave is null ? "" : $"{cave.Waves + 1}.")}{cave.Groups.Count}";
+                string tag = $"{cave.Id}/{(wave is null ? "" : $"{cave.Waves + 1}.")}{cave.Groups.Count}";
                 if (cave.Groups.Count == 0) (cave.Who, cave.Animal) = Name(data, crew.Model, data.FactionIndex(crew.Faction));
                 PopulationSystem.HoldPlatoon(world, id, mod, true);
                 world.Platoons.Find(id)!.ModTags[mod] = tag;
@@ -479,6 +444,31 @@ static class Residents
 
     static bool IsBandit(PopulationData data, string faction) => RoleOf(data, faction) == FundamentalType.Bandit || Bandits.Contains(faction);
 
+    internal static void TownCounters(World world, Cave cave, TownPlan town, int owner)
+    {
+        if (world.SystemOf<ConstructionSystem>() is not { } construction || construction.Data(Counter) is not { } data) return;
+        var existing = FurnitureIn(world, cave).Where(site => site.Record == Counter).Select(site => site.Position).ToArray();
+        for (int i = 0; i < 3; i++)
+        {
+            var point = TownLife.CounterAt(town, i);
+            var at = new Vector3(point.X, cave.FloorAt(point.X, point.Y), point.Y);
+            if (cave.Clearance(point.X, point.Y) < 18 || existing.Any(p => Vector3.DistanceSquared(p, at) < 30 * 30)) continue;
+            var facing = town.Lots[i].Facing;
+            var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(facing.X, facing.Y));
+            var site = construction.NewSite(world, new(Counter, at, rotation), data, true, owner, assignTown: false, townBuilt: true);
+            cave.Furniture.Add(site.Id);
+        }
+    }
+
+    internal static (int Faction, string Model)[] TownRaiders(World world, PopulationData data, Cave cave, int owner)
+    {
+        var (_, people, _) = OfRegion(data, cave.Mouth, world);
+        return [.. people.Where(crew => IsBandit(data, crew.Faction))
+            .Select(crew => (Faction: data.FactionIndex(crew.Faction), crew.Model))
+            .Where(crew => !data.Relations.IsTacticalAlly(crew.Faction, owner))
+            .Distinct().OrderBy(crew => crew.Faction).ThenBy(crew => crew.Model, StringComparer.Ordinal)];
+    }
+
     /// The animals, the armed groups and the camp furniture of the region, taken from the game's data.
     static (List<Crew> Beasts, List<Crew> People, Dictionary<string, string[]> Camp) OfRegion(PopulationData data, Vector2 spot, World? world = null)
     {
@@ -542,7 +532,7 @@ static class Residents
         Vector3[]? patrolPoints = null;
         // Every other day, the patrols go out by day to hunt or rob nearby; at night everyone comes back.
         int hour = world.Hour, day = (int)(world.GameHours / 24);
-        bool exit = !cave.IsTown && cave.Kind != CaveKind.Ruin && hour is >= 8 and < 18 && (cave.Seed + day) % 2 == 0;
+        bool exit = cave.Kind != CaveKind.Ruin && hour is >= 8 and < 18 && (cave.Seed + day) % 2 == 0;
         // In a fight over the cave, each side looks for whoever still stands on the other.
         var rivals = new List<(int Faction, Vector3 Where)>();
         var owners = cave.Groups.Select(g => world.Platoons.Find(g.Platoon)).OfType<Meitou.Simulation.Factions.Platoon>().ToList();
@@ -563,7 +553,6 @@ static class Residents
                 group.Squad = squad.Id;
                 world.Defer(new SetSquadPackages(squad.Id, [new SquadPackage(0, group.Behavior)]) { Tick = world.Tick + 1 });
             }
-            if (cave.IsTown) continue;
             foreach (var id in squad.Members)
             {
                 if (!world.Characters.TryResolveNext(id, out int slot)) continue;
