@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
 using Meitou.Data.World;
@@ -251,6 +252,16 @@ static class Net
         Mask(w, d.Open); Mask(w, d.Mouth);
     }
 
+    // A layout comes whole each time. What did not change keeps its object, because the rock drawn is compared by reference.
+    static readonly ConcurrentDictionary<(int, float, float), Shape> Shapes = [];
+    static readonly ConcurrentDictionary<string, Cave> KnownCaves = new(StringComparer.Ordinal);
+
+    static V Same<K, V>(ConcurrentDictionary<K, V> known, K key, V fresh) where K : notnull
+    {
+        if (known.Count >= 4096) known.Clear();
+        return known.GetOrAdd(key, fresh);
+    }
+
     static DigView ReadLayout(BinaryReader r)
     {
         string id = r.ReadString();
@@ -261,6 +272,7 @@ static class Net
         float size = r.ReadSingle();
         float tallness = r.ReadSingle();
         var shape = index == -2 ? Shape.Stairs(size) : index == -1 ? Shape.Ramp(size) : Shape.Known[index].Scaled(size, tallness);
+        shape = Same(Shapes, (index, size, tallness), shape);
         var plan = new Plan(shape, Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle());
         float floor = r.ReadSingle(), rise = r.ReadSingle(), top = r.ReadSingle(), advance = r.ReadSingle();
         var flags = (LayoutFlags)r.ReadByte();
@@ -317,8 +329,15 @@ static class Net
             segments[i] = s;
         }
         var cave = new Cave(id, seed, segments, mouth, forward, setback) { Kind = kind, IndoorTown = indoor };
-        if (regional) TownLayoutData.Read(cave, r);
-        return cave;
+        if (regional)
+        {
+            TownLayoutData.Read(cave, r);
+            return cave;
+        }
+        if (KnownCaves.TryGetValue(id, out var known) && known.Seed == seed && known.Kind == kind && known.IndoorTown == indoor && known.Mouth == mouth
+            && known.Forward == forward && known.Setback == setback && known.Kept.AsSpan().SequenceEqual(segments)) return known;
+        if (KnownCaves.Count >= 4096) KnownCaves.Clear();
+        return KnownCaves[id] = cave;
 
         static bool MapPoint(Vector2 p) => MathF.Abs(p.X) <= WorldLayout.WorldSize && MathF.Abs(p.Y) <= WorldLayout.WorldSize;
         static bool Height(float value) => MathF.Abs(value) <= WorldLayout.MaxHeight;

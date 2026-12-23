@@ -466,6 +466,7 @@ sealed class Fused
         if (!patches.All.Any(p => p.Id.StartsWith(prefix, StringComparison.Ordinal)))
         {
             if (_standing.Length > 0) _standing = [];
+            Prune();
             return;
         }
         var ids = patches.All.Where(p => p.Id.StartsWith(prefix, StringComparison.Ordinal)).Select(p => p.Id[prefix.Length..]).ToHashSet(StringComparer.Ordinal);
@@ -486,12 +487,29 @@ sealed class Fused
                 var f = new Fused { Id = b.Id, Hull = hull, Floor = b.Position.Y, Top = b.Position.Y + MathF.Max(size.YMax, 30) + 4 };
                 var (record, position, rotation) = (b.Record, b.Position, b.Rotation);
                 bool gate = data.IsWallGate;
+                if (made.Drawn is { } before) Discard(before);
                 Holes[b.Id] = made = (f, CaveView.Later(() => f.Carve(record, position, rotation, land, folder, host, gate, visible, neighbors)), land, host, neighbors);
             }
             standing.Add(made.Fused);
         }
         if (!standing.SequenceEqual(_standing)) _standing = [.. standing];
+        Prune();
     }
+
+    /// Lets go of the rock of gates and buildings that are gone.
+    static void Prune()
+    {
+        if (Holes.Count == _standing.Length) return;
+        foreach (var (id, made) in Holes.Where(h => !Array.Exists(_standing, f => f.Id == h.Key)).ToArray())
+        {
+            Holes.Remove(id);
+            Discard(made.Drawn);
+        }
+    }
+
+    /// The game may still be reading its files, and it may not even be made yet.
+    static void Discard(Task<Drawn> old) => old.ContinueWith(d => CaveView.Discard([.. d.Result.Parts.Select(p => p.Mesh.Mesh), .. d.Result.Hole.MaskMeshes ?? []]),
+        CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
 
     const int Turns = 72; // directions the outline is taken in
     const float Layer = 12;

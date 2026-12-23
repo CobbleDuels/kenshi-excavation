@@ -447,6 +447,7 @@ static class Halls
     static Tunnel? _opening;
     static Tunnel[] _ways = [];
     static Vector3[] _buildings = [];
+    static (int World, long Revision) _standingAt = (-1, -1);
     static long _until, _rest;
     static Func<int, bool> _share = _ => true;
 
@@ -466,7 +467,12 @@ static class Halls
     internal static void Friends(Func<int, bool> share) => _share = share;
 
     /// What stands around, for the preview: a deeper hall must not take the ground from under it.
-    internal static void Standing(WorldSnapshot snapshot) => _buildings = [.. snapshot.Buildings.Select(b => b.Position)];
+    internal static void Standing(WorldSnapshot snapshot, int worldNumber)
+    {
+        if (_standingAt == (worldNumber, snapshot.BuildingsRevision)) return;
+        _standingAt = (worldNumber, snapshot.BuildingsRevision);
+        _buildings = [.. snapshot.Buildings.Select(b => b.Position)];
+    }
 
     /// Whether a building stands within that distance, counting its size roughly.
     internal static bool Near(Vector3 at, float reach) => Array.Exists(_buildings, b => MathF.Abs(b.Y - at.Y) < 60 && Vector2.Distance(new(b.X, b.Z), new(at.X, at.Z)) < reach);

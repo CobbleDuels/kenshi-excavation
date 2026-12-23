@@ -69,6 +69,7 @@ public sealed partial class DigWork
 {
     volatile DigLayouts? _layouts;
     Cave[]? _publishedCaves;
+    Dictionary<Cave, Cave> _copies = []; // of each cave, the one the screen knows: it stays the same while the cave does
     DigActivity? _activity;
     DigOptions? _options;
     bool _activityChanged = true;
@@ -84,7 +85,11 @@ public sealed partial class DigWork
         bool cavesChanged = !ReferenceEquals(_publishedCaves, Caves);
         if (_layouts is not { } old || cavesChanged || !digs.SequenceEqual(old.Digs))
         {
-            var caves = cavesChanged ? Caves.Select(c => new Cave(c.Id, c.Seed, c.Kept, c.Mouth, c.Forward, c.Setback) { Kind = c.Kind, IndoorTown = c.IndoorTown, Town = c.Town }).ToArray() : _layouts?.Caves ?? [];
+            if (cavesChanged)
+                _copies = Caves.ToDictionary(c => c, c => _copies.TryGetValue(c, out var same) && ReferenceEquals(same.Kept, c.Kept) && same.Kind == c.Kind && same.IndoorTown == c.IndoorTown
+                    && (c.Town is null || ReferenceEquals(same.Town, c.Town)) ? same
+                    : new Cave(c.Id, c.Seed, c.Kept, c.Mouth, c.Forward, c.Setback) { Kind = c.Kind, IndoorTown = c.IndoorTown, Town = c.Town });
+            Cave[] caves = cavesChanged ? [.. Caves.Select(c => _copies[c])] : _layouts?.Caves ?? [];
             _layouts = new(digs, caves);
             _publishedCaves = Caves;
         }

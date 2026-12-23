@@ -72,13 +72,17 @@ public sealed record Shape(string Name, Box[] Boxes, float CircleRadius = 0, flo
     public string Dimensions => CircleRadius > 0 ? FormattableString.Invariant($"{CircleRadius / 5:0.#} m across")
         : FormattableString.Invariant($"{Boxes.Max(c => c.HalfWidth) / 5:0} x {End / 10:0} m");
 
-    public float Reach => CircleRadius > 0 ? CircleRadius : Boxes.Max(c => new Vector2(c.X1, c.HalfWidth).Length());
+    // Asked for at every point of the rock: measured once.
+    readonly float _reach = CircleRadius > 0 ? CircleRadius : Boxes.Max(c => new Vector2(c.X1, c.HalfWidth).Length());
+    readonly float _end = CircleRadius > 0 ? CircleRadius : Boxes.Max(c => c.X1);
+
+    public float Reach => _reach;
 
     public float Start => CircleRadius > 0 ? -CircleRadius : 0;
 
     /// How much of the front of a circle stays outside the wall it starts from, so the passage is wide enough.
     public float Outward => MathF.Round(CircleRadius * 0.6f / 18) * 18;
-    public float End => CircleRadius > 0 ? CircleRadius : Boxes.Max(c => c.X1);
+    public float End => _end;
 }
 
 /// The shape placed on the map: origin locked to the terrain step and facing locked to one of 4 sides, so walls come out straight.

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Numerics;
 using Meitou.Data.World;
 
@@ -11,20 +12,27 @@ static class Joints
     const int Thickest = 3; // terrain steps between the two spaces
     const float Into = 27; // how far the passage goes into each side, past the rounding of its own end
 
-    static DigView[] _seen = [];
+    static DigView[] _digs = [], _seen = [];
+    static readonly ConcurrentDictionary<(float Far, float Half), Shape> Passages = []; // shapes compare by reference: the same passage keeps its own
     static (string Id, Tunnel Piece)[] _found = [];
 
     public static (string Id, Tunnel Piece)[] Between(DigView[] digs)
     {
-        if (digs.AsSpan().SequenceEqual(_seen)) return _found;
-        var found = new List<(string, Tunnel)>();
+        if (ReferenceEquals(digs, _digs)) return _found;
         var pieces = digs.Where(o => o is { Tunnel: not null, Finished: true, Breach: null, Plan.Shape.IsStairs: false }).ToArray();
+        if (pieces.AsSpan().SequenceEqual(_seen)) // a bite in a piece still being dug changes nothing here
+        {
+            _digs = digs;
+            return _found;
+        }
+        var found = new List<(string, Tunnel)>();
         for (int i = 0; i < pieces.Length; i++)
             for (int j = i + 1; j < pieces.Length; j++)
                 if (MathF.Abs(pieces[i].Floor - pieces[j].Floor) < 1
                     && Vector2.Distance(pieces[i].Plan.Origin, pieces[j].Plan.Origin) < pieces[i].Plan.Shape.Reach + pieces[j].Plan.Shape.Reach + 4 * Step)
                     found.AddRange(Between(pieces[i], pieces[j]));
-        (_seen, _found) = (digs, [.. found]);
+        _found = [.. found];
+        (_seen, _digs) = (pieces, digs); // last: another thread may be asking
         return _found;
     }
 
@@ -65,7 +73,7 @@ static class Joints
                     float mid = (across[from].Key.Across + across[to - 1].Key.Across) / 2f * Step, half = MathF.Max((to - from) * Step / 2, 27);
                     float far = across[from..to].Max(r => r.Value) * Step;
                     var origin = forward * (line.Key * Step) + side * mid;
-                    yield return ($"{a.Id}~{b.Id}~{n++}", new(new(new Shape($"Joint {far} {half}", [new(0, far, half)]), origin, forward, 0, Into), a.Floor, far + Into));
+                    yield return ($"{a.Id}~{b.Id}~{n++}", new(new(Passages.GetOrAdd((far, half), p => new($"Joint {p.Far} {p.Half}", [new(0, p.Far, p.Half)])), origin, forward, 0, Into), a.Floor, far + Into));
                 }
             }
         }

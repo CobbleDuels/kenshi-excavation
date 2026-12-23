@@ -240,12 +240,13 @@ static class CaveView
         return _web = Picture("web", side, i => new(0.8f, 0.78f, 0.77f, alpha[i]));
     }
 
+    static readonly Lock MossLock = new();
     static string? _moss, _mossRelief;
 
     /// Cushions of moss, seamless: dark between them, lighter and drier on top.
     static string MossTexture(bool relief)
     {
-        lock (Throats)
+        lock (MossLock)
         {
             if (_moss is null || !File.Exists(_moss))
             {
@@ -715,6 +716,18 @@ static class CaveView
 
     #endregion
 
+    // What is seen of a trench and of a dig from outside. Neither changes, and there are many more of them than what a bite touches.
+    static readonly ConditionalWeakTable<TerrainPatch, Tuple<Cave, TerrainPatch>> Trenches = new();
+    static readonly ConditionalWeakTable<DigView, Tuple<TerrainPatch?>> Mouths = new();
+
+    static TerrainPatch EntranceOf(Cave cave, TerrainPatch trench)
+    {
+        if (Trenches.TryGetValue(trench, out var made) && ReferenceEquals(made.Item1, cave)) return made.Item2;
+        var entrance = cave.Entrance(trench);
+        Trenches.AddOrUpdate(trench, new(cave, entrance));
+        return entrance;
+    }
+
     static void Publish()
     {
         var game = TerrainEditLayer.Shared;
@@ -735,12 +748,12 @@ static class CaveView
             {
                 patches = patches.Without(_c.Id + "/" + o.Id);
                 // Coming out of a cave there is no mouth on the outside: the mountain above stays as it is.
-                if (FromCave(new Tunnel(o.Plan, o.Floor, 0), _caves).Throat is null && o.Entrance() is { } entrance) patches = patches.With(entrance);
+                if (FromCave(new Tunnel(o.Plan, o.Floor, 0), _caves).Throat is null && Mouths.GetValue(o, d => new(d.Entrance())).Item1 is { } entrance) patches = patches.With(entrance);
             }
         foreach (var cave in _caves)
         {
             string id = _c.Id + "/" + cave.Id;
-            if (patches.Find(id) is { } trench) patches = patches.Without(id).With(cave.Entrance(trench));
+            if (patches.Find(id) is { } trench) patches = patches.Without(id).With(EntranceOf(cave, trench));
         }
         // The way down to a gate is dug into the trench of the cave.
         foreach (var way in patches.All)
@@ -948,8 +961,10 @@ static class CaveView
 
     static void Discard(Rendered? old)
     {
-        if (old is not null) Trash.Enqueue((Environment.TickCount64 + KeepFor, old.Files));
+        if (old is not null) Discard(old.Files);
     }
+
+    internal static void Discard(string[] files) => Trash.Enqueue((Environment.TickCount64 + KeepFor, files));
 
     /// Every bite redoes the rock, and a cave's takes more than 10 MB: without this an afternoon of digging would fill the disk.
     static void CleanUp()
@@ -970,13 +985,17 @@ static class CaveView
         if (_linkedDarkness == Darkness && _linkedSet == Fused.Standing && openCavities.SequenceEqual(_linked)) return;
         (_linked, _linkedDarkness, _linkedSet) = (openCavities, Darkness, Fused.Standing);
         _links = [];
+        if (Touching.Count > 50_000) Touching.Clear(); // pieces of worlds and shapes long gone
         var touching = openCavities.ToDictionary(t => t.Id, t => openCavities.Where(v => v.Id != t.Id
             && Vector3.Distance(v.Cavity.Origin, t.Cavity.Origin) < v.Cavity.Reach + t.Cavity.Reach && Touches(t.Cavity, v.Cavity)).ToArray());
         var opening = openCavities.ToDictionary(t => t.Id, t => touching[t.Id].Where(v => Touches(t.Cavity, v.Cavity, 0)).Select(v => v.Id).ToArray());
         foreach (var (id, cavity) in openCavities)
         {
-            var reached = new List<string> { id };
-            for (int i = 0; i < reached.Count; i++) reached.AddRange(opening[reached[i]].Except(reached).ToArray());
+            var reached = new HashSet<string>(StringComparer.Ordinal) { id };
+            var next = new Queue<string>([id]);
+            while (next.TryDequeue(out var here))
+                foreach (string other in opening[here])
+                    if (reached.Add(other)) next.Enqueue(other);
             var group = openCavities.Where(t => reached.Contains(t.Id)).OrderBy(t => t.Cavity is Cave ? 1 : 0).ThenBy(t => t.Id, StringComparer.Ordinal).ToArray();
             _links[id] = ([.. touching[id].Select(t => t.Cavity)], [.. group.Select(t => t.Cavity)],
                 string.Join(',', touching[id].Select(t => t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id))))
@@ -993,7 +1012,7 @@ static class CaveView
         if (t.Plan.Link > 0) return t;
         lock (Throats)
         {
-            if (!caves.SequenceEqual(_throatsOf))
+            if (!ReferenceEquals(caves, _throatsOf) && !caves.SequenceEqual(_throatsOf))
             {
                 _throatsOf = caves;
                 Throats.Clear();
