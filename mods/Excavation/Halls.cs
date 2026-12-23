@@ -513,7 +513,7 @@ public sealed partial class DigWork
                     changed = true;
                 }
         if (world.Tick % 60 == 0) Unfuse(world);
-        if (_lowered.Count > 0) Settle(world);
+        if (_landed.Count > 0) Settle(world);
         if (world.Tick % 10 != 0) return changed;
 
         DigView[]? views = null;

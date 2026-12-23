@@ -49,7 +49,7 @@ sealed class Fused
         return least;
     }
 
-    internal static bool InPlan(Vector2[] hull, Vector2 p) => hull.Length > 2 && Depth(hull, p) > 0;
+    internal static bool InPlan(Vector2[] hull, Vector2 p, float margin = 0) => hull.Length > 2 && Depth(hull, p) > -margin;
     internal bool InPlan(float x, float z, float margin = 0) => Depth(x, z) > -margin;
     internal bool Holds(Vector3 p) => p.Y > Floor - 2 && p.Y < Top && InPlan(p.X, p.Z, -Skin);
 
@@ -68,7 +68,7 @@ sealed class Fused
             (low, high) = (MathF.Min(low, y), MathF.Max(high, y));
         }
         float floor = height ?? WorldLayout.RawToHeight(WorldLayout.HeightToRaw(low));
-        if (high - floor < Worth) return default;
+        if (!mouth && high - floor < Worth) return default;
         // Some side of it has to be in the open; under the rock it is a hall that opens.
         if (!mouth && !hull.Any(p => mountain(p.X, p.Y) < floor + 30)) return default;
         return high - floor > Steepest ? (null, TooSteep) : (new() { Id = id, Hull = hull, Floor = floor, Top = floor + MathF.Max(footprint.YMax, 30) + 4 }, null);
@@ -108,42 +108,147 @@ sealed class Fused
             && Find(b.Id, size, new(b.Position.X, b.Position.Z), b.Position.Y, b.Rotation, world.Walkability.TerrainHeight, mountain,
                 data.IsWallGate && Array.Exists(caves, c => Across(size.Place(b.Position, b.Rotation), c.Wall))).Fits is { } fits ? Cut(fits, read) : null;
 
-    const float WayHalf = 52, WaySlope = 0.5f, WaySides = 1.6f, Longest = 420;
+    const float WayHalf = 52, WaySlope = 0.5f, WaySides = 0.95f, WayFlare = 0.3f, Longest = 420;
 
-    internal static bool Across(Vector2[] hull, (Vector2 Point, Vector2 Forward) mouth) => InPlan(hull, mouth.Point + mouth.Forward * Sunk);
-
-    /// The cut that leads down to a gate at the mouth of a natural cave, from where the ground outside is as low as the gate or the slope reaches it.
-    internal static TerrainPatch? Way(Meitou.Simulation.Construction.BuildSite b, Cave[] caves, Func<int, int, int, int, ushort[]> read)
+    /// Does it stand across this mouth? Gates of old versions stand a bit further in.
+    internal static bool Across(Vector2[] hull, (Vector2 Point, Vector2 Forward) mouth)
     {
-        if (Halls.BuildData(b.Record) is not { IsWallGate: true } || Halls.Measure(b.Record) is not { } size) return null;
+        for (float d = Sunk; d <= 12; d += 6)
+            if (InPlan(hull, mouth.Point + mouth.Forward * d)) return true;
+        return false;
+    }
+
+    static (int Column, int Row, int Columns, int Rows) Around(Vector2[] hull, float margin)
+    {
+        var (c0, r0) = WorldLayout.ToSample(hull.Min(p => p.X) - margin, hull.Min(p => p.Y) - margin);
+        var (c1, r1) = WorldLayout.ToSample(hull.Max(p => p.X) + margin, hull.Max(p => p.Y) + margin);
+        int column = (int)Math.Floor(c0), row = (int)Math.Floor(r0);
+        return (column, row, (int)Math.Ceiling(c1) - column + 1, (int)Math.Ceiling(r1) - row + 1);
+    }
+
+    /// Lumps, so that the rock that rises does not look cast in a mould. -1 to 1.
+    static float Rough(float x, float z) => (MathF.Sin(x * 0.061f + 1.7f * MathF.Sin(z * 0.043f)) + MathF.Sin(z * 0.083f + 1.3f * MathF.Sin(x * 0.037f))) / 2;
+
+    static float Smooth(float t) => Math.Clamp(t, 0, 1) is var c ? c * c * (3 - 2 * c) : 0;
+
+    /// What the land around it becomes. A gate gets shoulders of rock on both sides and an open way down to it; a building gets the mountain around its back and flanks.
+    /// Front is where whoever stands in the way of the rock goes. busy tells where the land has to stay as it is.
+    internal static (TerrainPatch Patch, Vector2 Front)? Land(Meitou.Simulation.Construction.BuildSite b, Cave[] caves, Func<Vector2, bool> busy, Func<int, int, int, int, ushort[]> read, Func<float, float, float> mountain)
+    {
+        if (Halls.BuildData(b.Record) is not { } data || SizeOf(data, b.Record) is not { } size) return null;
         var hull = size.Place(b.Position, b.Rotation);
-        if (Array.Find(caves, c => Across(hull, c.Wall)) is not { } cave) return null;
-        Vector2 start = cave.Wall.Point, outward = -cave.Forward, side = new(-outward.Y, outward.X);
-        while (InPlan(hull, start)) start += outward * 3;
-        Vector2[] corners = [start + side * 100, start - side * 100, start + side * 100 + outward * Longest, start - side * 100 + outward * Longest];
-        var (c0, r0) = WorldLayout.ToSample(corners.Min(p => p.X), corners.Min(p => p.Y));
-        var (c1, r1) = WorldLayout.ToSample(corners.Max(p => p.X), corners.Max(p => p.Y));
-        int column = (int)Math.Floor(c0), row = (int)Math.Floor(r0), columns = (int)Math.Ceiling(c1) - column + 1, rows = (int)Math.Ceiling(r1) - row + 1;
-        var samples = read(column, row, columns, rows);
-        var changed = new bool[samples.Length];
-        for (int n = 0; n < samples.Length; n++)
+        if (hull.Length < 3) return null;
+        var center = new Vector2(hull.Average(p => p.X), hull.Average(p => p.Y));
+        return !data.IsWallGate ? Flanks() : Array.Find(caves, c => Across(hull, c.Wall)) is { } cave ? Portal(cave) : null;
+
+        (TerrainPatch, Vector2)? Portal(Cave cave)
         {
-            var (x, z) = WorldLayout.FromSample(column + n % columns, row + n / columns);
-            var p = new Vector2((float)x, (float)z) - start;
-            float along = Vector2.Dot(p, outward), aside = MathF.Abs(Vector2.Dot(p, side));
-            if (along is < -20 or > Longest) continue;
-            float height = b.Position.Y + MathF.Max(0, along) * WaySlope + MathF.Max(0, aside - WayHalf) * WaySides;
-            ushort raw = WorldLayout.HeightToRaw(height);
-            if (samples[n] > raw) (samples[n], changed[n]) = (raw, true);
+            Vector2 outward = -cave.Forward, side = new(-outward.Y, outward.X);
+            var middle = cave.Wall.Point + cave.Forward * Sunk; // of the frame
+            float half = hull.Max(p => MathF.Abs(Vector2.Dot(p - middle, side))), end = hull.Max(p => Vector2.Dot(p - middle, outward));
+            var (column, row, columns, rows) = Around(hull, Longest);
+            var samples = read(column, row, columns, rows);
+            var changed = new bool[samples.Length];
+            for (int n = 0; n < samples.Length; n++)
+            {
+                var (x, z) = WorldLayout.FromSample(column + n % columns, row + n / columns);
+                var at = new Vector2((float)x, (float)z);
+                float along = Vector2.Dot(at - middle, outward), aside = MathF.Abs(Vector2.Dot(at - middle, side)), beside = aside - half;
+                float now = WorldLayout.RawToHeight(samples[n]), then = now;
+                if (InPlan(hull, at))
+                {
+                    if (along > Face) then = MathF.Min(now, b.Position.Y); // its steps lie on open ground
+                }
+                else if (along > Face)
+                {
+                    if (along > end + Longest) continue;
+                    float open = MathF.Max(0, aside - MathF.Max(half, WayHalf) - MathF.Max(0, along - end) * WayFlare);
+                    then = MathF.Min(now, b.Position.Y + MathF.Max(0, along - end) * WaySlope + open * WaySides + (open > 12 ? 5 * Rough(at.X, at.Y) : 0));
+                }
+                else if (!busy(at) && !(along < Sunk + 9 && cave.InPlan(at.X, at.Y)))
+                {
+                    if (along > Sunk - 60 && beside is > -9 and < 170) then = b.Position.Y + size.YMax * 0.72f - beside * 0.7f - MathF.Max(0, -along - 60) * 0.6f + 7 * Rough(at.X, at.Y);
+                    // The hollow the cave had worn at its mouth closes up to the mountain that was there.
+                    then = then > now || cave.Hollow(at.X, at.Y) ? MathF.Max(MathF.Max(now, then), mountain(at.X, at.Y)) : now;
+                }
+                if (MathF.Abs(then - now) < 1) continue;
+                (samples[n], changed[n]) = (WorldLayout.HeightToRaw(then), true);
+            }
+            return Array.Exists(changed, c => c) ? (new TerrainPatch(WayPrefix + b.Id, column, row, columns, rows, samples, changed), middle + outward * (end + 40)) : null;
         }
-        return Array.Exists(changed, c => c) ? new TerrainPatch(WayPrefix + b.Id, column, row, columns, rows, samples, changed) : null;
+
+        (TerrainPatch, Vector2)? Flanks()
+        {
+            const float around = 150;
+            float floor = b.Position.Y;
+            var (column, row, columns, rows) = Around(hull, around);
+            var samples = read(column, row, columns, rows);
+            Vector2 up = default;
+            Each((n, at, depth) =>
+            {
+                if (depth < 45) up += Vector2.Normalize(at - center) * MathF.Max(0, WorldLayout.RawToHeight(samples[n]) - floor);
+            });
+            if (up.LengthSquared() < 1) return null;
+            up = Vector2.Normalize(up);
+            var back = new List<float>();
+            Each((n, at, depth) =>
+            {
+                if (depth < 55 && Vector2.Dot(Vector2.Normalize(at - center), up) > 0.75f) back.Add(WorldLayout.RawToHeight(samples[n]) - floor);
+            });
+            if (back.Count == 0) return null;
+            back.Sort();
+            float peak = MathF.Min(back[back.Count * 3 / 4], size.YMax * 0.8f);
+            if (peak < Worth) return null;
+            var closed = Closed(b.Record, b.Position, b.Rotation, hull, center);
+            var changed = new bool[samples.Length];
+            Each((n, at, depth) =>
+            {
+                var d = Vector2.Normalize(at - center);
+                float turned = MathF.Acos(Math.Clamp(Vector2.Dot(d, up), -1, 1)) * 180 / MathF.PI, hold = 1 - Smooth((turned - 65) / 70);
+                if (hold <= 0.02f || busy(at)) return;
+                hold *= closed[(int)MathF.Round(MathF.Atan2(d.Y, d.X) / MathF.Tau * Turns + Turns) % Turns];
+                float then = floor + peak * hold - depth * (1.25f + 0.25f * Rough(at.Y, at.X)) + 14 * hold * Rough(at.X, at.Y);
+                if (then <= WorldLayout.RawToHeight(samples[n]) + 1) return;
+                (samples[n], changed[n]) = (WorldLayout.HeightToRaw(then), true);
+            });
+            float far = hull.Max(p => Vector2.Dot(p - center, -up));
+            return Array.Exists(changed, c => c) ? (new TerrainPatch(WayPrefix + b.Id, column, row, columns, rows, samples, changed), center - up * (far + 40)) : null;
+
+            void Each(Action<int, Vector2, float> look)
+            {
+                for (int n = 0; n < samples.Length; n++)
+                {
+                    var (x, z) = WorldLayout.FromSample(column + n % columns, row + n / columns);
+                    var at = new Vector2((float)x, (float)z);
+                    if (-Depth(hull, at) is > 0 and < around and var depth) look(n, at, depth);
+                }
+            }
+        }
+    }
+
+    const float Face = 34; // from the middle of a gate to the front of the rock beside it
+
+    /// For every direction, 1 where the building has a wall at the height of a person and 0 near a doorway: no rock rises in front of one.
+    static float[] Closed(string record, Vector3 position, Quaternion rotation, Vector2[] hull, Vector2 center)
+    {
+        var f = new Fused { Id = "", Hull = hull, Floor = position.Y, Top = position.Y + 3 * Layer };
+        var (reach, plan) = f.Reaches(record, position, rotation);
+        var open = new bool[Turns];
+        for (int t = 0; t < Turns; t++) open[t] = reach[1][t] < plan[t] - 14;
+        var closed = new float[Turns];
+        for (int t = 0; t < Turns; t++)
+        {
+            int near = Enumerable.Range(0, 9).FirstOrDefault(k => open[(t + k) % Turns] || open[(t - k + Turns) % Turns], 9);
+            closed[t] = Math.Clamp((near - 4) / 4f, 0, 1);
+        }
+        return closed;
     }
 
     #endregion
 
     #region While placing
 
-    const float Sunk = 12; // from the start of the rock to the middle of a gate
+    const float Sunk = -48; // from the start of the rock to the middle of a gate: it stands in front of it, whole
 
     /// Where a gate goes to stand across a mouth. Walls run along their own Z, so people walk through along X; the origin is at one end.
     internal static (Vector2 At, float Yaw) Across(BuildingFootprint size, Vector2 mouth, Vector2 forward, float yaw)
@@ -182,10 +287,10 @@ sealed class Fused
         float? dug = null;
         float low = float.MaxValue;
         var hull = size.Place(new(at.X, 0, at.Y), rotation);
-        // The way into a natural cave goes down: a gate stands level with the middle of it, its steps bridge what falls away inside and a cut leads down to it outside.
+        // The way into a natural cave goes down: a gate stands level with its start, its steps bridge what falls away inside and a cut leads down to it outside.
         if (gate && CaveView.Spaces.Caves.FirstOrDefault(c => Across(hull, c.Wall)) is { } cave)
         {
-            float floor = CaveView.Walked(cave.Wall.Point.X + cave.Forward.X * Sunk, cave.Wall.Point.Y + cave.Forward.Y * Sunk), deepest = float.MaxValue;
+            float floor = CaveView.Walked(cave.Wall.Point.X + cave.Forward.X * 12, cave.Wall.Point.Y + cave.Forward.Y * 12), deepest = float.MaxValue;
             for (float d = 0; InPlan(hull, cave.Wall.Point + cave.Forward * d); d += 6)
                 deepest = MathF.Min(deepest, CaveView.Walked(cave.Wall.Point.X + cave.Forward.X * d, cave.Wall.Point.Y + cave.Forward.Y * d));
             return floor - deepest > -size.YMin + 8 ? (null, Drops) : Find("", size, at, floor, rotation, CaveView.Walked, Halls.Mountain, mouth: true);
@@ -208,7 +313,7 @@ sealed class Fused
 
     static int _made;
     static volatile Fused[] _standing = [];
-    static readonly Dictionary<string, (Fused Fused, Task<Drawn> Drawn)> Holes = [];
+    static readonly Dictionary<string, (Fused Fused, Task<Drawn> Drawn, TerrainPatch? Land)> Holes = [];
 
     /// The one at this place, counting the building in hand.
     internal static Fused? At(float x, float z, float margin = 0)
@@ -229,7 +334,7 @@ sealed class Fused
     {
         if (GateOf(c) is not { } gate) return _ => false;
         var (at, forward) = c.Wall;
-        return p => gate.InPlan(p.X, p.Z, 8) || new Vector2(p.X, p.Z) - at is var q && -Vector2.Dot(q, forward) is > 0 and < 300 && MathF.Abs(q.X * forward.Y - q.Y * forward.X) < WayHalf + 34;
+        return p => gate.InPlan(p.X, p.Z, 8) || new Vector2(p.X, p.Z) - at is var q && -Vector2.Dot(q, forward) is > 0 and < 300 && MathF.Abs(q.X * forward.Y - q.Y * forward.X) < WayHalf + 70;
     }
 
     internal static bool Open(Vector3 p) => Array.Exists(_standing, f => f.Holds(p));
@@ -248,17 +353,18 @@ sealed class Fused
             return;
         }
         var ids = patches.All.Where(p => p.Id.StartsWith(prefix, StringComparison.Ordinal)).Select(p => p.Id[prefix.Length..]).ToHashSet(StringComparer.Ordinal);
-        if (_standing.Length == ids.Count && Array.TrueForAll(_standing, f => ids.Contains(f.Id))) return;
+        if (_standing.Length == ids.Count && Array.TrueForAll(_standing, f => ids.Contains(f.Id) && ReferenceEquals(Holes[f.Id].Land, patches.Find(mod + "/" + WayPrefix + f.Id)))) return;
         var standing = new List<Fused>();
         foreach (var b in snapshot.Buildings)
         {
             if (!ids.Contains(b.Id) || Halls.BuildData(b.Record) is not { } data || SizeOf(data, b.Record) is not { } size) continue;
             var hull = size.Place(b.Position, b.Rotation);
-            if (!Holes.TryGetValue(b.Id, out var made) || made.Fused.Floor != b.Position.Y || !made.Fused.Hull.SequenceEqual(hull))
+            var land = patches.Find(mod + "/" + WayPrefix + b.Id);
+            if (!Holes.TryGetValue(b.Id, out var made) || !ReferenceEquals(made.Land, land) || made.Fused.Floor != b.Position.Y || !made.Fused.Hull.SequenceEqual(hull))
             {
                 var f = new Fused { Id = b.Id, Hull = hull, Floor = b.Position.Y, Top = b.Position.Y + MathF.Max(size.YMax, 30) + 4 };
                 var (record, position, rotation) = (b.Record, b.Position, b.Rotation);
-                Holes[b.Id] = made = (f, CaveView.Later(() => f.Carve(record, position, rotation, folder)));
+                Holes[b.Id] = made = (f, CaveView.Later(() => f.Carve(record, position, rotation, folder)), land);
             }
             standing.Add(made.Fused);
         }
@@ -270,6 +376,32 @@ sealed class Fused
 
     /// How far the building reaches at each height, in every direction from its middle: what the rock closes around. Where it is open, a gate's passage or a door, the plan counts.
     float[][] Outline(string record, Vector3 position, Quaternion rotation)
+    {
+        var (found, plan) = Reaches(record, position, rotation);
+        int layers = found.Length;
+        for (int l = 0; l < layers; l++)
+        {
+            var row = found[l];
+            if (row.Count(r => r > 0) < Turns * 0.4f)
+            {
+                found[l] = l > 0 ? found[l - 1] : plan;
+                continue;
+            }
+            // Beams and poles that stick out go into the rock. Where this height has no wall, the one below goes on.
+            var under = l > 0 ? found[l - 1] : plan;
+            var smooth = new float[Turns];
+            for (int t = 0; t < Turns; t++)
+            {
+                var near = Enumerable.Range(-2, 5).Select(k => (t + k + Turns) % Turns).Select(k => row[k] > 0 ? row[k] : under[k]).Order().ToArray();
+                smooth[t] = MathF.Min(near[2], plan[t]);
+            }
+            found[l] = smooth;
+        }
+        return found;
+    }
+
+    /// How far from the middle its walls stand at each height (0: nothing there), and how far the plan goes.
+    (float[][] Found, float[] Plan) Reaches(string record, Vector3 position, Quaternion rotation)
     {
         var plan = Enumerable.Range(0, Turns).Select(t => Ray(t)).ToArray();
         int layers = Math.Max(2, (int)MathF.Ceiling((Top - Floor) / Layer) + 1);
@@ -296,24 +428,7 @@ sealed class Fused
                 }
             }
         }
-        for (int l = 0; l < layers; l++)
-        {
-            var row = found[l];
-            if (row.Count(r => r > 0) < Turns * 0.4f)
-            {
-                found[l] = l > 0 ? found[l - 1] : plan;
-                continue;
-            }
-            // Beams and poles that stick out go into the rock.
-            var smooth = new float[Turns];
-            for (int t = 0; t < Turns; t++)
-            {
-                var near = Enumerable.Range(-2, 5).Select(k => (t + k + Turns) % Turns).Select(k => row[k] > 0 ? row[k] : plan[k]).Order().ToArray();
-                smooth[t] = MathF.Min(near[2], plan[t]);
-            }
-            found[l] = smooth;
-        }
-        return found;
+        return (found, plan);
 
         float Ray(int turn)
         {
@@ -375,8 +490,6 @@ sealed class Fused
         {
             var beyond = Vector2.Normalize(new(p.X, p.Z)) * 9;
             float under = MathF.Min(CaveView.Height(p.X + Center.X, p.Z + Center.Y) - Floor - p.Y, p.Y + 6);
-            if (cave is not null && new Vector2(p.X + Center.X, p.Z + Center.Y) - cave.Wall.Point is var q && -Vector2.Dot(q, cave.Forward) > tip - 9) // where the way down comes in
-                under = MathF.Min(under, MathF.Abs(q.X * cave.Forward.Y - q.Y * cave.Forward.X) - WayHalf + 8 - MathF.Max(0, p.Y) / WaySides);
             return MathF.Min(under, -CaveView.Room(new(p.X + beyond.X + Center.X, p.Y + Floor, p.Z + beyond.Y + Center.Y)));
         });
         if (cave is not null)
@@ -388,14 +501,31 @@ sealed class Fused
                 var p = at + outward * along + side * aside;
                 return new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, new(p.X / 70, p.Y / 70));
             }
-            for (float along = 0; along < tip + 10; along += 20)
-                for (float aside = -80; aside < 80; aside += 20)
+            float half = Hull.Max(p => MathF.Abs(Vector2.Dot(p - Center - at, side))), run = tip / MathF.Ceiling(tip / 20), wide = half / 4;
+            for (float along = 0; along < tip - 1; along += run)
+                for (float aside = -half; aside < half - 1; aside += wide)
                 {
-                    Mesh.Vertex a = Ground(along, aside), b = Ground(along + 20, aside), c = Ground(along + 20, aside + 20), d = Ground(along, aside + 20);
+                    Mesh.Vertex a = Ground(along, aside), b = Ground(along + run, aside), c = Ground(along + run, aside + wide), d = Ground(along, aside + wide);
                     rock.Quad(a, b, c, d);
                     rock.Quad(d, c, b, a);
                 }
         }
+        else
+            // The hole takes the ground too: without a floor under it the sky shows through while it is being built.
+            for (int t = 0; t < Turns; t++)
+            {
+                Mesh.Vertex middle = Under(default), a = Under(Edge(t)), b = Under(Edge(t + 1));
+                rock.Triangle(middle, a, b);
+                rock.Triangle(middle, b, a);
+            }
+        Vector2 Edge(int turn)
+        {
+            var d = Toward(turn % Turns);
+            float reach = 0;
+            while (reach < 2000 && InPlan(Center.X + d.X * reach, Center.Y + d.Y * reach, 2)) reach += 2;
+            return d * reach;
+        }
+        static Mesh.Vertex Under(Vector2 p) => new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, new(p.X / 70, p.Y / 70));
         string name = Path.Combine(folder, $"excavation-fused-{Interlocked.Increment(ref _made)}");
         hole.Save(name + "-hole.mesh", "");
         var place = Matrix4x4.CreateTranslation(new(Center.X, Floor, Center.Y));
@@ -425,33 +555,39 @@ public sealed partial class DigWork
     {
         if (world.Terrain.Patches.Count >= WorldTerrain.MaxPatches || Fused.For(world, b, Caves, terrain.ReadSamples, terrain.BaseHeightAt) is not { } cut) return false;
         QueueCut(world, cut, cut.Id);
-        if (Fused.Way(b, Caves, terrain.ReadSamples) is { } way)
+        Vector2[][] others = [.. world.Buildings.All.Where(o => o != b && !o.Stowed && o.Carried is null && Vector3.Distance(o.Position, b.Position) < 900)
+            .Select(o => Halls.Measure(o.Record)?.Place(o.Position, o.Rotation)).OfType<Vector2[]>().Where(h => h.Length > 2)];
+        // The land stays as it is by other buildings, over what was dug and at the caves.
+        bool Busy(Vector2 p) => Array.Exists(others, h => Fused.InPlan(h, p, 45)) || _digs.Exists(d => d.Covers(p, 36)) || !(Halls.BuildData(b.Record)?.IsWallGate ?? false) && Array.Exists(Caves, c => c.InPlan(p.X, p.Y));
+        if (world.Terrain.Patches.Count + 1 < WorldTerrain.MaxPatches && Fused.Land(b, Caves, Busy, terrain.ReadSamples, terrain.BaseHeightAt) is var (land, front))
         {
-            QueueCut(world, way, way.Id);
-            _lowered.Add(PatchId(way.Id));
+            QueueCut(world, land, land.Id);
+            _landed.Add((PatchId(land.Id), b.Id, front, world.Tick + 600));
         }
         Notice(world, b.Owner, $"The rock closed around {b.Name}");
         return true;
     }
 
-    readonly List<string> _lowered = []; // the ways down to gates being cut
+    readonly List<(string Id, string Building, Vector2 Front, long Until)> _landed = []; // the land being changed around buildings
 
-    /// The game keeps those who stand still where they were: they go down with the ground.
+    /// The game keeps those who stand still where they were: they go with the ground, and out of the way of the rock.
     void Settle(World world)
     {
-        foreach (string id in _lowered)
+        foreach (var (id, building, front, _) in _landed)
         {
-            if (world.Terrain.Patches.Find(id) is not { } way) continue;
+            if (world.Terrain.Patches.Find(id) is not { } land || world.Buildings.Find(building) is not { } b || Halls.Measure(b.Record)?.Place(b.Position, b.Rotation) is not { } hull) continue;
             for (int s = 0; s < world.Characters.HighWater; s++)
             {
                 ref var n = ref world.Characters.Next[s];
                 if (!n.Alive) continue;
                 var (c, r) = WorldLayout.ToSample(n.Position.X, n.Position.Z);
                 float ground = world.Walkability.TerrainHeight(n.Position.X, n.Position.Z);
-                if (way.TryGet((int)Math.Round(c), (int)Math.Round(r), out _) && n.Position.Y - ground is > 6 and < 120) n.Position = n.Position with { Y = ground };
+                if (!land.TryGet((int)Math.Round(c), (int)Math.Round(r), out _) || Fused.InPlan(hull, new(n.Position.X, n.Position.Z), 6)) continue;
+                if (n.Position.Y - ground is > 6 and < 120) n.Position = n.Position with { Y = ground };
+                else if (n.Position.Y - ground is < -6 and > -400) n.Position = new(front.X, world.Walkability.TerrainHeight(front.X, front.Y), front.Y);
             }
         }
-        _lowered.RemoveAll(id => world.Terrain.Patches.Find(id) is not null);
+        _landed.RemoveAll(l => world.Tick > l.Until); // the ground people walk on follows the terrain a moment later
     }
 
     /// The mountain takes back the place of a building that is gone, once nobody stands in it.

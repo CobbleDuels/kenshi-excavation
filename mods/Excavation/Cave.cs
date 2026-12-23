@@ -333,6 +333,9 @@ public sealed class Cave : ICavity
         return floor + far * skewed;
     }
 
+    /// Worn by the slide beside the ramp, and not part of what people walk in.
+    internal bool Hollow(float x, float z) => Crumbled(x, z) is not null && TopView(x, z).D < -30;
+
     /// The stone the mouth opens from, a single mass with the hole under it: an outcrop on open ground, the hillside itself on a mountain.
     public Mesh Outcrop(Func<float, float, float> ground)
     {
@@ -482,7 +485,7 @@ public sealed class Cave : ICavity
 
     /// Is it a gate across the mouth? Its origin is at one end of it, so it may be well to the side.
     bool Across(BuildSite site) => Vector2.Distance(new(site.Position.X, site.Position.Z), Wall.Point) < 180 && Halls.BuildData(site.Record) is { IsWallGate: true } && Halls.Measure(site.Record) is { } size
-        && Fused.InPlan(size.Place(site.Position, site.Rotation), Wall.Point + Forward * 12);
+        && Fused.Across(size.Place(site.Position, site.Rotation), Wall);
 
     IEnumerable<BuildSite> Gates(World world) => Owner < 0 ? [] : world.Buildings.All.Where(site => site.Owner == Owner && !site.TownBuilt && !site.Stowed && site.Carried is null
         && site.Complete && !site.Destroyed && Across(site));

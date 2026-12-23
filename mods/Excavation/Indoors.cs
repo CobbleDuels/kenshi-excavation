@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Meitou.Data.World;
 using Meitou.Modding;
 using Meitou.Simulation;
+using Meitou.Simulation.Combat;
 using Meitou.Simulation.Construction;
 using Meitou.Simulation.Perception;
 
@@ -34,6 +35,15 @@ static class Indoors
     {
         Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Update), prefix: new(typeof(Indoors), nameof(Refresh)), postfix: new(typeof(Indoors), nameof(Darken)));
         Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Sees), prefix: new(typeof(Indoors), nameof(ShortSight)), postfix: new(typeof(Indoors), nameof(RockHides)));
+        Hooks.Patch(c, typeof(CombatSystem), nameof(CombatSystem.OtherFloor), postfix: new(typeof(Indoors), nameof(RockBetween)));
+    }
+
+    /// One in a cave and the other on the rock over it, or in the room above: they are as far apart as on two floors of a house. Out in the open
+    /// the game only looks at the map, and both would stand there for good, each thinking the other in reach.
+    static void RockBetween(World world, Vector3 from, Vector3 to, ref bool __result)
+    {
+        if (__result || MathF.Abs(to.Y - from.Y) <= CombatSystem.SameFloorHeight || !Maps.TryGetValue(world.Sight, out var map)) return;
+        __result = Under(map, from, out _) || Under(map, to, out _) || Array.Exists(map.Caves, c => c.NearMouth(from) && c.NearMouth(to));
     }
 
     #region Map
