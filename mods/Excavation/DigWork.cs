@@ -28,6 +28,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     Meitou.Simulation.Population.PopulationData? _data;
     readonly List<Dig> _digs = [];
+    internal IReadOnlyList<Dig> Digs => _digs;
     readonly List<SimCommand> _cuts = [];
     readonly Dictionary<CharacterId, long> _noPath = [];
     readonly Dictionary<CharacterId, long> _waiting = []; // since when the newly opened passage has not been walkable

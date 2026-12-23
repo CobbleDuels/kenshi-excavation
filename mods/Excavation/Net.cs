@@ -24,7 +24,7 @@ enum LayoutFlags : byte { Downward = 1, Started = 2, Finished = 4, TunnelEnd = 8
 static class Net
 {
     internal const int MaxDigs = 1000, MaxPeople = 256;
-    const int MaxCaves = 1024, MaxSegments = 1024, MaxFactions = 4096;
+    const int MaxCaves = 1024, MaxRocks = 8192, MaxSegments = 1024, MaxFactions = 4096;
     // Old snapshots use only the low bits for CaveKind.
     const byte IndoorTownFlag = 128;
     const byte RegionalTownFlag = 64;
@@ -141,13 +141,21 @@ static class Net
     internal static void WriteOre(BinaryWriter w, OreRocks value)
     {
         w.Write((ushort)value.Rocks.Length);
-        foreach (var o in value.Rocks) { w.Write(o.Cave); w.Write(o.At.X); w.Write(o.At.Y); w.Write(o.At.Z); w.Write(o.Turn); w.Write(o.Left); w.Write((ushort)o.Seen.Length); foreach (int f in o.Seen) w.Write(f); }
+        foreach (var o in value.Rocks) { w.Write(o.Cave); w.Write(o.At.X); w.Write(o.At.Y); w.Write(o.At.Z); w.Write(o.Turn); w.Write(o.Left); w.Write((byte)o.Kind); w.Write((ushort)o.Seen.Length); foreach (int f in o.Seen) w.Write(f); }
     }
 
-    internal static OreRocks ReadOre(BinaryReader r)
+    internal static OreRocks ReadOre(BinaryReader r) => ReadOre(r, false);
+
+    /// Old: from a save of before the copper.
+    internal static OreRocks ReadOre(BinaryReader r, bool old)
     {
-        var rocks = new OreRock[Count(r, MaxCaves)];
-        for (int i = 0; i < rocks.Length; i++) rocks[i] = new(r.ReadString(), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), r.ReadSingle(), r.ReadInt32(), [.. Enumerable.Range(0, r.ReadUInt16()).Select(_ => r.ReadInt32())]);
+        var rocks = new OreRock[Count(r, MaxRocks)];
+        for (int i = 0; i < rocks.Length; i++) {
+            var (cave, at, turn, left) = (r.ReadString(), new System.Numerics.Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), r.ReadSingle(), r.ReadInt32());
+            var kind = old ? OreKind.Iron : (OreKind)r.ReadByte();
+            if (!Enum.IsDefined(kind)) throw new InvalidDataException("Unknown ore");
+            rocks[i] = new(cave, at, turn, left, [.. Enumerable.Range(0, r.ReadUInt16()).Select(_ => r.ReadInt32())], kind);
+        }
         return new(rocks);
     }
 

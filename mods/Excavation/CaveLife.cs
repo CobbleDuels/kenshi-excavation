@@ -39,14 +39,19 @@ static class CaveLife
         }
 
         var ore = world.SystemOf<Ore>();
-        bool iron = ore?.HasIron(c.Id) == true;
-        if (iron)
+        bool rich = ore?.HasOre(c.Id) == true;
+        if (rich)
         {
             foreach (var g in c.Groups)
                 if (!ore!.Witnessed(g.Tag) && Platoon(world, g, mod) is { } p && !Residents.Name(data, p.TemplateId, p.Faction).Animal && HasEntered(world, c, p)) ore.Witness(g.Tag);
         }
-        foreach (int faction in ore?.Escaped(world, c, data, mod) ?? [])
-            if (c.Owner >= 0) notify(c.Owner, $"{data.Db.Find(data.FactionId(faction) ?? "")?.Name} got away and know about the iron in your cave");
+        // Only those who are there to see it, and know of the ore themselves, hear that somebody runs with the news.
+        ore?.Follow(world, c, data, mod, (faction, at) =>
+        {
+            foreach (var (clan, members) in factions)
+                if (ore.IsSeen(c.Id, clan) && members.Exists(p => Distance(p, at) < Nearby))
+                    notify(clan, $"{data.Db.Find(data.FactionId(faction) ?? "")?.Name} got away and will tell the others about the {ore.NameIn(c.Id)}");
+        });
 
         SettleFight(world, c, data, mod, Witnesses);
         bool beaten = true;
@@ -85,7 +90,7 @@ static class CaveLife
         if (c.ClearedAt < 0) c.ClearedAt = world.GameHours;
         if (days <= 0) return;
         var r = new Random(unchecked(c.Seed * 31 + c.Waves * 7919));
-        bool coveted = iron && Residents.Coveting(world, data, c, c.Owner).Count > 0; // those who know of the iron don't let the cave be: they come in half the time
+        bool coveted = rich && Residents.Coveting(world, data, c, c.Owner).Count > 0; // those who know of the ore don't let the cave be: they come in half the time
         if (world.GameHours - c.ClearedAt < days * (occupied ? 72 : 24) * (0.6 + r.NextDouble()) * (coveted ? 0.5 : 1)) return;
         if (occupied && !inside && !near && c.Owner < 0)
         {
@@ -98,8 +103,8 @@ static class CaveLife
             foreach (var g in c.Groups)
                 if (Platoon(world, g, mod) is { } old)
                 {
-                    if (ore?.Witnessed(g.Tag) == true && r.Next(2) == 0) ore.Learn(c.Id, data.FactionId(old.Faction) ?? "", old.TemplateId); // out of sight, half the time someone gets away
-                    population.DespawnPlatoon(world, old.Id);
+                    if (ore?.Witnessed(g.Tag) == true && r.Next(2) == 0) Release(world, c, g, old, mod); // out of sight, half the time someone gets away
+                    else population.DespawnPlatoon(world, old.Id);
                 }
             c.Groups.Clear();
             c.Who = "";
@@ -112,11 +117,11 @@ static class CaveLife
             (c.ClearedAt, c.Waves) = (world.GameHours, c.Waves + 1);
             return;
         }
-        Vector2? fromOutside = claimed || near || inside ? PointOutside(world, c, people, r) : null;
+        Vector2? fromOutside = claimed || near || inside ? PointOutside(world, c, people, r, coveted ? Residents.CameFrom(world, data, c) : null) : null;
         if ((claimed || near || inside) && fromOutside is null || !Residents.Settle(world, c, mod, new(fromOutside, c.Owner, c.Barred(world)))) return;
         (c.ClearedAt, c.Waves, c.EmptyChecks) = (world.GameHours, c.Waves + 1, 0);
         if (c.Groups.Count == 0) return;
-        bool forIron = iron && Platoon(world, c.Groups[^1], mod) is { } arrived && ore!.Coveting(c.Id).ContainsKey(data.FactionId(arrived.Faction) ?? "");
+        bool forOre = rich && Platoon(world, c.Groups[^1], mod) is { } arrived && ore!.Coveting(c.Id).ContainsKey(data.FactionId(arrived.Faction) ?? "");
         if (occupied)
         {
             Witnesses("Fighting over a cave nearby: rivals are coming for it");
@@ -128,7 +133,7 @@ static class CaveLife
         foreach (int faction in within.Append(c.Owner).Append(c.ClearedFaction).Where(f => f >= 0).Distinct())
         {
             if (faction == c.Owner || within.Contains(faction))
-                notify(faction, $"{c.Who} are {(c.Animal ? "prowling toward" : forIron ? "coming for the iron in" : "coming to take")} {(faction == c.Owner ? "your" : "this")} cave{spot}");
+                notify(faction, $"{c.Who} are {(c.Animal ? "prowling toward" : forOre ? $"coming for the {ore!.NameIn(c.Id)} in" : "coming to take")} {(faction == c.Owner ? "your" : "this")} cave{spot}");
             else notify(faction, c.Animal ? $"{c.Who} moved into the cave you cleared{spot}" : $"{c.Who} took over the cave you cleared{spot}");
             c.Known[faction] = c.Who;
         }
@@ -258,13 +263,22 @@ static class CaveLife
         return best.Site;
     }
 
-    /// A walkable point outside, out of the player's sight.
-    static Vector2? PointOutside(World world, Cave c, List<Vector3> people, Random r)
+    /// A walkable point outside, out of the player's sight, on the side where they come from if that is known.
+    static Vector2? PointOutside(World world, Cave c, List<Vector3> people, Random r, Vector2? from = null)
     {
+        float toward = 0;
+        if (from is { } place && Vector2.DistanceSquared(place, c.Mouth) > 1)
+        {
+            // The way out of the mouth is the middle; places behind the mountain are reached around it.
+            var way = Vector2.Normalize(place - c.Mouth);
+            float best = float.MinValue;
+            for (float turn = -1; turn <= 1; turn += 0.25f)
+                if (Vector2.Dot(Cave.Outward(c.Forward, turn), way) is var dot && dot > best) (best, toward) = (dot, turn);
+        }
         for (int i = 0; i < 24; i++)
         {
             // In front of the mouth, opening to the sides when there is no ground.
-            float side = (r.NextSingle() - 0.5f) * MathF.PI * (0.5f + i / 24f);
+            float side = toward * (1 - i / 24f) + (r.NextSingle() - 0.5f) * MathF.PI * ((from is null ? 0.5f : 0.15f) + i / 24f);
             var p = c.Mouth + Cave.Outward(c.Forward, side) * (1400 + 900 * r.NextSingle());
             if (world.Walkability.IsWalkable(p.X, p.Y) && !people.Exists(g => Vector2.Distance(new(g.X, g.Z), p) < 700)) return p;
         }
@@ -301,9 +315,10 @@ sealed class CaveMap : IUiExtension
             {
                 "" => ("SmallPlace", Grey, "Empty"), "?" => ("SmallPlace", Yellow, "Unexplored"), _ => ("Nest", Red, known),
             };
-            // The iron is known only to who has been in there.
-            string iron = Array.Find(rocks, o => o.Cave == c.Id) is { } rock && rock.Seen.Contains(faction) ? rock.Left > 0 ? $"\nIron\t{rock.Left}" : "\nIron\tExhausted" : "";
-            yield return new(c.Mouth, group, color, "Cave", $"Cave\nLast seen\t{row}{iron}", 0, 0.8f);
+            // The ore is known only to who has been in there.
+            string ore = Array.Find(rocks, o => o.Cave == c.Id) is { } rock && rock.Seen.Contains(faction)
+                ? $"\n{(rock.Kind == OreKind.Copper ? "Copper" : "Iron")}\t{(rock.Left > 0 ? rock.Left : "Exhausted")}" : "";
+            yield return new(c.Mouth, group, color, "Cave", $"Cave\nLast seen\t{row}{ore}", 0, 0.8f);
         }
     }
 }

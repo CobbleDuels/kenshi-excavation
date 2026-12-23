@@ -112,12 +112,20 @@ static class Residents
 
     public static string FactionOf(PopulationData data, string name) => data.Factions.FirstOrDefault(f => f.Name == name)?.Id ?? "";
 
-    /// The factions that know of the iron and would come for it now: not those already in there, nor friends of the owner.
+    /// The factions that know of the ore and would come for it now, with a squad of each: not those already in there, still on the road, or friends of the owner.
     public static Dictionary<string, string> Coveting(World world, PopulationData data, Cave cave, int owner)
     {
         if (world.SystemOf<Ore>()?.Coveting(cave.Id) is not { Count: > 0 } all) return [];
         var residents = cave.Groups.Select(g => world.Platoons.Find(g.Platoon)?.Faction ?? -1).ToArray();
-        return all.Where(f => data.FactionIndex(f.Key) is >= 0 and var i && !residents.Contains(i) && (owner < 0 || !data.Relations.IsTacticalAlly(i, owner))).ToDictionary();
+        return all.Where(f => f.Value.From <= world.GameHours && data.FactionIndex(f.Key) is >= 0 and var i && !residents.Contains(i) && (owner < 0 || !data.Relations.IsTacticalAlly(i, owner))).ToDictionary(f => f.Key, f => f.Value.Squad);
+    }
+
+    /// The place where those who come for the ore heard of it.
+    public static Vector2? CameFrom(World world, PopulationData data, Cave cave)
+    {
+        var now = Coveting(world, data, cave, cave.Owner);
+        return world.SystemOf<Ore>()?.Coveting(cave.Id).Where(f => now.ContainsKey(f.Key)).Select(f => data.Sites.FirstOrDefault(s => s.InstanceId == f.Value.Place))
+            .FirstOrDefault(s => s is not null) is { } site ? new(site.Position.X, site.Position.Z) : null;
     }
 
     /// Bandits don't say thanks for a cleared cave.
@@ -341,7 +349,7 @@ static class Residents
                 beasts.RemoveAll(t => residents.Any(p => p.TemplateId == t.Model));
                 people.RemoveAll(t => residents.Any(p => p.Faction == data.FactionIndex(t.Faction)));
             }
-            // Whoever knows of the iron comes for it before anyone else.
+            // Whoever knows of the ore comes for it before anyone else.
             if (Coveting(world, data, cave, incoming.Owner) is { Count: > 0 } coveting)
             {
                 people.RemoveAll(t => !coveting.ContainsKey(t.Faction));

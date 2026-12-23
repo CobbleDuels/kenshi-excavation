@@ -99,7 +99,7 @@ public sealed class Cave : ICavity
     /// The end of the branch that leads nowhere.
     public Vector3 DeadEnd => FloorPoint(Segments[^1].A);
 
-    /// A few steps before it, clear of the iron.
+    /// A few steps before it, clear of the ore.
     public Vector3 BeforeDeadEnd
     {
         get
