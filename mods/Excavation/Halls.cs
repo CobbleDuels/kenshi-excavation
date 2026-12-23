@@ -429,11 +429,11 @@ static class Halls
 
     const float Drawn = 70; // a gate this close to a mouth goes to the middle of it
 
-    /// A gate held over the mouth of a cave stands across it by itself, facing the way the player turned it.
+    /// A gate held over the mouth of a cave stands across it by itself, its outer face to the outside.
     static void BeforeGhost(BuildMode __instance, BuildingBuildData __1, ref Vector3 __3)
     {
         if (!__1.IsWallGate || CaveView.OnTop || CaveView.MouthNear(new(__3.X, __3.Z), Drawn) is not { } mouth || Measure(__1.Id) is not { } size) return;
-        var (at, yaw) = Fused.Across(size, mouth.Point, mouth.Forward, __instance._ghostYaw);
+        var (at, yaw) = Fused.Across(size, mouth.Point, mouth.Forward, Fused.Facing(__1.Id, mouth.Forward, __instance._ghostYaw));
         __instance._ghostYaw = yaw;
         __3 = new(at.X, __3.Y, at.Y);
     }

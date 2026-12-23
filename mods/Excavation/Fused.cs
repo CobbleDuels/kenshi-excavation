@@ -311,6 +311,13 @@ sealed class Fused
         return (mouth + forward * Sunk - new Vector2(middle.X, middle.Z), yaw);
     }
 
+    /// The turn that shows a gate's outer face to whoever comes to the mouth: its stairs and doors are for those inside. As held, when it has no such face.
+    internal static float Facing(string record, Vector2 forward, float yaw)
+    {
+        float outer = Halls.Doors(record).Select(d => d.Outward.X).FirstOrDefault(x => MathF.Abs(x) > 0.5f);
+        return outer == 0 ? yaw : outer > 0 ? -MathF.Atan2(-forward.Y, -forward.X) : -MathF.Atan2(forward.Y, forward.X);
+    }
+
     static (string Building, Vector2 At, float Yaw)? _asked;
     static long _askedAt, _until;
     static (Fused? Fits, string? Reason) _answer;
@@ -537,7 +544,144 @@ sealed class Fused
 
     static Vector2 Toward(int turn) => new(MathF.Cos(turn * MathF.Tau / Turns), MathF.Sin(turn * MathF.Tau / Turns));
 
-    const float RoofCell = 7, RoofShoulder = 54, RoofTail = 160, RoofBury = 18, RoofRelief = 6;
+    const float StairFoot = 58; // from the end of the walks inwards
+    const float RoofCell = 7, RoofShoulder = 54, RoofTail = 132, RoofBury = 18, RoofRelief = 8;
+
+    // In gate coordinates, keep each level until width has been tested. A thin rail above a deck
+    // cannot hide the deck, and adjacent treads can give a shallow step enough depth to stand on.
+    sealed class Walks(Vector2 start, int width, int depth, float[] low)
+    {
+        const float Step = 2, HalfFoot = 4, Riser = 6;
+        internal const float RoofStep = RoofCell / 2;
+        const float Pad = 2 * RoofStep + Step, Blend = 24;
+        internal float Front => start.Y - Blend;
+        internal float Left => start.X - Blend;
+        internal float Right => start.X + (width - 1) * Step + Blend;
+        internal float Back => start.Y + Array.FindLastIndex(low, float.IsFinite) / width * Step;
+
+        internal static Walks From(IReadOnlyList<(Vector3[] Vertices, int[] Indices)> model,
+            Vector3 position, Quaternion rotation, Vector2 side, Vector2 into, float floor)
+        {
+            var faces = new List<(Vector3 A, Vector3 B, Vector3 C, float Area)>();
+            Vector2 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+            foreach (var (vertices, indices) in model)
+            {
+                var placed = Array.ConvertAll(vertices, v =>
+                {
+                    var p = Vector3.Transform(v, rotation) + position;
+                    Vector2 xz = new(p.X, p.Z);
+                    return new Vector3(Vector2.Dot(xz, side), p.Y, Vector2.Dot(xz, into));
+                });
+                for (int i = 0; i + 2 < indices.Length; i += 3)
+                {
+                    Vector3 a = placed[indices[i]], b = placed[indices[i + 1]], c = placed[indices[i + 2]];
+                    var normal = Vector3.Cross(b - a, c - a);
+                    // (side, up, into) reverses handedness.
+                    float up = -normal.Y;
+                    if (up <= 1e-4f || up < 0.7660444f * normal.Length() || MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) <= floor + 4) continue;
+                    faces.Add((a, b, c, up));
+                    min = Vector2.Min(min, Vector2.Min(Plan(a), Vector2.Min(Plan(b), Plan(c))));
+                    max = Vector2.Max(max, Vector2.Max(Plan(a), Vector2.Max(Plan(b), Plan(c))));
+                }
+            }
+            if (faces.Count == 0) return new(default, 0, 0, []);
+
+            var start = new Vector2(MathF.Floor(min.X / Step), MathF.Floor(min.Y / Step)) * Step;
+            int width = (int)MathF.Ceiling((max.X - start.X) / Step) + 1, depth = (int)MathF.Ceiling((max.Y - start.Y) / Step) + 1;
+            var levels = new List<float>?[width * depth];
+            foreach (var (a, b, c, area) in faces)
+            {
+                Vector2 origin = (Plan(a) - start) / Step, bGrid = (Plan(b) - start) / Step, cGrid = (Plan(c) - start) / Step;
+                Vector2 first = Vector2.Min(origin, Vector2.Min(bGrid, cGrid)), last = Vector2.Max(origin, Vector2.Max(bGrid, cGrid));
+                Vector2 ab = Plan(b - a), ac = Plan(c - a);
+                for (int k = (int)MathF.Ceiling(first.Y); k <= last.Y; k++)
+                    for (int i = (int)MathF.Ceiling(first.X); i <= last.X; i++)
+                    {
+                        Vector2 offset = (new Vector2(i, k) - origin) * Step;
+                        float u = Cross(offset, ac) / area, v = Cross(ab, offset) / area;
+                        if (u < -0.0001f || v < -0.0001f || u + v > 1.0001f) continue;
+                        float y = a.Y + u * (b.Y - a.Y) + v * (c.Y - a.Y);
+                        if (y > floor + 4) (levels[k * width + i] ??= []).Add(y);
+                    }
+            }
+
+            const int radius = (int)(HalfFoot / Step);
+            var disk = new List<(int X, int Z)>();
+            for (int z = -radius; z <= radius; z++)
+                for (int x = -radius; x <= radius; x++)
+                    if (x * x + z * z <= radius * radius) disk.Add((x, z));
+            var low = new float[levels.Length];
+            Array.Fill(low, float.PositiveInfinity);
+            for (int k = radius; k < depth - radius; k++)
+                for (int i = radius; i < width - radius; i++)
+                {
+                    if (levels[k * width + i] is not { } sample) continue;
+                    foreach (float y in sample)
+                    {
+                        if (!disk.All(d => levels[(k + d.Z) * width + i + d.X]?.Exists(h => MathF.Abs(h - y) <= Riser) == true)) continue;
+                        foreach (var (x, z) in disk)
+                        {
+                            int n = (k + z) * width + i + x;
+                            foreach (float h in levels[n]!)
+                                if (MathF.Abs(h - y) <= Riser) low[n] = MathF.Min(low[n], h);
+                        }
+                    }
+                }
+            return new(start, width, depth, low);
+
+            static Vector2 Plan(Vector3 p) => new(p.X, p.Z);
+            static float Cross(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
+        }
+
+        /// How far along the outermost steps reach, at that end.
+        internal (float From, float To) Foot(bool right)
+        {
+            float edge = right ? float.NegativeInfinity : float.PositiveInfinity, from = float.PositiveInfinity, to = float.NegativeInfinity;
+            for (int i = 0; i < low.Length; i++)
+                if (float.IsFinite(low[i])) edge = right ? MathF.Max(edge, start.X + i % width * Step) : MathF.Min(edge, start.X + i % width * Step);
+            for (int i = 0; i < low.Length; i++)
+                if (float.IsFinite(low[i]) && MathF.Abs(start.X + i % width * Step - edge) < 12)
+                    (from, to) = (MathF.Min(from, start.Y + i / width * Step), MathF.Max(to, start.Y + i / width * Step));
+            return (from, to);
+        }
+
+        internal bool Beside(float left, float right)
+        {
+            float area = 0;
+            for (int i = 0; i < low.Length; i++)
+            {
+                float s = start.X + i % width * Step;
+                if (float.IsFinite(low[i]) && (s < -left - HalfFoot || s > right + HalfFoot)) area += Step * Step;
+            }
+            return area > 1200; // the top of a frame is no walk
+        }
+
+        internal (float Limit, float Distance, float Foot) At(float across, float along)
+        {
+            Vector2 at = new(across, along);
+            var first = (at - start - new Vector2(Blend)) / Step;
+            var last = (at - start + new Vector2(Blend)) / Step;
+            float limit = float.PositiveInfinity, distance = float.PositiveInfinity, foot = float.PositiveInfinity;
+            for (int k = Math.Max(0, (int)MathF.Ceiling(first.Y)); k < depth && k <= last.Y; k++)
+                for (int i = Math.Max(0, (int)MathF.Ceiling(first.X)); i < width && i <= last.X; i++)
+                {
+                    float y = low[k * width + i];
+                    if (!float.IsFinite(y)) continue;
+                    float d = Vector2.Distance(at, start + new Vector2(i, k) * Step);
+                    if (d >= Blend) continue;
+                    if (d <= distance)
+                    {
+                        foot = d < distance ? y : MathF.Min(foot, y);
+                        distance = d;
+                    }
+                    // The mesh can cross a whole grid cell between samples. The cap stays below
+                    // the lowest deck throughout that band, leaving all the space above it open.
+                    float t = Math.Clamp((d - Pad) / (Blend - Pad), 0, 1);
+                    limit = MathF.Min(limit, y - 2 + 140 * Smooth(t));
+                }
+            return (limit, distance, foot);
+        }
+    }
 
     /// Keep only the stretch of each dig that can reach the arch.
     static (ICavity Host, Tunnel[] Neighbors) RoofSpaces(Vector2[] hull, ICavity mouth, Tunnel[] tunnels)
@@ -564,9 +708,10 @@ sealed class Fused
     }
 
     /// The arch above the passage, with its feet and tail in the terrain.
-    Mesh Roof(string record, Vector3 position, Quaternion rotation, float[][] outline, ICavity mouth, Func<float, float, float> height, Vector2 tiling, Tunnel[] tunnels)
+    Mesh Roof(string record, Vector3 position, Quaternion rotation, float[][] outline, ICavity mouth, Func<float, float, float> height, Vector2 tiling, Tunnel[] tunnels, out Walks? walks)
     {
         const float cell = RoofCell, shoulder = RoofShoulder, tail = RoofTail, bury = RoofBury, relief = RoofRelief;
+        walks = null;
         var doors = Halls.Doors(record).ToArray();
         if (doors.Length == 0) return new();
         var center = Center;
@@ -588,28 +733,29 @@ sealed class Fused
         var rim = Enumerable.Range(0, Turns).Select(t => Toward(t) * profile[t]).ToArray();
         float front = MathF.Max(leaf - Skin, rim.Min(p => Vector2.Dot(p, into)) + Skin);
         float wall = Vector2.Dot(point - center, into);
-        var sections = outline.Select(row => Enumerable.Range(0, Turns).Select(t =>
-        {
-            Vector2 p = Toward(t) * row[t];
-            return new Vector2(Vector2.Dot(p, side), Vector2.Dot(p, into));
-        }).ToArray()).ToArray();
-        float back = MathF.Max(wall, sections.Max(row => row.Max(p => p.Y)));
+        float back = MathF.Max(wall, rim.Max(p => Vector2.Dot(p, into)));
         float crown = clear + Math.Clamp(16 + (Top - header) * 0.18f, 18, 31);
-        float leftWing = MathF.Max(left + 2 * cell, Hull.Max(p => Vector2.Dot(center - p, side)));
-        float rightWing = MathF.Max(right + 2 * cell, Hull.Max(p => Vector2.Dot(p - center, side)));
-        float leftEdge = leftWing + shoulder, rightEdge = rightWing + shoulder;
+        float leftEdge = MathF.Max(left + 2 * cell, Hull.Max(p => Vector2.Dot(center - p, side))) + shoulder;
+        float rightEdge = MathF.Max(right + 2 * cell, Hull.Max(p => Vector2.Dot(p - center, side))) + shoulder;
+        var surfaces = Walks.From(Halls.Walls(record), position - new Vector3(center.X, 0, center.Y),
+            rotation, side, into, Floor);
+        if (surfaces.Beside(left, right))
+        {
+            walks = surfaces;
+            return RoofUnderWalks(surfaces, mouth, tunnels, height, tiling, into, side,
+                front, wall, MathF.Max(wall, MathF.Min(back, surfaces.Back)), crown, clear, left, right, leftEdge, rightEdge);
+        }
+
         float end = back + tail;
-        float taper = tail - 2 * cell;
-        float rimStep = cell / 2;
-        int rimSteps = (int)MathF.Ceiling((leftEdge + rightEdge) / rimStep);
-        var wingRim = Enumerable.Range(0, rimSteps + 1).Select(i =>
-            Array.ConvertAll(sections, row => RearAt(row, -leftEdge + i * rimStep) - 2 * cell)).ToArray();
-        var digs = Array.ConvertAll(tunnels, t => (Dig: t, Width: t.Plan.Shape.CircleRadius > 0
-            ? t.Plan.Shape.CircleRadius : t.Plan.Shape.Boxes.Max(b => b.HalfWidth)));
+        for (float a = back; a <= end - 4 * cell; a += cell)
+        {
+            var p = center + into * a;
+            if (height(p.X, p.Y) >= crown + bury) { end = a + 4 * cell; break; }
+        }
         Vector2[] corners = [At(front, -leftEdge), At(front, rightEdge), At(end, -leftEdge), At(end, rightEdge)];
         float x0 = corners.Min(p => p.X) - 2 * cell, z0 = corners.Min(p => p.Y) - 2 * cell;
         int nx = Span(corners.Max(p => p.X) + 2 * cell - x0), nz = Span(corners.Max(p => p.Y) + 2 * cell - z0);
-        var columns = new (float Edge, float Along, float Bottom, float Top, float Wing, float Rim, Tunnel[]? Digs)[nx * nz];
+        var columns = new (float Edge, float Bottom, float Top, float Noise, float Headroom, Tunnel[]? Digs)[nx * nz];
         float lo = clear, hi = crown;
         for (int k = 0; k < nz; k++)
             for (int i = 0; i < nx; i++)
@@ -617,28 +763,24 @@ sealed class Fused
                 Vector2 p = new(x0 + i * cell, z0 + k * cell);
                 float a = Vector2.Dot(p - center, into), s = Vector2.Dot(p - center, side);
                 if (a <= front || a >= end || s <= -leftEdge || s >= rightEdge) continue;
-                float passage = s < 0 ? left : right, wing = s < 0 ? leftWing : rightWing;
-                float aside = MathF.Abs(s), bank = aside - passage - cell;
-                float flank = Smooth((aside - wing + cell) / (shoulder + cell));
-                float rear = Smooth((a - back) / taper);
+                float passage = s < 0 ? left : right, edge = s < 0 ? leftEdge : rightEdge;
+                float bank = MathF.Abs(s) - passage - cell;
+                float flank = Smooth(bank / (edge - passage - cell - shoulder * 0.4f));
+                float rear = Smooth((a - back) / (end - back));
                 float ground = height(p.X, p.Y);
-                float noise = MathF.Sin(a * 0.026f + s * 0.018f) * MathF.Cos(s * 0.034f - a * 0.011f);
+                float noise = Rough(p.X, p.Y);
                 float lip = front + relief * (0.5f + 0.5f * noise);
-                float border = MathF.Min(a - lip, MathF.Min(end - a, wing + shoulder - aside));
-                float shoulderBlend = Smooth(bank / MathF.Max(wing - passage, 2 * cell));
-                float foot = MathF.Min(ground - bury, Floor - cell);
-                float bottom = float.Lerp(clear, foot, shoulderBlend);
-                bottom = float.Lerp(bottom, foot, rear);
-                // The wings carry a lower shelf. Keep it above the cut until it has crossed the whole building.
-                float shelf = float.Lerp(crown, clear - 1.5f * cell, shoulderBlend);
-                float top = float.Lerp(shelf + relief * noise, ground - bury, 1 - (1 - flank) * (1 - rear));
-                float followWing = Smooth(bank / (2 * cell));
-                var nearby = digs.Length == 0 ? [] : digs.Where(d =>
-                {
-                    var q = d.Dig.Plan.ToShape(p.X, p.Y);
-                    return q.X > d.Dig.Start - cell && q.X < d.Dig.End + cell && MathF.Abs(q.Y) < d.Width + 2 * cell;
-                }).Select(d => d.Dig).ToArray();
-                columns[k * nx + i] = (border, a, bottom, top, followWing, (s + leftEdge) / rimStep, nearby);
+                float border = MathF.Min(a - lip, MathF.Min(end - a, edge - MathF.Abs(s)));
+                bool host = a >= wall && mouth.InPlan(p.X, p.Y);
+                float backClear = host ? mouth.FloorAt(p.X, p.Y) + clear - Floor : ground - bury;
+                float bottom = float.Lerp(float.Lerp(clear, backClear, rear), MathF.Min(ground - bury, clear - bury), flank);
+                float foot = ground - bury * 0.5f;
+                float top = float.Lerp(crown + noise * relief, foot, flank * flank);
+                float headroom = host ? MathF.Max(backClear, MathF.Min(mouth.Ceiling(p.X, p.Y), foot)) : float.NegativeInfinity;
+                top = float.Lerp(top, foot, rear);
+                if (host) top = MathF.Max(top, headroom + 2 * cell);
+                var nearby = tunnels.Length == 0 ? [] : tunnels.Where(t => t.InPlan(p.X, p.Y)).ToArray();
+                columns[k * nx + i] = (border, bottom, top, noise, headroom, nearby);
                 (lo, hi) = (MathF.Min(lo, bottom), MathF.Max(hi, top));
             }
         float y0 = lo - 2 * cell;
@@ -647,80 +789,107 @@ sealed class Fused
         for (int k = 0; k < nz; k++)
             for (int i = 0; i < nx; i++)
             {
-                var (edge, along, bottom, top, wing, across, nearby) = columns[k * nx + i];
+                var (edge, bottom, top, noise, headroom, nearby) = columns[k * nx + i];
                 for (int j = 0; j < ny; j++)
                 {
                     var p = stone.At(i, j, k);
                     float f = -cell;
                     if (nearby is not null)
                     {
-                        float frontOfStone = edge;
-                        if (wing > 0)
-                        {
-                            float h = Math.Clamp((p.Y - Floor) / Layer - 0.5f, 0, sections.Length - 1);
-                            int l = (int)h;
-                            int above = Math.Min(l + 1, sections.Length - 1), slice = Math.Min((int)across, rimSteps - 1);
-                            var leftRim = wingRim[slice];
-                            var rightRim = wingRim[slice + 1];
-                            float behindWing = float.Lerp(float.Lerp(leftRim[l], leftRim[above], h - l),
-                                float.Lerp(rightRim[l], rightRim[above], h - l), across - slice);
-                            frontOfStone = MathF.Min(edge, along - float.Lerp(front, behindWing, wing));
-                        }
-                        f = MathF.Min(frontOfStone, MathF.Min(p.Y - bottom, top - p.Y));
-                        if (f > -cell && along > wall - cell) f = MathF.Min(f, -mouth.Field(p));
+                        float strata = relief * 0.45f * MathF.Sin(p.Y * 0.15f + 2 * noise);
+                        f = MathF.Min(MathF.Min(edge, edge + strata), MathF.Min(p.Y - bottom, top - p.Y + strata));
+                        if (f > -cell && p.Y < headroom + cell) f = MathF.Min(f, MathF.Max(-mouth.Field(p), p.Y - headroom));
                         if (f > -cell)
                             foreach (var dig in nearby) f = MathF.Min(f, -dig.Field(p));
                     }
                     stone.Field[stone.I(i, j, k)] = f;
                 }
             }
-        // Unroll the top toward the back in world units. Keep the cliff's height phase at the buried joins.
-        var unwind = new float[Span(tail)];
-        float strip = tail / (unwind.Length - 1);
-        var heel = At(back + taper, 0);
-        float drop = MathF.Max(0, crown - height(heel.X, heel.Y) + bury);
-        for (int i = unwind.Length - 2; i >= 0; i--)
-        {
-            float t = MathF.Min(1, (i + 0.5f) * strip / taper);
-            float slope = 6 * t * (1 - t) * drop / taper;
-            unwind[i] = unwind[i + 1] + strip / (MathF.Sqrt(1 + slope * slope) + slope);
-        }
-        Vector2 cliffU = MathF.Abs(into.X) > MathF.Abs(into.Y) ? Vector2.UnitY : Vector2.UnitX;
-        Vector2 roofU = side * MathF.Sign(Vector2.Dot(side, cliffU));
-        return stone.Mesh(new(center.X, Floor, center.Y), false, (p, flat) => Sculpture.Normal(stone.Sample, p, flat, -1, cell),
-            tiling: tiling, project: Project);
-
-        (Vector2, Vector3) Project(Vector3 p, Vector3 normal)
-        {
-            Vector2 at = new(p.X, p.Z), offset = at - center;
-            float a = Vector2.Dot(offset, into), s = Vector2.Dot(offset, side);
-            float span = s < 0 ? leftWing : rightWing;
-            float join = 1 - Smooth((MathF.Abs(s) - span + shoulder / 2) / (1.5f * shoulder));
-            float d = Math.Clamp((a - back) / strip, 0, unwind.Length - 1);
-            float run = a < back ? unwind[0] + back - a : float.Lerp(unwind[(int)d], unwind[Math.Min((int)d + 1, unwind.Length - 1)], d - (int)d);
-            var u = Vector2.Lerp(cliffU, roofU, join * (1 - Smooth((a - back) / tail)));
-            float across = Vector2.Dot(center, cliffU) + Vector2.Dot(offset, u);
-            var tangent = new Vector3(u.X, 0, u.Y);
-            tangent -= normal * Vector3.Dot(normal, tangent);
-            if (tangent.LengthSquared() < 1e-6f) tangent = Vector3.Cross(normal, Vector3.UnitY);
-            return (new(across, -p.Y - join * run), tangent);
-        }
+        return stone.Mesh(new(center.X, Floor, center.Y), false, (p, flat) => Sculpture.Normal(stone.Sample, p, flat, -1), tiling: tiling);
 
         Vector2 At(float along, float across) => center + into * along + side * across;
         static int Span(float width) => (int)MathF.Ceiling(width / cell) + 1;
+    }
 
-        static float RearAt(Vector2[] row, float s)
-        {
-            s = Math.Clamp(s, row.Min(p => p.X), row.Max(p => p.X));
-            float rear = float.NegativeInfinity;
-            for (int t = 0; t < row.Length; t++)
+    Mesh RoofUnderWalks(Walks walks, ICavity mouth, Tunnel[] tunnels, Func<float, float, float> height, Vector2 tiling,
+        Vector2 into, Vector2 side, float front, float wall, float back, float crown, float clear,
+        float left, float right, float leftEdge, float rightEdge)
+    {
+        const float cell = Walks.RoofStep;
+        Vector2 center = Center;
+        float end = back + RoofTail;
+        var feet = (Left: walks.Foot(false), Right: walks.Foot(true));
+        float start = MathF.Min(front, walks.Front), west = MathF.Min(-leftEdge, walks.Left), east = MathF.Max(rightEdge, walks.Right);
+        Vector2[] corners = [At(start, west), At(start, east), At(end, west), At(end, east)];
+        float x0 = corners.Min(p => p.X) - 2 * cell, z0 = corners.Min(p => p.Y) - 2 * cell;
+        int nx = Span(corners.Max(p => p.X) + 2 * cell - x0), nz = Span(corners.Max(p => p.Y) + 2 * cell - z0);
+        var columns = new (float Edge, float Bottom, float Top, bool Host, Tunnel[]? Digs)[nx * nz];
+        float lo = clear, hi = crown;
+        for (int k = 0; k < nz; k++)
+            for (int i = 0; i < nx; i++)
             {
-                Vector2 a = row[t], b = row[(t + 1) % row.Length];
-                if (s < MathF.Min(a.X, b.X) || s > MathF.Max(a.X, b.X)) continue;
-                rear = MathF.Max(rear, a.X == b.X ? MathF.Max(a.Y, b.Y) : float.Lerp(a.Y, b.Y, (s - a.X) / (b.X - a.X)));
+                Vector2 p = new(x0 + i * cell, z0 + k * cell);
+                float a = Vector2.Dot(p - center, into), s = Vector2.Dot(p - center, side);
+                if (a <= start || a >= end || s <= west || s >= east) continue;
+
+                float ground = height(p.X, p.Y);
+                float aside = MathF.Abs(s), passage = s < 0 ? left : right, edge = s < 0 ? leftEdge : rightEdge;
+                float rib = MathF.Sin(a * 0.052f + s * 0.031f) * MathF.Cos(s * 0.048f - a * 0.017f);
+                float border = MathF.Min(a - front - 2 - 2 * rib, MathF.Min(end - a, edge - aside));
+                float flank = Smooth((aside - passage) / (edge - passage));
+                // Where the ground is as high as the rock there is little left to cover.
+                float rear = Smooth((a - back) / Math.Clamp(2 * cell + 0.35f * (crown - ground), 5 * cell, RoofTail - 4 * cell));
+                float fade = 1 - (1 - flank) * (1 - rear);
+                float top = float.Lerp(crown + 4 * rib, ground - 3 * cell, fade);
+                float foot = ground - RoofBury;
+                float bottom = float.Lerp(clear, foot, fade);
+                var (limit, distance, tread) = walks.At(s, a);
+                if (aside > (s < 0 ? -walks.Left : walks.Right) - StairFoot)
+                {
+                    // Only at the ends: under the lookouts the face of the gate stays bare. Extend the flank to the projecting stair foot and continue it down into
+                    // the hillside. The same ceiling applies to the footing and to the roof.
+                    var (from, to) = s < 0 ? feet.Left : feet.Right;
+                    float support = MathF.Min(MathF.Min(aside - passage, 20 - distance), MathF.Min(a - from, to + 20 - a));
+                    if (support > 0)
+                    {
+                        border = MathF.Max(border, support);
+                        float footing = MathF.Min(limit, tread - 2) - MathF.Max(0, distance - 3);
+                        top = MathF.Max(top, float.Lerp(ground - 3 * cell, footing, Smooth(support / 12)));
+                        bottom = MathF.Min(bottom, MathF.Min(foot, footing - 3 * cell));
+                    }
+                }
+                top = MathF.Min(top, limit);
+                if (border <= 0 || top <= bottom) continue;
+                var nearby = tunnels.Length == 0 ? [] : tunnels.Where(t => t.InPlan(p.X, p.Y)).ToArray();
+                columns[k * nx + i] = (border, bottom, top, a > wall - cell, nearby);
+                (lo, hi) = (MathF.Min(lo, bottom), MathF.Max(hi, top));
             }
-            return rear;
-        }
+        float y0 = lo - 2 * cell;
+        int ny = Span(hi + 2 * cell - y0);
+        var stone = new Sculpture(new(x0, y0, z0), nx, ny, nz, cell);
+        for (int k = 0; k < nz; k++)
+            for (int i = 0; i < nx; i++)
+            {
+                var (edge, bottom, top, host, nearby) = columns[k * nx + i];
+                for (int j = 0; j < ny; j++)
+                {
+                    var p = stone.At(i, j, k);
+                    float field = nearby is null ? -cell : MathF.Min(edge, MathF.Min(p.Y - bottom, top - p.Y));
+                    if (nearby is not null && field > -cell)
+                    {
+                        if (host) field = MathF.Min(field, -mouth.Field(p));
+                        foreach (var dig in nearby) field = MathF.Min(field, -dig.Field(p));
+                    }
+                    stone.Field[stone.I(i, j, k)] = field;
+                }
+            }
+        // Use Sculpture's dominant-face projection. Flat skirts get both horizontal axes;
+        // steep faces still use the same world-height phase as the cliff.
+        return stone.Mesh(new(center.X, Floor, center.Y), false,
+            (p, flat) => Sculpture.Normal(stone.Sample, p, flat, -1, RoofCell), tiling: tiling);
+
+        Vector2 At(float a, float s) => center + into * a + side * s;
+        static int Span(float width) => (int)MathF.Ceiling(width / cell) + 1;
     }
 
     /// The hole in the mountain, and the rock seen where the building does not fill it.
@@ -730,8 +899,17 @@ sealed class Fused
         var outline = Outline(record, position, rotation);
         var (material, tint, tiling, suffix) = CaveView.RockAt(Center);
         float VisibleHeight(float x, float z) => CaveView.Height(x, z, visible);
-        var crown = gate && mouth is not null ? Roof(record, position, rotation, outline, mouth, VisibleHeight, tiling, tunnels) : new Mesh();
+        Walks? walks = null;
+        var crown = gate && mouth is not null ? Roof(record, position, rotation, outline, mouth, VisibleHeight, tiling, tunnels, out walks) : new Mesh();
         var (point, into) = mouth?.Wall ?? default;
+        if (walks is not null)
+        {
+            // Behind its lookouts the way is that of the cave, which opens its own rock: the land over the gate's floor stays.
+            float last = MathF.Max(Vector2.Dot(point - Center, into), walks.Back) + 2 * Skin;
+            foreach (var row in outline.Distinct().ToArray())
+                for (int t = 0; t < Turns; t++)
+                    if (Vector2.Dot(Toward(t), into) is > 0.05f and var inwards) row[t] = MathF.Min(row[t], last / inwards);
+        }
         const float front = Face + 8;
         if (mouth is not null)
         {
@@ -804,12 +982,20 @@ sealed class Fused
             float shoulder = Smooth((Vector2.Dot(radial, into) + 0.65f) / 0.3f);
             if (shoulder > 0)
             {
-                float bank = MathF.Max(VisibleHeight(here.X, here.Z), VisibleHeight(outside.X, outside.Z));
-                float overlap = MathF.Min(bank + RoofCell - here.Y, p.Y + 6);
+                // Beside a walk the taller overlap is visible as a pale strip above the shoulder.
+                float bank = VisibleHeight(here.X, here.Z);
+                if (walks is null) bank = MathF.Max(bank, VisibleHeight(outside.X, outside.Z));
+                float overlap = MathF.Min(bank + (walks is null ? RoofCell : 1) - here.Y, p.Y + 6);
                 under = float.Lerp(under, MathF.Max(under, overlap), shoulder);
             }
             float clear = OpenSpace(mouth);
             foreach (var tunnel in tunnels) clear = MathF.Min(clear, OpenSpace(tunnel));
+            if (walks is not null)
+            {
+                var local = new Vector2(p.X, p.Z);
+                var (limit, _, _) = walks.At(Vector2.Dot(local, new(-into.Y, into.X)), Vector2.Dot(local, into));
+                under = MathF.Min(under, MathF.Min(limit, VisibleHeight(here.X, here.Z) + 1) - here.Y);
+            }
             return MathF.Min(under, clear);
 
             float OpenSpace(ICavity cavity) => 4 - MathF.Min(cavity.Field(here), cavity.Field(outside));
@@ -821,11 +1007,13 @@ sealed class Fused
             Mesh.Vertex Ground(float along, float aside)
             {
                 var p = at + outward * along + side * aside;
-                return new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, (Center + p) * soil.Tiling);
+                // On a slope it goes down with the land, just under what is drawn of it.
+                float y = MathF.Min(0, Fused.Ground(land, p.X + Center.X, p.Y + Center.Y) - Floor) - 1.5f;
+                return new(new(p.X, y, p.Y), Vector3.UnitY, Vector3.UnitX, (Center + p) * soil.Tiling);
             }
             float half = Hull.Max(p => MathF.Abs(Vector2.Dot(p - Center - at, side))), run = tip / MathF.Ceiling(tip / 20), wide = half / 4;
-            for (float along = 0; along < tip - 1; along += run)
-                for (float aside = -half; aside < half - 1; aside += wide)
+            for (float along = 0; along < tip + 24; along += run)
+                for (float aside = -half - wide; aside < half + wide - 1; aside += wide)
                 {
                     Mesh.Vertex a = Ground(along, aside), b = Ground(along + run, aside), c = Ground(along + run, aside + wide), d = Ground(along, aside + wide);
                     ground.Quad(a, b, c, d);
