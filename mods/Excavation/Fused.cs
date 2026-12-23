@@ -380,6 +380,10 @@ sealed class Fused
 
     internal static object Standing => _standing;
 
+    /// The plans of what stands on ground of its own.
+    internal static Vector2[][] Floors(TerrainPatches patches, string mod) =>
+        [.. _standing.Where(f => patches.Find(mod + "/" + Prefix + f.Id) is not null || patches.Find(mod + "/" + WayPrefix + f.Id) is not null).Select(f => f.Hull)];
+
     /// The gate across the mouth of this cave.
     internal static Fused? GateOf(Cave c) => Array.Find(_standing, f => Across(f.Hull, c.Wall));
 
@@ -394,7 +398,7 @@ sealed class Fused
     internal static bool Open(Vector3 p) => Array.Exists(_standing, f => f.Holds(p));
 
     internal static IEnumerable<InteriorVolume> Near(Vector3 eye, float range) =>
-        _standing.Where(f => Vector2.Distance(f.Center, new(eye.X, eye.Z)) < range + 1000).Select(f => Holes[f.Id].Drawn)
+        _standing.Where(f => Vector2.Distance(f.Center, new(eye.X, eye.Z)) < range + 1000 && !CaveView.Bare(f.Hull)).Select(f => Holes[f.Id].Drawn)
             .Where(d => d.IsCompletedSuccessfully).Select(d => d.Result.Hole);
 
     /// The buildings whose piece of terrain is out, as this player's game has them.

@@ -693,7 +693,7 @@ static class CaveView
 
     static void PlantOnTop(FoliageWorld __instance) => __instance.Terrain = Layer;
 
-    static void ClearRocks(ref GroupedFoliageZone __result) => __result = Stones.Clear(__result, _digs, _c.Terrain._host.Install!);
+    static void ClearRocks(ref GroupedFoliageZone __result) => __result = Stones.Weed(Stones.Clear(__result, _digs, _c.Terrain._host.Install!), Fused.Floors(TerrainEditLayer.Shared.Current, _c.Id));
 
     #endregion
 
@@ -896,6 +896,7 @@ static class CaveView
             if (d.Current is { } current) holes.Add((current.Hole, current.InsideMask, cavity));
         }
         _holes = [.. holes];
+        _undrawn = Array.FindAll(caves, c => !Drawings.TryGetValue(c.Id, out var d) || d.Current is null);
         if (lamps.Count > 0) _c.Meshes.Lamps([.. lamps.OrderBy(l => Vector3.DistanceSquared(l.Position, _eye)).Take(10)]);
         Air(caves);
         _tunnels = [.. openCavities.Select(t => t.Cavity)];
@@ -971,6 +972,11 @@ static class CaveView
             return throat is null ? t : t with { Throat = throat };
         }
     }
+
+    static volatile Cave[] _undrawn = [];
+
+    /// Is a cave behind it still without its rock? A hole made there now would show the sky.
+    internal static bool Bare(Vector2[] hull) => Array.Exists(_undrawn, c => Fused.Across(hull, c.Wall));
 
     static MovingMeshes? _loose;
 

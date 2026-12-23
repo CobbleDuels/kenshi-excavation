@@ -137,6 +137,51 @@ static class Stones
         }
     }
 
+    /// The zone without the grass and bushes that would come up through the floor of a gate or a tower. What the paths go around stays.
+    public static GroupedFoliageZone Weed(GroupedFoliageZone zone, Vector2[][] floors)
+    {
+        const int side = FoliageGround.Size;
+        const float cell = WorldLayout.ZoneSize / (side - 2f);
+        var (x, z) = WorldLayout.ZoneOrigin(zone.Zone.Zone);
+        Vector2 low = new((float)x, (float)z), high = low + new Vector2(WorldLayout.ZoneSize);
+        floors = Array.FindAll(floors, hull => Array.Exists(hull, p => p.X > low.X - cell && p.Y > low.Y - cell && p.X < high.X + cell && p.Y < high.Y + cell));
+        if (floors.Length == 0) return zone;
+
+        var grass = zone.Zone.Grass;
+        for (int g = 0; g < grass.Count; g++)
+        {
+            var patch = grass[g];
+            var density = (byte[])patch.Density.Clone();
+            for (int j = 0; j < side; j++)
+                for (int i = 0; i < side; i++)
+                {
+                    // Between two points of the map it fades: a point just outside the floor still grows over its edge.
+                    Vector2 at = new(patch.X0 + (i - 0.5f) * cell, patch.Z0 + (j - 0.5f) * cell);
+                    if (density[j * side + i] != 0 && Array.Exists(floors, hull => Fused.InPlan(hull, at, 0.7f * cell))) density[j * side + i] = 0;
+                }
+            grass[g] = patch with { Density = density };
+        }
+
+        int gone = 0;
+        var groups = new List<FoliageInstanceGroup>(zone.Groups.Count);
+        foreach (var group in zone.Groups)
+        {
+            var record = group.Mesh.Record;
+            if (record.GetPath("collision").Length > 0 || record.GetFloat("navmesh cutter") > 0)
+            {
+                groups.Add(group);
+                continue;
+            }
+            var left = Array.FindAll(group.Instances, i => !Array.Exists(floors, hull => Fused.InPlan(hull, new(i.Transform.Translation.X, i.Transform.Translation.Z), 4)));
+            gone += group.Instances.Length - left.Length;
+            if (left.Length > 0) groups.Add(left.Length == group.Instances.Length ? group : group with { Instances = left });
+        }
+        return gone == 0 ? zone : new()
+        {
+            Zone = zone.Zone, Ground = zone.Ground, Groups = groups, InstanceCount = zone.InstanceCount - gone, MinY = zone.MinY, MaxY = zone.MaxY,
+        };
+    }
+
     /// The zone's rocks and trees without those a ramp or a pit took away.
     public static GroupedFoliageZone Clear(GroupedFoliageZone zone, DigView[] digs, GameInstall install)
     {
