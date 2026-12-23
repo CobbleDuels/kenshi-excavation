@@ -1,8 +1,8 @@
 {
   "id": "excavation",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "apiVersion": 9,
-  "gameVersion": ">=0.39.0",
+  "gameVersion": ">=0.46.1",
   "assemblies": ["Excavation.dll"],
   "entry": "Excavation.Excavation"
 }

@@ -3,14 +3,12 @@ using System.Runtime.CompilerServices;
 using Meitou.Data.World;
 using Meitou.Modding;
 using Meitou.Simulation;
-using Meitou.Simulation.Combat;
 using Meitou.Simulation.Construction;
 using Meitou.Simulation.Perception;
-using Meitou.Simulation.Production;
 
 namespace Excavation;
 
-/// Under the rock is indoors: dark by day, hidden from who is outside, close quarters for a fight, and dry.
+/// Under the rock is indoors: dark by day and hidden from who is outside; RockShelter has the rest.
 /// The game keeps no building there on purpose: furniture, doors, ownership and orders would all look for one. Only what depends on having a roof changes.
 static class Indoors
 {
@@ -36,8 +34,6 @@ static class Indoors
     {
         Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Update), prefix: new(typeof(Indoors), nameof(Refresh)), postfix: new(typeof(Indoors), nameof(Darken)));
         Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Sees), prefix: new(typeof(Indoors), nameof(ShortSight)), postfix: new(typeof(Indoors), nameof(RockHides)));
-        Hooks.Patch(c, typeof(CombatSystem), "IndoorsMod", postfix: new(typeof(Indoors), nameof(CloseQuarters)));
-        Hooks.Patch(c, typeof(ProductionSystem), "JoinGrids", postfix: new(typeof(Indoors), nameof(KeepDry)));
     }
 
     #region Map
@@ -236,25 +232,4 @@ static class Indoors
     }
 
     #endregion
-
-    /// The weapon's indoors modifier: long blades have no room to swing, fists do.
-    static void CloseQuarters(World world, int i, Fighter f, ref int __result)
-    {
-        if (__result == 0 && !world.Sight.Inside(i) && Under(world, world.Characters.Previous[i].Position))
-            __result = (f.Weapon ?? f.Fists)?.Stats.IndoorsMod ?? 8;
-    }
-
-    /// Lamps work by day, no rain falls on crops and collectors, and no wind turns a generator.
-    static void KeepDry(World world)
-    {
-        if (!Maps.TryGetValue(world.Sight, out var map) || map.Spots.Count == 0) return;
-        foreach (var m in world.Machines.All)
-        {
-            if (world.Buildings.Find(m.Site) is not { Parent: null } site || !Under(map, site.Position + new Vector3(0, 4, 0), out _)
-                || world.Offline.FrozenSite(world, m.Site)) continue;
-            (m.Indoors, m.Rain) = (true, 0);
-            if (m.Data.IsLight) m.Active = true;
-            if (m.Data.IsWind) m.Wind = 0;
-        }
-    }
 }

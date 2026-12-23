@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- The Meitou version the mod is built against. -->
-    <MeitouVersion>0.39.0</MeitouVersion>
+    <MeitouVersion>0.46.1</MeitouVersion>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
