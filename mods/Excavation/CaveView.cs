@@ -717,7 +717,7 @@ static class CaveView
             if (Vector3.Distance(c.Origin, _eye) > c.Reach + 1200) continue;
             var mood = MoodOf(c);
             float fog = (c.Kind == CaveKind.Town ? 0.06f : 0.15f) * MathF.Sqrt(mood.Fog);
-            foreach (var (s, radius) in rooms.Zip(c.Radii)) _c.KeepEffect(Fog, EffectAnchor.At(s + new Vector3(0, 6, 0)).Scaled(fog * radius / 80), 8, mood.Haze);
+            foreach (var (s, radius) in rooms.Zip(c.Radii).Where(o => !Halls.Near(o.First, 170))) _c.KeepEffect(Fog, EffectAnchor.At(s + new Vector3(0, 6, 0)).Scaled(fog * radius / 80), 8, mood.Haze);
             if (MoodOf(c).Flakes)
                 foreach (var s in rooms) _c.KeepEffect(Flakes, EffectAnchor.At(s + new Vector3(0, 60, 0)).Scaled(0.7f), 8);
             if (c.Kind is CaveKind.Den or CaveKind.Empty) _c.KeepEffect(Flies, EffectAnchor.At(rooms.MaxBy(s => Vector2.DistanceSquared(new(s.X, s.Z), c.Mouth)) + new Vector3(0, 10, 0)), 8);

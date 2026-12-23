@@ -113,7 +113,11 @@ static class Halls
                 if (Blocker(low, home, digs, caves, mountain, share, floor) is { } blocked && blocked != CutsPassage) continue;
                 if (depth > 1 && Array.Exists(buildings, b => low.InPlan(b.X, b.Z) && b.Y > bottom + 9)) continue;
                 ground ??= new(at, open);
-                if (ground.Join(low, floor, mountain, buildings, digs, share) is not { } ways) continue;
+                if (ground.Join(low, floor, mountain, buildings, digs, share) is not { } ways)
+                {
+                    reason = CutsPassage;
+                    continue;
+                }
                 return new(Dig.Hall(PlannerOf(building), low.Plan, bottom, read), null, [.. ways.Select(w => Dig.Hall(PlannerOf(building), w.Plan, w.Floor, read, w.Ramp!.Value.Floor - w.Floor))]);
             }
             return null;
@@ -203,6 +207,7 @@ static class Halls
                 for (float x = 0; x <= end; x += Step)
                     for (float y = -half; y <= half; y += Step)
                         if (plan.ToMap(new(x, y)) is var p && cave.InPlan(p.X, p.Y) && MathF.Abs(cave.FloorAt(p.X, p.Y) - hall.Floor) > 15) return DigWork.CaveInTheWay;
+        if (Array.Exists(caves, c => Ore.AmountIn(c) > 0 && hall.InPlan(c.DeadEnd.X, c.DeadEnd.Z))) return "The iron of this cave is in the way";
         // Where a cave goes on past the hall, people have to be able to step from one floor to the other.
         foreach (var cave in caves)
         {
@@ -221,10 +226,11 @@ static class Halls
     /// The floors around a building as people walk them, a point every terrain sample, to know that nobody is cut off by a deeper hall.
     sealed class Ground
     {
-        const int Radius = 36, Side = 2 * Radius + 1, Slack = 8; // a few corners left over between two pieces don't matter
+        const int Radius = 36, Side = 2 * Radius + 1, Natural = 24, Slack = 8; // a few corners left over between two pieces don't matter
         readonly Vector2 _center;
         readonly float[] _before = new float[Side * Side];
         readonly bool[] _reached;
+        readonly int[] _mouths; // the first point under the rock of every way in from outside
 
         public Ground(Vector2 at, ICavity[] open)
         {
@@ -238,6 +244,15 @@ static class Halls
                 _before[i] = low;
             }
             _reached = Walk(_before, Nearest(_before));
+            _mouths = [.. open.Select(c => c.Entrance).OfType<(Vector2 Point, Vector2 Forward)>().Select(e => Enumerable.Range(0, 12).Select(n => CellOf(e.Point + e.Forward * n * Step / 2))
+                .FirstOrDefault(i => i >= 0 && _reached[i], -1)).Where(i => i >= 0).Distinct()];
+        }
+
+        int CellOf(Vector2 p)
+        {
+            var cell = (p - _center) / Step;
+            int x = (int)MathF.Round(cell.X) + Radius, z = (int)MathF.Round(cell.Y) + Radius;
+            return x is >= 0 and < Side && z is >= 0 and < Side ? z * Side + x : -1;
         }
 
         Vector2 Point(int i) => _center + new Vector2(i % Side - Radius, i / Side - Radius) * Step;
@@ -245,7 +260,8 @@ static class Halls
         static int Nearest(float[] floors) => Enumerable.Range(0, floors.Length).Where(i => !float.IsNaN(floors[i]))
             .MinBy(i => (i % Side - Radius) * (i % Side - Radius) + (i / Side - Radius) * (i / Side - Radius));
 
-        static bool[] Walk(float[] floors, int from)
+        // A slope the cave always had is walked on even where it is steeper than what the mod would make.
+        bool[] Walk(float[] floors, int from)
         {
             var seen = new bool[floors.Length];
             var queue = new Queue<int>([from]);
@@ -258,7 +274,7 @@ static class Halls
                 if (i < Side * (Side - 1)) Go(i + Side);
                 void Go(int n)
                 {
-                    if (seen[n] || !(MathF.Abs(floors[n] - floors[i]) <= MaxStep)) return;
+                    if (seen[n] || !(MathF.Abs(floors[n] - floors[i]) <= (floors[n] == _before[n] && floors[i] == _before[i] ? Natural : MaxStep))) return;
                     seen[n] = true;
                     queue.Enqueue(n);
                 }
@@ -289,6 +305,9 @@ static class Halls
                 if (seen[i]) left++;
                 else lost++;
             }
+            // However few points are left of it, nobody loses the way out.
+            foreach (int i in _mouths)
+                if (!seen[i] || floors[i] != _before[i]) lost += 1000;
             return left > 0 ? lost : int.MaxValue;
         }
 
@@ -346,9 +365,7 @@ static class Halls
 
         float? FloorOf(Vector2 p)
         {
-            var cell = (p - _center) / Step;
-            int x = (int)MathF.Round(cell.X) + Radius, z = (int)MathF.Round(cell.Y) + Radius;
-            return x is >= 0 and < Side && z is >= 0 and < Side && z * Side + x is var i && _reached[i] ? _before[i] : null;
+            return CellOf(p) is >= 0 and var i && _reached[i] ? _before[i] : null;
         }
     }
 
@@ -377,7 +394,7 @@ static class Halls
     static Tunnel? _opening;
     static Tunnel[] _ways = [];
     static Vector3[] _buildings = [];
-    static long _until;
+    static long _until, _rest;
     static Func<int, bool> _share = _ => true;
 
     internal static void Install(ModContext c)
@@ -397,6 +414,9 @@ static class Halls
 
     /// What stands around, for the preview: a deeper hall must not take the ground from under it.
     internal static void Standing(WorldSnapshot snapshot) => _buildings = [.. snapshot.Buildings.Select(b => b.Position)];
+
+    /// Whether a building stands within that distance, counting its size roughly.
+    internal static bool Near(Vector3 at, float reach) => Array.Exists(_buildings, b => MathF.Abs(b.Y - at.Y) < 60 && Vector2.Distance(new(b.X, b.Z), new(at.X, at.Z)) < reach);
 
     /// What will open around the building in hand. The ground under it already counts as open, so it stands level on the floor of the hall.
     internal static Tunnel? Opening => Environment.TickCount64 < _until ? _opening : null;
@@ -455,13 +475,19 @@ static class Halls
         }
         var (digs, caves) = CaveView.Spaces;
         var key = (building.Id, at, yaw, digs, caves);
-        if (_asked != key)
+        // A hard one takes a good part of a second: with the mouse on the move the last answer holds for a while.
+        bool still = _asked is { } last && last.Building == building.Id && last.Yaw == yaw && last.Digs == digs && last.Caves == caves
+            && Vector2.Distance(last.At, at) < 30 && Environment.TickCount64 < _rest;
+        if (_asked != key && !still)
         {
+            long began = Environment.TickCount64;
             _answer = SizeOf(building.Id) is { } shape
                 ? Find("", shape, at, null, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), digs, caves, _c.Terrain.ReadSamples, _c.Terrain.BaseHeightAt, _share, _buildings) : default;
             _asked = key;
             _opening = _answer.Dig?.Tunnel;
             _ways = [.. (_answer.Ways ?? []).Select(w => w.Tunnel).OfType<Tunnel>()];
+            long now = Environment.TickCount64;
+            _rest = now + 3 * (now - began);
         }
         _until = Environment.TickCount64 + 400;
         return _answer;
