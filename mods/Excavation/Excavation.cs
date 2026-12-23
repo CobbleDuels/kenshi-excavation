@@ -70,6 +70,7 @@ public sealed class Excavation : IMod, IModDataPhase
         var job = DigWork.RegisterJob(c);
         var anchor = SystemAnchor.AfterPart(StandardParts.Combat);
         Net.Install(c);
+        Halls.Prepare(c);
         c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain, job), anchor);
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
@@ -372,6 +373,8 @@ public sealed class Excavation : IMod, IModDataPhase
         }
 
         (_layout, _activity, _options, _faction) = (layout, snapshot.Extra<DigActivity>(), snapshot.Extra<DigOptions>(), snapshot.Viewer.Faction);
+        Halls.Friends(owner => Share(snapshot, owner));
+        Halls.Standing(snapshot);
         DigMode.Breaching = _options?.Breaching == true;
         if (!DigMode.Breaching && DigMode.Tool == Tool.Reinforce) DigMode.Tool = Tool.Enter;
         DigMode.Hosting = snapshot.Viewer is { SeatId: 0, Faction: >= 0 };
@@ -423,6 +426,10 @@ public sealed class Excavation : IMod, IModDataPhase
         float missing = orders.Sum(o => o.Work.Volume - o.Work.Done);
         DigMode.Planned = (openDigs.Length, missing, (int)MathF.Ceiling(missing * (_options?.Wear ?? 1) / Pickaxe.Durability));
         if (DigMode.Active) AimAndPlace(frame, figures);
+        // The room the rock will make for the building in hand.
+        else if (Halls.Opening is { } hall)
+            foreach (var piece in (Tunnel[])[hall, .. Halls.Ways])
+                if (figures.Count < Hologram.Slots) figures.Add(Hologram.From(piece, float.MinValue, Hologram.Blue, 0.8f, 0.6f));
         Hologram.Figures = [.. figures];
     }
 }

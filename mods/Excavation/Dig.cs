@@ -72,14 +72,19 @@ public sealed partial class Dig
     /// How many are digging and how many m³ they take out per second, for the panel.
     public volatile int People;
     public volatile float Pace;
-    public string Name => Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
+    public string Name => Building is not null && !Plan.Shape.IsStairs ? "Hall" : Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
     public float Progress => Volume <= 0 ? 1 : Math.Clamp(Done / Volume, 0, 1);
 
     /// Placed is only a plan; ordered is work for the diggers.
     public volatile bool Ordered;
     public bool Finished => _givenUp || Array.TrueForAll(_bites, m => m.Open);
     volatile bool _givenUp; // the player gave up on the rest; what is already open stays open
-    public bool Started => Array.Exists(_bites, m => m.Open && !m.Inherited);
+    public bool Started => Building is not null || Array.Exists(_bites, m => m.Open && !m.Inherited);
+
+    /// The building this space opened for; null for a dig made by hand.
+    internal string? Building => Halls.BuildingOf(Planner);
+    /// False for a hall that only needed a higher roof.
+    internal bool HasSoil => _bites.Length > 0;
     public void GiveUp()
     {
         _givenUp = true;
@@ -87,7 +92,19 @@ public sealed partial class Dig
     }
 
     /// null when there is nothing to take out.
-    public static Dig? Create(string id, Plan plan, float floor, bool downward, Func<int, int, int, int, ushort[]> read, float rise = 0)
+    public static Dig? Create(string id, Plan plan, float floor, bool downward, Func<int, int, int, int, ushort[]> read, float rise = 0) =>
+        Lay(id, plan, floor, downward, read, rise) is { Volume: >= 1 } o ? o : null;
+
+    /// The space a building needs, open from the start.
+    internal static Dig Hall(string planner, Plan plan, float floor, Func<int, int, int, int, ushort[]> read, float rise = 0)
+    {
+        var o = Lay("", plan, floor, false, read, rise);
+        o.Planner = planner;
+        foreach (var m in o._bites) m.Done = m.Volume;
+        return o;
+    }
+
+    static Dig Lay(string id, Plan plan, float floor, bool downward, Func<int, int, int, int, ushort[]> read, float rise)
     {
         // The smallest rectangle that holds the shape and the entrance: the game rebuilds the paths of everything it touches.
         var f = plan.Shape;
@@ -102,7 +119,7 @@ public sealed partial class Dig
         (o._column, o._row, o._columns, o._rows, o._floor, o._rise) = (column, row, columns, rows, floor, rise);
         o._ground = read(column, row, columns, rows);
         o.SplitIntoBites(newPlan: true);
-        return o.Volume < 1 ? null : o;
+        return o;
     }
 
     /// At the foot of the mountain the ground rises before the wall: goes back to the row of points (every 18) already level with the floor.
@@ -350,7 +367,7 @@ public sealed partial class Dig
     public void Save(BinaryWriter w)
     {
         w.Write(Id);
-        w.Write(Plan.Shape.IsStairs ? -2 : Array.FindIndex(Shape.All, f => f.Name == Plan.Shape.Name));
+        w.Write(Plan.Shape.IsStairs ? -2 : Array.FindIndex(Shape.Known, f => f.Name == Plan.Shape.Name));
         w.Write(IsRamp || Plan.Shape.IsStairs ? Plan.Shape.End : Plan.Shape.Scale);
         w.Write(Plan.Shape.Tallness);
         w.Write(Plan.Origin.X); w.Write(Plan.Origin.Y); w.Write(Plan.Forward.X); w.Write(Plan.Forward.Y);
@@ -373,7 +390,7 @@ public sealed partial class Dig
         int pick = r.ReadInt32(); // -1: ramp, -2: stairs, and the size is their length
         float size = r.ReadSingle();
         float tallness = version >= 10 ? r.ReadSingle() : 1;
-        var shape = pick == -2 ? Shape.Stairs(size) : pick < 0 ? Shape.Ramp(size) : Shape.All[pick].Scaled(size, tallness);
+        var shape = pick == -2 ? Shape.Stairs(size) : pick < 0 ? Shape.Ramp(size) : Shape.Known[pick].Scaled(size, tallness);
         var plan = new Plan(shape, new(r.ReadSingle(), r.ReadSingle()), new(r.ReadSingle(), r.ReadSingle()));
         var o = new Dig { Id = id, Plan = plan, Downward = r.ReadBoolean() };
         o._floor = r.ReadSingle();

@@ -100,6 +100,7 @@ static class CaveView
         else _drawCavities = Hooks.Patch(c, typeof(TerrainStreamer), "FollowPatches", prefix: new(typeof(CaveView), nameof(SwapLayer)));
         if (!_drawCavities) return;
         c.AddPlacementRule(new() { Waive = FurnishRock });
+        Halls.Install(c);
         Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorMasks", postfix: new(typeof(CaveView), nameof(CutHoles)));
         Hooks.Patch(c, typeof(InteriorMaskRenderer), "HoldsEye", prefix: new(typeof(CaveView), nameof(EyeInside)));
         Hooks.Patch(c, typeof(MaterialResolver), "Candidates", postfix: new(typeof(CaveView), nameof(ApplyTexture)));
@@ -363,13 +364,33 @@ static class CaveView
     static void FeetOnFloor(float x, float z, float refY, ref float height, ref Vector3 normal, ref bool __result)
     {
         if (__result || TunnelAt(new(x, refY + 3, z)) is not { } t) return;
-        (height, normal, __result) = (t.FloorAt(x, z), t.FloorNormal(x, z), true);
+        (height, normal, __result) = (Lowest(t, x, z), t.FloorNormal(x, z), true);
     }
 
     static void GameGround(float x, float z, ref float __result)
     {
-        if (!_onTop && Under(x, z) is { } t) __result = t.FloorAt(x, z);
+        if (!_onTop && Floor(x, z) is { } floor) __result = floor;
     }
+
+    /// The floor under the rock, counting what the building in hand is about to open. Where a hall and a cave share the ground, the lower one is walked on.
+    static float? Floor(float x, float z)
+    {
+        if (Halls.Opening is { } hall && hall.InPlan(x, z)) return hall.Floor;
+        foreach (var way in Halls.Ways)
+            if (way.InPlan(x, z)) return way.FloorAt(x, z);
+        return Under(x, z) is { } under ? Lowest(under, x, z) : null;
+    }
+
+    static float Lowest(ICavity cavity, float x, float z)
+    {
+        float floor = cavity.FloorAt(x, z);
+        foreach (var t in _tunnels)
+            if (t != cavity && t.InPlan(x, z) && t.FloorAt(x, z) is var other && other < floor && t.Inside(new(x, other + 4, z)) > 0) floor = other;
+        return floor;
+    }
+
+    internal static bool OnTop => _onTop;
+    internal static (DigView[] Digs, Cave[] Caves) Spaces => (_digs, _caves);
 
     /// The last point aimed at is on the mountain, above a tunnel: there the ground is the one on top.
     static volatile bool _onTop;
@@ -377,7 +398,7 @@ static class CaveView
     static void PlayerGround(ref Func<float, float, float> __1)
     {
         var drawn = __1;
-        __1 = (x, z) => !_onTop && Under(x, z) is { } t ? t.FloorAt(x, z) : drawn(x, z);
+        __1 = (x, z) => !_onTop && Floor(x, z) is { } floor ? floor : drawn(x, z);
     }
 
     /// The mouse ray stops at the first visible rock, counting the hole; in a tunnel the floor counts.

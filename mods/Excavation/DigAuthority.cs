@@ -172,17 +172,28 @@ public sealed partial class DigWork
     }
 
     /// Puts the rock back, as long as nothing would be left behind in it.
-    bool Fill(World world, int owner, Dig dig, string done)
+    bool Fill(World world, int owner, Dig dig, string done, bool quiet = false)
     {
+        void Say(string line)
+        {
+            if (!quiet) Notice(world, owner, line);
+        }
+
+        if (dig.Building is { } building && world.Buildings.Find(building) is { } standing)
+        {
+            Say($"This space holds {standing.Name}: dismantle it first");
+            return false;
+        }
+
         if (dig.Breakthrough is not null)
         {
-            Notice(world, owner, "This passage can only be closed by sealing the breach");
+            Say("This passage can only be closed by sealing the breach");
             return false;
         }
 
         if (_digs.Exists(o => o.Breakthrough is { Sealed: false } b && b.Defense == dig.Id))
         {
-            Notice(world, owner, $"Seal the breach in it first ({dig.Name})");
+            Say($"Seal the breach in it first ({dig.Name})");
             return false;
         }
 
@@ -196,13 +207,13 @@ public sealed partial class DigWork
 
         if (dig.Started && world.Buildings.All.Any(b => !b.TownBuilt && !b.Stowed && b.Carried is null && Buried(b.Position)))
         {
-            Notice(world, owner, $"Dismantle what is built in it first ({dig.Name})");
+            Say($"Dismantle what is built in it first ({dig.Name})");
             return false;
         }
         var lying = dig.Started ? world.GroundItems.All.Where(i => i.Slot is null && i.Camp is null && Buried(i.Position)).ToArray() : [];
         if (Array.Exists(lying, i => i.Item.Record != RawStone))
         {
-            Notice(world, owner, $"Pick up what is on the floor first ({dig.Name})");
+            Say($"Pick up what is on the floor first ({dig.Name})");
             return false;
         }
 
@@ -210,13 +221,13 @@ public sealed partial class DigWork
             && !_digs.Exists(n => n != dig && n != o && n.IsOpenAt(o.Plan.Access)) && !Caves.Any(c => c.InPlan(o.Plan.Access.X, o.Plan.Access.Y));
         if (dig.Started && _digs.Find(Leads) is { } beyond)
         {
-            Notice(world, owner, $"It is the way into another dig: fill that one in first ({beyond.Name})");
+            Say($"It is the way into another dig: fill that one in first ({beyond.Name})");
             return false;
         }
         bool Inside(Vector3 p) => dig.IsOpenAt(new(p.X, p.Z)) && p.Y < dig.FloorAt(new Vector2(p.X, p.Z)) + 30;
         if (dig.Finished && !dig.Downward && !dig.IsRamp && AnyoneAt(world, Inside))
         {
-            Notice(world, owner, $"Someone is still inside ({dig.Name})");
+            Say($"Someone is still inside ({dig.Name})");
             return false;
         }
 
@@ -226,7 +237,7 @@ public sealed partial class DigWork
         _wallHits.Remove(dig.Id);
         if (dig.Started || world.Terrain.Patches.Find(PatchId(dig.Id)) is not null)
             ApplyTerrain(world, [new RemoveTerrainPatch(PatchId(dig.Id)) { Tick = world.Tick }]);
-        Notice(world, owner, $"{dig.Name} {done}");
+        Say($"{dig.Name} {done}");
         return true;
     }
 }

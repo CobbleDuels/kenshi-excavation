@@ -10,7 +10,7 @@ public sealed record DigView(string Id, int Owner, string? Planner, Plan Plan, f
     int Column, int Row, int Columns, int Rows, ReadOnlyMemory<byte> Open, ReadOnlyMemory<byte> Mouth, BreachRamp? Breach = null)
 {
     public bool IsRamp => Plan.Shape.Name == Shape.RampName;
-    public string Name => Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
+    public string Name => Halls.BuildingOf(Planner) is not null && !Plan.Shape.IsStairs ? "Hall" : Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
     public Tunnel? Tunnel => TunnelEnd is { } end ? new(Plan, Floor, end, Ramp: Breach ?? Slope) : null;
 
     /// The whole piece, whatever is dug of it.

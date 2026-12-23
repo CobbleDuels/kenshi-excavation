@@ -1,0 +1,475 @@
+using System.Numerics;
+using Meitou.Data.Gameplay.Construction;
+using Meitou.Data.World;
+using Meitou.Game.Building;
+using Meitou.Modding;
+using Meitou.Simulation;
+using Meitou.Simulation.Ground;
+using Meitou.Simulation.Navigation;
+
+namespace Excavation;
+
+/// A building too big for the space it is placed in gets a hall of its own: the mountain opens around it, joined to the room or cave it stands in.
+/// Where the mountain is too low, or the floor too uneven, the hall goes deeper and slopes lead down to it: the building ends up wholly under the ground.
+/// The hall belongs to the building. When that is gone and nothing is left inside, the rock closes again.
+static class Halls
+{
+    const string Prefix = "hall:"; // before the building's id, where other digs keep who planned them
+    const float Small = 60; // furniture and machines this size fit anywhere people walk
+    const float Walkway = 24; // floor left free around the building
+    const float Margin = 4, Crust = 10, Foundation = 10, Step = WorldLayout.SampleSpacing;
+    const float Tallest = 12;
+    const float MaxStep = 14; // between two points of the terrain, still a slope people climb
+    const int Choices = 12; // halls looked at before giving up
+    internal const float Deepest = 216;
+    const float Lowest = 110; // water sits at 100
+    const int MostWays = 3;
+    internal const string TooLow = "The mountain is too low here for this building", Uneven = "The cave floor drops too much here for this building",
+        CutsPassage = "This would cut off the cave's sloping passage: turn it or move it";
+
+    internal static string? BuildingOf(string? planner) => planner?.StartsWith(Prefix, StringComparison.Ordinal) == true ? planner[Prefix.Length..] : null;
+    internal static string PlannerOf(string building) => Prefix + building;
+
+    /// Dig: what has to open, null when it already fits or can't. Reason: why it can't.
+    internal readonly record struct Fit(Dig? Dig, string? Reason, Dig[]? Ways = null)
+    {
+        internal IEnumerable<Dig> All => Dig is null ? [] : [Dig, .. Ways ?? []];
+    }
+
+    /// Walls and gates are meant to touch the rock.
+    static bool Wants(BuildingBuildData b, BuildingFootprint f) => !b.IsWallGate && !b.LinksTogether && b.WallSubsections.Count == 0
+        && !b.Category.Equals("WALLS", StringComparison.OrdinalIgnoreCase)
+        && (f.YMax > Small || f.Bounds.Max.X - f.Bounds.Min.X > Small || f.Bounds.Max.Y - f.Bounds.Min.Y > Small);
+
+    internal static Fit Find(string building, BuildingFootprint footprint, Vector2 at, float? height, Quaternion rotation, DigView[] digs, Cave[] caves,
+        Func<int, int, int, int, ushort[]> read, Func<float, float, float> mountain, Func<int, bool> share, Vector3[] buildings)
+    {
+        ICavity[] open = [.. digs.Where(d => !d.Plan.Shape.IsStairs).Select(d => d.Tunnel).OfType<Tunnel>(), .. caves];
+        bool Stands(ICavity c) => c.InPlan(at.X, at.Y) && (height is not { } y || c.FloorAt(at.X, at.Y) - y is > -30 and < Deepest + 30);
+        if (open.Where(Stands).OrderBy(c => height is { } y ? MathF.Round(MathF.Abs(c.FloorAt(at.X, at.Y) - y) / 30) : 0).ThenBy(c => c is Tunnel ? 0 : 1).FirstOrDefault() is not { } home) return default;
+        float floor = home.FloorAt(at.X, at.Y);
+        if (mountain(at.X, at.Y) < floor + 30) return default; // the mouth is open to the sky
+
+        var hull = footprint.Place(new(at.X, floor, at.Y), rotation);
+        if (hull.Length < 3) return default;
+        // What only brushes the rock was never a problem: the corners of the plan say more than the building fills.
+        bool rock = false;
+        float dip = 0;
+        foreach (var corner in hull.Append(at))
+        {
+            var p = Vector2.Lerp(at, corner, 0.85f);
+            if (mountain(p.X, p.Y) < floor + 30) return default;
+            foreach (var c in open)
+                if (c.InPlan(p.X, p.Y) && c.FloorAt(p.X, p.Y) is var low && c.Inside(new(p.X, low + 4, p.Y)) > 0) dip = MathF.Max(dip, floor - low);
+            foreach (float y in (float[])[8, footprint.YMax * 0.5f, footprint.YMax * 0.92f])
+                rock |= y >= 8 && !Array.Exists(open, c => c.Inside(new(p.X, floor + y, p.Y)) > 0);
+        }
+        if (!rock) return default;
+        // Digging levels what is higher; what is lower has to be within reach of the building's own foundations.
+        bool uneven = dip > Foundation + MathF.Max(0, -footprint.YMin), sunk = height is { } placed && placed < floor - 9;
+
+        Vector2 min = new(hull.Min(p => p.X), hull.Min(p => p.Y)), max = new(hull.Max(p => p.X), hull.Max(p => p.Y));
+        var corners = hull.Select(p => p + Vector2.Normalize(p - at) * Margin).ToArray();
+        var around = hull.Select(p => p + new Vector2(MathF.Sign(p.X - (min.X + max.X) / 2), MathF.Sign(p.Y - (min.Y + max.Y) / 2)) * Walkway).ToArray();
+        var halls = new List<(Tunnel Hall, float Cost)>();
+        string? reason = null;
+        if (uneven) reason = Uneven;
+        foreach (bool slides in uneven || sunk ? [] : (bool[])[false, true])
+        {
+            halls.Clear();
+            foreach (var forward in (Vector2[])[new(1, 0), new(-1, 0), new(0, 1), new(0, -1)])
+                foreach (var shape in Shape.AroundBuildings)
+                    Fitting(shape, forward, slides);
+
+            // The least rock first; when the mountain or something else is in the way, the next one.
+            bool cuts = false;
+            foreach (var (hall, _) in halls.OrderBy(h => h.Cost).Take(Choices))
+            {
+                if (Blocker(hall, home, digs, caves, mountain, share) is not { } blocked) return new(Dig.Hall(PlannerOf(building), hall.Plan, floor, read), null);
+                cuts |= blocked == CutsPassage;
+                reason ??= blocked;
+            }
+            if (!cuts) break; // sliding it a little only helps with a passage
+        }
+        return Deeper() ?? new(null, reason ?? TooLow);
+
+        // The same halls, as deep as each needs for the mountain to cover it, with slopes from the floor there was.
+        Fit? Deeper()
+        {
+            if (halls.Count == 0)
+                foreach (var forward in (Vector2[])[new(1, 0), new(-1, 0), new(0, 1), new(0, -1)])
+                    foreach (var shape in Shape.AroundBuildings)
+                        Fitting(shape, forward, false);
+            Ground? ground = null;
+            foreach (var (hall, depth, _) in halls.Select(h => (h.Hall, Depth: height is { } y && sunk ? floor - y : Depth(h.Hall), h.Cost)).Where(h => h.Depth <= Deepest)
+                .OrderBy(h => h.Cost * (1 + h.Depth / 100)).Take(Choices))
+            {
+                float bottom = WorldLayout.RawToHeight(WorldLayout.HeightToRaw(floor - depth));
+                if (bottom < Lowest) continue;
+                var low = hall with { Floor = bottom };
+                if (Blocker(low, home, digs, caves, mountain, share, floor) is { } blocked && blocked != CutsPassage) continue;
+                if (depth > 1 && Array.Exists(buildings, b => low.InPlan(b.X, b.Z) && b.Y > bottom + 9)) continue;
+                ground ??= new(at, open);
+                if (ground.Join(low, floor, mountain, buildings, digs, share) is not { } ways) continue;
+                return new(Dig.Hall(PlannerOf(building), low.Plan, bottom, read), null, [.. ways.Select(w => Dig.Hall(PlannerOf(building), w.Plan, w.Floor, read, w.Ramp!.Value.Floor - w.Floor))]);
+            }
+            return null;
+        }
+
+        float Depth(Tunnel hall)
+        {
+            float missing = MathF.Max(uneven ? dip : 0, Missing(hall, mountain));
+            return missing <= 0 ? 0 : MathF.Ceiling(missing / Step) * Step;
+        }
+
+        void Fitting(Shape kind, Vector2 forward, bool slides)
+        {
+            float width = 2 * kind.Boxes[0].HalfWidth, longer = kind.End / width;
+            bool alongX = forward.X != 0;
+            float length = alongX ? max.X - min.X : max.Y - min.Y, across = alongX ? max.Y - min.Y : max.X - min.X, tallest = Tallest;
+            // Sides in steps of 36: walls fall on the terrain's own points.
+            float side = MathF.Max(72, MathF.Ceiling(MathF.Max(across, length / longer) / 36) * 36);
+            for (float most = side + 36 * 6; side <= most; side += 36)
+            {
+                float end = side * longer;
+                var middle = Planner.ToGrid((min + max) / 2 - forward * (end / 2 - 9));
+                float low = MathF.Max(1, MathF.Floor((footprint.YMax + Margin) / Tunnel.RoofOf(kind.Scaled(side / width)) * 4) / 4), least = tallest;
+                // It slides as far as it has room to spare, to leave a passage alone.
+                int spareAlong = (int)((end - length) / 2 / Step), spareAcross = (int)((side - across) / 2 / Step);
+                foreach (int along in Slides(slides ? spareAlong : 0))
+                    foreach (int aside in Slides(slides ? spareAcross : 0))
+                    {
+                        var origin = middle + (forward * along + new Vector2(-forward.Y, forward.X) * aside) * Step;
+                        for (float tall = low; tall <= tallest; tall += 0.25f)
+                        {
+                            var hall = new Tunnel(new(kind.Scaled(side / width, tall), origin, forward, 18, 18), floor, end + 4);
+                            if (!Array.TrueForAll(around, p => hall.Inside(new(p.X, floor + 2, p.Y)) > 0) || !Array.TrueForAll(corners, p => hall.Inside(new(p.X, floor + footprint.YMax / 2, p.Y)) > 0
+                                && hall.Inside(new(p.X, floor + footprint.YMax + Margin, p.Y)) > 0)) continue;
+                            // It starts where there is space already: that end is flat, the other one rounds off.
+                            int ends = 0, inside = 0;
+                            for (float y = -side / 2; y <= side / 2; y += Step, ends++)
+                                if (hall.Plan.ToMap(new(0, y)) is var p && Array.Exists(open, c => c.Inside(new(p.X, floor + 10, p.Y)) > 0)) inside++;
+                            halls.Add((hall, side * end * tall * (1 - 0.02f * inside / ends)));
+                            least = MathF.Min(least, tall);
+                            break;
+                        }
+                    }
+                tallest = least; // a wider one is only worth it when no taller
+            }
+        }
+
+        static int[] Slides(int spare) => spare < 1 ? [0] : spare == 1 ? [0, 1, -1] : [0, spare, -spare];
+    }
+
+    /// How much rock is missing over the roof; none when negative.
+    static float Missing(Tunnel hall, Func<float, float, float> mountain)
+    {
+        float most = float.MinValue;
+        for (float x = 0; x <= hall.Plan.Shape.End; x += Step)
+        {
+            var (wide, high) = hall.Section(x);
+            for (float side = -1; side <= 1; side += 0.2f)
+            {
+                var p = hall.Plan.ToMap(new(x, side * wide));
+                float roof = hall.Ceiling(p.X, p.Y) - high + high * MathF.Sqrt(MathF.Max(0, 1 - side * side));
+                most = MathF.Max(most, roof + Crust - mountain(p.X, p.Y));
+            }
+        }
+        return most;
+    }
+
+    /// Above: the floor a deeper hall is dug from, whose rooms it may cut into.
+    static string? Blocker(Tunnel hall, ICavity home, DigView[] digs, Cave[] caves, Func<float, float, float> mountain, Func<int, bool> share, float? above = null)
+    {
+        var plan = hall.Plan;
+        float end = plan.Shape.End, half = plan.Shape.Boxes[0].HalfWidth;
+        if (!Planner.InWorld(plan.Origin) || !Planner.InWorld(plan.ToMap(new(end, 0)))) return "Too close to the edge of the map";
+        if (Missing(hall, mountain) > 0) return TooLow;
+        foreach (var d in digs)
+        {
+            if (!DigWork.Meets(plan, d.Plan)) continue;
+            if (!share(d.Owner)) return DigWork.Foreign;
+            if (d.Downward || d.IsRamp) return "An open pit is in the way";
+            for (float x = 0; x <= end; x += Step / 2)
+                for (float y = -half; y <= half; y += Step / 2)
+                    if (plan.ToMap(new(x, y)) is var p && d.Covers(p, 9) && MathF.Abs(d.FloorAt(p) - hall.Floor) > 1 && !(above is { } from && MathF.Abs(d.FloorAt(p) - from) <= 1))
+                        return "Another level of your base is in the way";
+        }
+        foreach (var cave in caves)
+            if (!ReferenceEquals(cave, home) && DigWork.Meets(plan, cave))
+                for (float x = 0; x <= end; x += Step)
+                    for (float y = -half; y <= half; y += Step)
+                        if (plan.ToMap(new(x, y)) is var p && cave.InPlan(p.X, p.Y) && MathF.Abs(cave.FloorAt(p.X, p.Y) - hall.Floor) > 15) return DigWork.CaveInTheWay;
+        // Where a cave goes on past the hall, people have to be able to step from one floor to the other.
+        foreach (var cave in caves)
+        {
+            if (!DigWork.Meets(plan, cave)) continue;
+            for (float x = -Step / 2; x <= end + Step / 2; x += Step / 2)
+                if (Cut(cave, x, half + Step / 2) || Cut(cave, x, -half - Step / 2)) return CutsPassage;
+            for (float y = -half; y <= half; y += Step / 2)
+                if (Cut(cave, -Step / 2, y) || Cut(cave, end + Step / 2, y)) return CutsPassage;
+        }
+        return Stones.Blocks(plan, _ => hall.Floor) ? "One of the map's huge rocks is in the way" : null;
+
+        bool Cut(Cave cave, float x, float y) => plan.ToMap(new(x, y)) is var p && cave.InPlan(p.X, p.Y) && cave.FloorAt(p.X, p.Y) is var other
+            && cave.Inside(new(p.X, other + 4, p.Y)) > 6 && MathF.Abs(other - hall.Floor) > MaxStep;
+    }
+
+    /// The floors around a building as people walk them, a point every terrain sample, to know that nobody is cut off by a deeper hall.
+    sealed class Ground
+    {
+        const int Radius = 26, Side = 2 * Radius + 1, Slack = 8; // a few corners left over between two pieces don't matter
+        readonly Vector2 _center;
+        readonly float[] _before = new float[Side * Side];
+        readonly bool[] _reached;
+
+        public Ground(Vector2 at, ICavity[] open)
+        {
+            _center = Planner.ToGrid(at);
+            for (int i = 0; i < _before.Length; i++)
+            {
+                var p = Point(i);
+                float low = float.NaN;
+                foreach (var c in open)
+                    if (c.InPlan(p.X, p.Y) && c.FloorAt(p.X, p.Y) is var floor && !(floor >= low) && c.Inside(new(p.X, floor + 4, p.Y)) > 0) low = floor;
+                _before[i] = low;
+            }
+            _reached = Walk(_before, Nearest(_before));
+        }
+
+        Vector2 Point(int i) => _center + new Vector2(i % Side - Radius, i / Side - Radius) * Step;
+
+        static int Nearest(float[] floors) => Enumerable.Range(0, floors.Length).Where(i => !float.IsNaN(floors[i]))
+            .MinBy(i => (i % Side - Radius) * (i % Side - Radius) + (i / Side - Radius) * (i / Side - Radius));
+
+        static bool[] Walk(float[] floors, int from)
+        {
+            var seen = new bool[floors.Length];
+            var queue = new Queue<int>([from]);
+            seen[from] = !float.IsNaN(floors[from]);
+            while (queue.TryDequeue(out int i))
+            {
+                if (i % Side > 0) Go(i - 1);
+                if (i % Side < Side - 1) Go(i + 1);
+                if (i >= Side) Go(i - Side);
+                if (i < Side * (Side - 1)) Go(i + Side);
+                void Go(int n)
+                {
+                    if (seen[n] || !(MathF.Abs(floors[n] - floors[i]) <= MaxStep)) return;
+                    seen[n] = true;
+                    queue.Enqueue(n);
+                }
+            }
+            return seen;
+        }
+
+        float[] With(float[] floors, Tunnel piece)
+        {
+            var after = (float[])floors.Clone();
+            for (int i = 0; i < after.Length; i++)
+                if (Point(i) is var p && piece.InPlan(p.X, p.Y) && piece.FloorAt(p.X, p.Y) is var floor && !(floor >= after[i])) after[i] = floor;
+            return after;
+        }
+
+        /// How many of the points people could walk to are out of reach now, and whether the hall can be left at all.
+        int Lost(float[] floors, Tunnel hall)
+        {
+            var seen = Walk(floors, Nearest(floors));
+            int lost = 0, left = 0;
+            for (int i = 0; i < seen.Length; i++)
+            {
+                if (!_reached[i] || floors[i] != _before[i]) continue;
+                if (seen[i]) left++;
+                else lost++;
+            }
+            return left > 0 || lost == 0 ? lost : int.MaxValue;
+        }
+
+        /// The slopes that keep the hall joined to every place around it; null when no way does.
+        public List<Tunnel>? Join(Tunnel hall, float above, Func<float, float, float> mountain, Vector3[] buildings, DigView[] digs, Func<int, bool> share)
+        {
+            var ways = new List<Tunnel>();
+            var floors = With(_before, hall);
+            int lost = Lost(floors, hall);
+            var choices = lost <= Slack ? [] : Slopes().ToArray();
+            while (lost > Slack)
+            {
+                (Tunnel Way, float[] Floors, int Lost)? best = null;
+                foreach (var way in choices)
+                    if (With(floors, way) is var after && Lost(after, hall) is var still && still < (best?.Lost ?? lost)) best = (way, after, still);
+                if (best is not { } found || ways.Count == MostWays) return null;
+                ways.Add(found.Way);
+                (floors, lost) = (found.Floors, found.Lost);
+            }
+            return ways;
+
+            IEnumerable<Tunnel> Slopes()
+            {
+                var plan = hall.Plan;
+                float end = plan.Shape.End, half = plan.Shape.Boxes[0].HalfWidth;
+                var across = new Vector2(-plan.Forward.Y, plan.Forward.X);
+                foreach (var (edge, outward, room) in ((Vector2, Vector2, float)[])[(new(0, 0), -plan.Forward, half), (new(end, 0), plan.Forward, half),
+                    (new(end / 2, half), across, end / 2), (new(end / 2, -half), -across, end / 2)])
+                {
+                    var side = new Vector2(-outward.Y, outward.X);
+                    int most = (int)((room - 45) / Step);
+                    for (int n = 0; n <= 2 * most; n++)
+                    {
+                        var foot = Planner.ToGrid(plan.ToMap(edge) + side * ((n + 1) / 2 * (n % 2 == 0 ? 1 : -1)) * Step) - outward * Step;
+                        // As steep as the stairs between levels at most, then gentler ones where there is room.
+                        foreach (float gentle in (float[])[1, 1.5f])
+                        {
+                            float length = MathF.Ceiling((MathF.Abs(above - hall.Floor) / 0.65f * gentle + Levels.Top + Levels.Landing) / Step) * Step;
+                            var start = foot + outward * length;
+                            if (FloorOf(start) is not { } top || Math.Abs(top - hall.Floor) / (length - Levels.Top - Levels.Landing) > 0.7f) continue;
+                            top = WorldLayout.RawToHeight(WorldLayout.HeightToRaw(top));
+                            var shape = new Plan(Shape.Stairs(length), start, -outward, 18, 18);
+                            var way = new Tunnel(shape, top, length + 4, Ramp: Levels.Slope(shape, top, hall.Floor - top));
+                            if (Missing(way, mountain) > 0 || Array.Exists(buildings, b => way.InPlan(b.X, b.Z) && MathF.Abs(b.Y - way.FloorAt(b.X, b.Z)) > 3)
+                                || Array.Exists(digs, d => DigWork.Meets(shape, d.Plan) && (!share(d.Owner) || d.Downward || d.IsRamp))
+                                || Stones.Blocks(shape, x => way.Ramp!.Value.At(x, top))) continue;
+                            yield return way;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        float? FloorOf(Vector2 p)
+        {
+            var cell = (p - _center) / Step;
+            int x = (int)MathF.Round(cell.X) + Radius, z = (int)MathF.Round(cell.Y) + Radius;
+            return x is >= 0 and < Side && z is >= 0 and < Side && z * Side + x is var i && _reached[i] ? _before[i] : null;
+        }
+    }
+
+    static ModContext _c = null!;
+    static Lazy<BuildingFootprints>? _footprints;
+
+    internal static void Prepare(ModContext c)
+    {
+        _c = c;
+        _footprints = new(() => new(c.Terrain._host.Install!, c.Data, null));
+    }
+
+    /// The size of a building that may need a hall; null for the rest.
+    internal static BuildingFootprint? SizeOf(string record) => _c.Data.Find(record) is { } r && _footprints!.Value.Wait(record) is { } f && Wants(BuildingBuildData.From(r), f) ? f : null;
+
+    #region While placing
+
+    static (string Building, Vector2 At, float Yaw, DigView[] Digs, Cave[] Caves)? _asked;
+    static Fit _answer;
+    static Tunnel? _opening;
+    static Tunnel[] _ways = [];
+    static Vector3[] _buildings = [];
+    static long _until;
+    static Func<int, bool> _share = _ => true;
+
+    internal static void Install(ModContext c)
+    {
+        Hooks.Patch(c, typeof(BuildMode), "GhostTilt", prefix: new(typeof(Halls), nameof(BeforeTilt)));
+        Hooks.Patch(c, typeof(Meitou.Game.DevTools.Agents.AgentOrders), "ControlBuildQuery", prefix: new(typeof(Halls), nameof(BeforeQuery)));
+        Hooks.Patch(c, typeof(PlacementCheck), nameof(PlacementCheck.Settle), prefix: new(typeof(Halls), nameof(BeforeSettle)));
+        c.AddPlacementRule(new() { Waive = Explain, Refuse = ask => Ask(ask).Reason });
+    }
+
+    /// The game sees the rock around the ghost as steep ground: when there is a better reason, that is the one shown.
+    static bool Explain(PlacementAsk ask, PlacementFailure failure) => failure == PlacementFailure.NotLevel && Ask(ask).Reason is not null;
+
+    internal static void Friends(Func<int, bool> share) => _share = share;
+
+    /// What stands around, for the preview: a deeper hall must not take the ground from under it.
+    internal static void Standing(WorldSnapshot snapshot) => _buildings = [.. snapshot.Buildings.Select(b => b.Position)];
+
+    /// What will open around the building in hand. The ground under it already counts as open, so it stands level on the floor of the hall.
+    internal static Tunnel? Opening => Environment.TickCount64 < _until ? _opening : null;
+    internal static Tunnel[] Ways => Opening is null ? [] : _ways;
+
+    /// The ghost leans with the ground and finds its height before any rule is asked: by then it has to know that the rock beside it will give way.
+    static void BeforeTilt(BuildMode __instance, BuildingBuildData __1, Vector3? __3, Vector2 __4)
+    {
+        bool open = Opening is not null;
+        Ask(__1, new(__4.X, 0, __4.Y), __instance._ghostYaw, __3 is not null);
+        if (!open && Opening is not null) __instance._ghostLift = 0; // what it climbed over the rock on the way here
+    }
+
+    static void BeforeQuery(BuildingBuildData __1, float __2, float __3, float __4) => Ask(__1, new(__2, 0, __3), __4 * MathF.PI / 180, false);
+
+    static void BeforeSettle(PlacementQuery q) => Ask(q.Building, q.Position, q.Yaw, q.Carrier is not null || q.WallPiece);
+
+    static Fit Ask(PlacementAsk ask) => Ask(ask.Building, ask.Position, ask.Yaw, ask.Parent is not null || ask.WallPiece);
+
+    static Fit Ask(BuildingBuildData building, Vector3 position, float yaw, bool attached)
+    {
+        var at = new Vector2(position.X, position.Z);
+        if (attached || CaveView.OnTop)
+        {
+            _opening = null;
+            return default;
+        }
+        var (digs, caves) = CaveView.Spaces;
+        var key = (building.Id, at, yaw, digs, caves);
+        if (_asked != key)
+        {
+            _answer = SizeOf(building.Id) is { } shape
+                ? Find("", shape, at, null, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), digs, caves, _c.Terrain.ReadSamples, _c.Terrain.BaseHeightAt, _share, _buildings) : default;
+            _asked = key;
+            _opening = _answer.Dig?.Tunnel;
+            _ways = [.. (_answer.Ways ?? []).Select(w => w.Tunnel).OfType<Tunnel>()];
+        }
+        _until = Environment.TickCount64 + 400;
+        return _answer;
+    }
+
+    #endregion
+}
+
+public sealed partial class DigWork
+{
+    readonly HashSet<string> _fitted = []; // the buildings already looked at
+
+    /// Opens the halls new buildings need and closes those of buildings that are gone.
+    bool UpdateHalls(World world)
+    {
+        bool changed = false;
+        if (world.Tick % 60 == 0)
+            foreach (var pieces in _digs.Where(d => d.Building is { } id && world.Buildings.Find(id) is null).GroupBy(d => d.Building).ToArray())
+                // The slopes stay for as long as the hall does.
+                foreach (var hall in pieces.OrderBy(d => d.Plan.Shape.IsStairs))
+                {
+                    if (!Fill(world, hall.Owner, hall, "closed", quiet: true)) break;
+                    changed = true;
+                }
+        if (world.Tick % 10 != 0 || _digs.Count == 0 && Caves.Length == 0) return changed;
+
+        DigView[]? views = null;
+        foreach (var b in world.Buildings.All)
+        {
+            if (b.TownBuilt || b.Stowed || b.Carried is not null || b.Container is not null || !_fitted.Add(b.Id) || _digs.Exists(d => d.Building == b.Id)) continue;
+            var at = new Vector2(b.Position.X, b.Position.Z);
+            if (!_digs.Exists(d => d.Covers(at, 9)) && !Array.Exists(Caves, c => c.InPlan(at.X, at.Y))) continue;
+            if (Halls.SizeOf(b.Record) is not { } shape) continue;
+            views ??= [.. _digs.Select(d => d.View())];
+            var fit = Halls.Find(b.Id, shape, at, b.Position.Y, b.Rotation, views, Caves, terrain.ReadSamples, terrain.BaseHeightAt, other => Share(world, b.Owner, other),
+                [.. world.Buildings.All.Where(o => o != b && !o.Stowed && o.Carried is null).Select(o => o.Position)]);
+            if (fit.Dig is null) continue;
+            var pieces = fit.All.ToArray();
+            if (_digs.Count + pieces.Length > Net.MaxDigs || world.Terrain.Patches.Count + _digs.Count(o => !o.Started) + pieces.Length > WorldTerrain.MaxPatches)
+            {
+                Notice(world, b.Owner, "The land can't take more digs");
+                break;
+            }
+            foreach (var piece in pieces)
+            {
+                piece.Id = (++_lastId).ToString("D5", System.Globalization.CultureInfo.InvariantCulture);
+                piece.Owner = b.Owner;
+                _digs.Add(piece);
+                if (piece.HasSoil) QueueCut(world, piece.Terrain(), piece.Id);
+            }
+            Notice(world, b.Owner, $"The rock opened to make room for {b.Name}");
+            (views, changed) = (null, true);
+        }
+        return changed;
+    }
+}

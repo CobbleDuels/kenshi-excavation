@@ -11,7 +11,7 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
     public string Signature => $"{Plan} {Floor} {End} {Throat} {Ramp}";
     public Vector3 Origin => new(Plan.Origin.X, Floor, Plan.Origin.Y);
     public float Reach => Plan.Shape.Reach + 20;
-    public (float Min, float Max) Heights => (MathF.Min(Floor, Ramp?.Floor ?? Floor), MathF.Max(Floor, Ramp?.Floor ?? Floor) + 100);
+    public (float Min, float Max) Heights => (MathF.Min(Floor, Ramp?.Floor ?? Floor), MathF.Max(Floor, Ramp?.Floor ?? Floor) + MathF.Max(100, (1 + FloorCut) * MaxHeight * Plan.Shape.Tallness + 10));
     public float FloorAt(float x, float z) => FloorAlong(Plan.ToShape(x, z).X);
     float FloorAlong(float x) => Ramp?.At(x, Floor) ?? Floor;
 

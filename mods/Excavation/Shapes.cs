@@ -20,6 +20,18 @@ public sealed record Shape(string Name, Box[] Boxes, float CircleRadius = 0, flo
         new("Small house", [new(0, 162, 45), new(162, 306, 81)]), // a corridor 9 m wide and a room of 14 x 16 m
     ];
 
+    /// The halls that open around a building: not in the panel, nobody digs them by hand.
+    static readonly Shape[] ForBuildings =
+    [
+        new("Hall", [new(0, 216, 81)]), // 4 long for each 3 wide
+        new("Long hall", [new(0, 324, 81)]),
+    ];
+
+    /// The number a save or a message gives each shape: new ones only at the end.
+    internal static readonly Shape[] Known = [.. All, .. ForBuildings];
+    /// Those a building can have, the plain square one too.
+    internal static readonly Shape[] AroundBuildings = [All[3], .. ForBuildings];
+
     /// The ramp is not in the list: its length is whatever the player points at.
     public const string RampName = "Ramp";
     public static Shape Ramp(float length) => new(RampName, [new(0, length, 45)]);

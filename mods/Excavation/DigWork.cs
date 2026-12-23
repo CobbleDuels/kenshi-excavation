@@ -77,7 +77,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         Migrate(world);
         RestoreJobs(world);
         (_pace, _hunger, _wear, _stone) = (settings.Speed, settings.Hunger, settings.Wear, settings.Stone);
-        bool changed = FinishWalls(world);
+        bool changed = FinishWalls(world) | UpdateHalls(world);
         int plans = 0, walls = 0;
         foreach (var command in commands)
         {
@@ -127,7 +127,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     /// A save made right after a bite can miss its cut: the terrain only takes it on the next tick.
     void CheckTerrain(World world)
     {
-        foreach (var dig in _digs.Where(o => o.Started))
+        foreach (var dig in _digs.Where(o => o.Started && (o.Building is null || o.HasSoil)))
             if (dig.Terrain() is var cut && !(world.Terrain.Patches.Find(PatchId(dig.Id)) is { } made && made.Raw.SequenceEqual(cut.Raw)))
                 QueueCut(world, cut, dig.Id);
         foreach (var cave in Caves)

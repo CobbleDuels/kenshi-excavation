@@ -103,6 +103,14 @@ static class Residents
 
     public static string FactionOf(PopulationData data, string name) => data.Factions.FirstOrDefault(f => f.Name == name)?.Id ?? "";
 
+    /// The factions that know of the iron and would come for it now: not those already in there, nor friends of the owner.
+    public static Dictionary<string, string> Coveting(World world, PopulationData data, Cave cave, int owner)
+    {
+        if (world.SystemOf<Ore>()?.Coveting(cave.Id) is not { Count: > 0 } all) return [];
+        var residents = cave.Groups.Select(g => world.Platoons.Find(g.Platoon)?.Faction ?? -1).ToArray();
+        return all.Where(f => data.FactionIndex(f.Key) is >= 0 and var i && !residents.Contains(i) && (owner < 0 || !data.Relations.IsTacticalAlly(i, owner))).ToDictionary();
+    }
+
     /// Bandits don't say thanks for a cleared cave.
     public static bool PrefersTown(string faction) => Towns.Contains(faction);
 
@@ -182,10 +190,10 @@ static class Residents
                 people.RemoveAll(t => residents.Any(p => p.Faction == data.FactionIndex(t.Faction)));
             }
             // Whoever knows of the iron comes for it before anyone else.
-            var coveting = world.SystemOf<Ore>()?.Coveting(cave.Id) ?? [];
-            if (people.Exists(t => coveting.Contains(t.Faction)))
+            if (Coveting(world, data, cave, incoming.Owner) is { Count: > 0 } coveting)
             {
-                people.RemoveAll(t => !coveting.Contains(t.Faction));
+                people.RemoveAll(t => !coveting.ContainsKey(t.Faction));
+                people.AddRange(coveting.Where(f => !people.Exists(t => t.Faction == f.Key)).Select(f => new Crew(f.Value, f.Key)));
                 beasts.Clear();
             }
             var (animal, majors) = cave.Kind switch { CaveKind.Den => (60, 8), CaveKind.Empty => (50, 10), CaveKind.Hideout => (30, 15), CaveKind.Ruin => (35, 25), _ => (20, 50) };

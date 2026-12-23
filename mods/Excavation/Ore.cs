@@ -15,7 +15,8 @@ namespace Excavation;
 
 /// An iron rock at the dead end of a cave, with a fixed amount of ore. The game mines it like any rock of the map: it only asks where the rocks are,
 /// and the answer gets ours added. Once the ore is out and taken, the rock is gone for good.
-sealed record OreRock(string Cave, Vector3 At, float Turn, int Left)
+/// Seen: the player factions that have been in there and know what is left.
+sealed record OreRock(string Cave, Vector3 At, float Turn, int Left, int[] Seen)
 {
     public string Site => ProductionSystem.NaturalId(Ore.Record, At);
 }
@@ -37,7 +38,11 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
 
     readonly SortedDictionary<string, OreRock> _rocks = new(StringComparer.Ordinal); // one per cave that got one, also after it ran out
     readonly ConcurrentDictionary<string, string> _sites = new(StringComparer.Ordinal); // site of the rock -> cave
-    readonly SortedDictionary<string, SortedSet<string>> _knowing = new(StringComparer.Ordinal); // cave -> factions, by record id
+    const double HoursAPiece = 2; // what those who hold a cave take out themselves
+    static long _simulated; // when this process last ran the world itself
+
+    readonly SortedDictionary<string, SortedDictionary<string, string>> _knowing = new(StringComparer.Ordinal); // cave -> faction -> the squad that told, both by record id
+    readonly SortedDictionary<string, double> _worked = new(StringComparer.Ordinal); // cave -> game hour up to which its holders have mined
     readonly SortedDictionary<string, string> _fleeing = new(StringComparer.Ordinal); // tag of the group -> cave
     readonly SortedSet<string> _witnesses = new(StringComparer.Ordinal); // tags of the groups that have been in there with the iron
     OreRocks? _published;
@@ -47,14 +52,38 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
 
     internal bool HasIron(string cave) => _rocks.TryGetValue(cave, out var rock) && rock.Left > 0;
 
-    /// The factions that want this cave for its iron.
-    internal IReadOnlyCollection<string> Coveting(string cave) => HasIron(cave) && _knowing.TryGetValue(cave, out var who) ? who : [];
+    static readonly SortedDictionary<string, string> Nobody = [];
 
-    internal void Learn(string cave, string faction)
+    /// The factions that want this cave for its iron, and a squad of each.
+    internal IReadOnlyDictionary<string, string> Coveting(string cave) => HasIron(cave) && _knowing.TryGetValue(cave, out var who) ? who : Nobody;
+
+    internal void Learn(string cave, string faction, string squad)
     {
         if (faction.Length == 0 || !HasIron(cave)) return;
         if (!_knowing.TryGetValue(cave, out var who)) _knowing[cave] = who = new(StringComparer.Ordinal);
-        who.Add(faction);
+        who[faction] = squad;
+    }
+
+    /// A player's faction has been in there.
+    internal void See(string cave, int faction)
+    {
+        if (_rocks.TryGetValue(cave, out var rock) && !rock.Seen.Contains(faction)) _rocks[cave] = rock with { Seen = [.. rock.Seen, faction] };
+    }
+
+    /// Whoever holds the cave takes the iron out little by little: a fight nobody else joins ends too.
+    internal void Mine(World world, string cave, bool held)
+    {
+        if (!held || !HasIron(cave))
+        {
+            _worked.Remove(cave);
+            return;
+        }
+        if (!_worked.TryGetValue(cave, out double since)) _worked[cave] = since = world.GameHours;
+        int pieces = (int)((world.GameHours - since) / HoursAPiece);
+        if (pieces <= 0) return;
+        _worked[cave] = since + pieces * HoursAPiece;
+        int left = _rocks[cave].Left - pieces;
+        _rocks[cave] = _rocks[cave] with { Left = left > 0 ? left : -1 };
     }
 
     internal void Witness(string tag) => _witnesses.Add(tag);
@@ -83,7 +112,7 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
             _fleeing.Remove(tag);
             p?.ModTags.Remove(mod);
             if (free is null || data.FactionId(p!.Faction) is not { } faction) continue;
-            Learn(c.Id, faction);
+            Learn(c.Id, faction, p.TemplateId);
             told.Add(p.Faction);
         }
         return told;
@@ -92,7 +121,7 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
     /// Null when nobody is left to tell.
     static bool? IsAway(World world, Cave c, Platoon p)
     {
-        if (p.State == PlatoonState.Unloaded) return true;
+        if (p.State == PlatoonState.Unloaded) return Vector2.Distance(p.Position, c.Mouth) > Away;
         if (p.State != PlatoonState.Loaded || world.Squads.Find(p.SquadId) is not { } squad) return false;
         bool alive = false;
         foreach (var id in squad.Members)
@@ -127,7 +156,8 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
         c.AddFrame(frame =>
         {
             if (frame.TitleOpen || frame.Snapshot.Extra<OreRocks>() is not { } ore) return;
-            Show(ore.Rocks);
+            // Where the world runs here, it already told: a frame may still show a rock that is gone.
+            if (Environment.TickCount64 - Interlocked.Read(ref _simulated) > 2000) Show(ore.Rocks);
             if (_look.Length == 0 && _install() is { } folder && Directory.CreateDirectory(CaveView.Folder).Exists) // a loose mesh of the game comes out untextured: it is saved again with its texture
                 Mesh.Load(Path.Combine(folder, Local(_mesh))).Save(_look = Path.Combine(CaveView.Folder, "excavation-ore.mesh"), _material);
             foreach (var rock in ore.Rocks.Where(r => r.Left != 0)) c.Meshes.Draw("ore-" + rock.Cave, [new ModMesh(_look, Place(rock))]);
@@ -175,13 +205,15 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
         if (world.SystemOf<DigWork>() is not { } work) return;
+        Interlocked.Exchange(ref _simulated, Environment.TickCount64);
+        foreach (string gone in _rocks.Keys.Where(id => !Array.Exists(work.Caves, c => c.Id == id)).ToArray()) Drop(world, gone);
         foreach (var cave in work.Caves)
         {
             if (_rocks.ContainsKey(cave.Id) || AmountIn(cave) is not (> 0 and var amount)) continue;
             // A save from before the iron may already have something built there: that cave goes without.
             var at = cave.DeadEnd;
-            if (world.Buildings.All.Any(b => Vector3.Distance(b.Position, at) < Room)) amount = 0;
-            var rock = new OreRock(cave.Id, at, (uint)cave.Seed % 628 / 100f, amount);
+            if (world.Buildings.All.Any(b => Vector3.Distance(b.Position, at) < Room + (Halls.SizeOf(b.Record) is { } f ? MathF.Max(f.Bounds.Max.Length(), f.Bounds.Min.Length()) : 0))) amount = 0;
+            var rock = new OreRock(cave.Id, at, (uint)cave.Seed % 628 / 100f, amount, []);
             _rocks[cave.Id] = rock;
             _published = null;
         }
@@ -195,6 +227,21 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
             Forget(world, rock.Site);
         }
         Show(Snapshot().Rocks);
+    }
+
+    /// A cave that closed takes its rock along, and everything known about it.
+    void Drop(World world, string cave)
+    {
+        string site = _rocks[cave].Site;
+        _rocks.Remove(cave);
+        _sites.TryRemove(site, out _);
+        _knowing.Remove(cave);
+        _worked.Remove(cave);
+        foreach (string tag in _fleeing.Where(f => f.Value == cave).Select(f => f.Key).ToArray()) _fleeing.Remove(tag);
+        _witnesses.RemoveWhere(tag => tag.StartsWith(cave + "/", StringComparison.Ordinal));
+        _published = null;
+        Show(Snapshot().Rocks);
+        Forget(world, site);
     }
 
     /// The game remembers a rock for good: it has to be told that this one left, and drops its machine and orders by itself.
@@ -216,7 +263,8 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
     {
         foreach (var r in _rocks.Values) { h.Add(Rng.StableHash(r.Cave)); h.Add(r.Left); }
         foreach (var (cave, who) in _knowing)
-            foreach (string faction in who) { h.Add(Rng.StableHash(cave)); h.Add(Rng.StableHash(faction)); }
+            foreach (var (faction, squad) in who) { h.Add(Rng.StableHash(cave)); h.Add(Rng.StableHash(faction)); h.Add(Rng.StableHash(squad)); }
+        foreach (var (cave, hour) in _worked) { h.Add(Rng.StableHash(cave)); h.Add((float)hour); }
         foreach (string tag in _fleeing.Keys) h.Add(Rng.StableHash(tag));
         foreach (string tag in _witnesses) h.Add(Rng.StableHash(tag));
     }
@@ -231,12 +279,14 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
         {
             w.Write(cave);
             w.Write(who.Count);
-            foreach (string faction in who) w.Write(faction);
+            foreach (var (faction, squad) in who) { w.Write(faction); w.Write(squad); }
         }
         w.Write(_fleeing.Count);
         foreach (var (tag, cave) in _fleeing) { w.Write(tag); w.Write(cave); }
         w.Write(_witnesses.Count);
         foreach (string tag in _witnesses) w.Write(tag);
+        w.Write(_worked.Count);
+        foreach (var (cave, hour) in _worked) { w.Write(cave); w.Write(hour); }
         w.Flush();
     }
 
@@ -248,10 +298,11 @@ sealed class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
         for (int n = r.ReadInt32(); n > 0; n--)
         {
             var who = _knowing[r.ReadString()] = new(StringComparer.Ordinal);
-            for (int k = r.ReadInt32(); k > 0; k--) who.Add(r.ReadString());
+            for (int k = r.ReadInt32(); k > 0; k--) who.Add(r.ReadString(), r.ReadString());
         }
         for (int n = r.ReadInt32(); n > 0; n--) _fleeing.Add(r.ReadString(), r.ReadString());
         for (int n = r.ReadInt32(); n > 0; n--) _witnesses.Add(r.ReadString());
+        for (int n = r.ReadInt32(); n > 0; n--) _worked.Add(r.ReadString(), r.ReadDouble());
         _published = null;
     }
 }

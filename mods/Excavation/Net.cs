@@ -133,13 +133,13 @@ static class Net
     internal static void WriteOre(BinaryWriter w, OreRocks value)
     {
         w.Write((ushort)value.Rocks.Length);
-        foreach (var o in value.Rocks) { w.Write(o.Cave); w.Write(o.At.X); w.Write(o.At.Y); w.Write(o.At.Z); w.Write(o.Turn); w.Write(o.Left); }
+        foreach (var o in value.Rocks) { w.Write(o.Cave); w.Write(o.At.X); w.Write(o.At.Y); w.Write(o.At.Z); w.Write(o.Turn); w.Write(o.Left); w.Write((ushort)o.Seen.Length); foreach (int f in o.Seen) w.Write(f); }
     }
 
     internal static OreRocks ReadOre(BinaryReader r)
     {
         var rocks = new OreRock[Count(r, MaxCaves)];
-        for (int i = 0; i < rocks.Length; i++) rocks[i] = new(r.ReadString(), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), r.ReadSingle(), r.ReadInt32());
+        for (int i = 0; i < rocks.Length; i++) rocks[i] = new(r.ReadString(), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), r.ReadSingle(), r.ReadInt32(), [.. Enumerable.Range(0, r.ReadUInt16()).Select(_ => r.ReadInt32())]);
         return new(rocks);
     }
 
@@ -219,7 +219,7 @@ static class Net
     {
         w.Write(d.Id); w.Write(d.Owner); w.Write(d.Planner ?? "");
         var p = d.Plan;
-        w.Write(p.Shape.IsStairs ? (sbyte)-2 : (sbyte)Array.FindIndex(Shape.All, f => f.Name == p.Shape.Name));
+        w.Write(p.Shape.IsStairs ? (sbyte)-2 : (sbyte)Array.FindIndex(Shape.Known, f => f.Name == p.Shape.Name));
         w.Write(d.IsRamp || p.Shape.IsStairs ? p.Shape.End : p.Shape.Scale);
         w.Write(p.Shape.Tallness);
         Vector(w, p.Origin); Vector(w, p.Forward);
@@ -240,7 +240,7 @@ static class Net
         int index = r.ReadSByte();
         float size = r.ReadSingle();
         float tallness = r.ReadSingle();
-        var shape = index == -2 ? Shape.Stairs(size) : index == -1 ? Shape.Ramp(size) : Shape.All[index].Scaled(size, tallness);
+        var shape = index == -2 ? Shape.Stairs(size) : index == -1 ? Shape.Ramp(size) : Shape.Known[index].Scaled(size, tallness);
         var plan = new Plan(shape, Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle());
         float floor = r.ReadSingle(), rise = r.ReadSingle(), top = r.ReadSingle(), advance = r.ReadSingle();
         var flags = (LayoutFlags)r.ReadByte();
