@@ -21,6 +21,7 @@ static class TownLife
     const string Traveller = "62658-Dialogue.mod", Drifters = "51707-rebirth.mod";
     const string GenericRecruits = "43975-rebirth.mod";
     const string Gate = "gate", Patrol = "patrol", Visit = "visit", Raid = "raid";
+    const float Ahead = 2500; // a town is put together before anybody is at its mouth
     const float Nearby = 1700, SpawnBuffer = 120, OutsideSight = 1500;
     const double VendorHours = 24;
     const int ShopOpens = 7, ShopCloses = 19;
@@ -91,6 +92,7 @@ static class TownLife
         var viewers = playerSpots ??= Players(world);
         var identity = cave.Town?.Identity;
         float reach = identity is null ? Nearby : 1300 + 400 * identity.Scale;
+        if (!cave.Populated) reach += Ahead;
         bool Near(Vector3 at) => FlatDistance(at, cave.Mouth) <= reach || cave.Holds(at);
         int first = 0;
         while (first < viewers.Length && !Near(viewers[first].At)) first++;

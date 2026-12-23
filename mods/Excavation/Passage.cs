@@ -21,14 +21,14 @@ public sealed class Passage
     {
         int interval = Math.Max(Approaches + 1, (int)MathF.Ceiling(Window / world.TickSeconds));
         if (_next < 0)
-            _next = world.Tick + interval + (uint)c.Seed % (uint)interval;
+            _next = c.IsTown ? world.Tick + 1 : world.Tick + interval + (uint)c.Seed % (uint)interval; // people wait for a town to come to life
         if (world.Tick < _next) return null;
 
         var ground = world.Walkability;
         if (!IsLoaded(ground, c))
         {
             _start = -1;
-            _next = world.Tick + interval;
+            _next = world.Tick + (c.IsTown ? Approaches : interval);
             return null;
         }
 
