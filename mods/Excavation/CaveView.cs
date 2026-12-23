@@ -625,6 +625,9 @@ static class CaveView
             string id = _c.Id + "/" + cave.Id;
             if (patches.Find(id) is { } trench) patches = patches.Without(id).With(cave.Entrance(trench));
         }
+        // The way down to a gate is dug into the trench of the cave.
+        foreach (var way in patches.All)
+            if (way.Id.StartsWith(_c.Id + "/" + Fused.WayPrefix, StringComparison.Ordinal)) patches = patches.Without(way.Id).With(way);
         Layer.Publish(patches);
         Layer.PublishMaps(game.Maps);
     }
@@ -814,13 +817,14 @@ static class CaveView
 
     static (string Id, ICavity Cavity)[] _linked = [];
     static float _linkedDarkness;
+    static object? _linkedSet;
     static Dictionary<string, (ICavity[] Neighbors, ICavity[] Group, string Signature)> _links = [];
 
     /// For each cavity: who touches it and everything that can be reached from it inside, always in the same order. Only redone when something changes.
     static void Connect((string Id, ICavity Cavity)[] openCavities)
     {
-        if (_linkedDarkness == Darkness && openCavities.SequenceEqual(_linked)) return;
-        (_linked, _linkedDarkness) = (openCavities, Darkness);
+        if (_linkedDarkness == Darkness && _linkedSet == Fused.Standing && openCavities.SequenceEqual(_linked)) return;
+        (_linked, _linkedDarkness, _linkedSet) = (openCavities, Darkness, Fused.Standing);
         _links = [];
         var touching = openCavities.ToDictionary(t => t.Id, t => openCavities.Where(v => v.Id != t.Id
             && Vector3.Distance(v.Cavity.Origin, t.Cavity.Origin) < v.Cavity.Reach + t.Cavity.Reach && Touches(t.Cavity, v.Cavity)).ToArray());
@@ -832,7 +836,7 @@ static class CaveView
             var group = openCavities.Where(t => reached.Contains(t.Id)).OrderBy(t => t.Cavity is Cave ? 1 : 0).ThenBy(t => t.Id, StringComparer.Ordinal).ToArray();
             _links[id] = ([.. touching[id].Select(t => t.Cavity)], [.. group.Select(t => t.Cavity)],
                 string.Join(',', touching[id].Select(t => t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id))))
-                    + $" {Darkness} {(cavity is Cave c ? $"{MoodOf(c).Name} {Decorations.Of(c)}" : "")}");
+                    + $" {Darkness} {(cavity is Cave c ? $"{MoodOf(c).Name} {Decorations.Of(c)} {Fused.GateOf(c)?.Id}" : "")}");
         }
     }
 
@@ -980,7 +984,7 @@ static class CaveView
         if (cavity is Tunnel { Plan.Shape.IsStairs: true } stairs) Save(Levels.Treads(stairs), cliff, true);
         if (cavity is Cave cave)
         {
-            foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius), mood!, Decorations.Of(cave), glows))
+            foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius), Fused.Taken(cave), mood!, Decorations.Of(cave), glows))
                 Save(mesh, material.StartsWith(Prefix, StringComparison.Ordinal) ? material : Prefix + material, inside);
         }
         (cavity is Tunnel dug ? dug.Mask(Height, (x, z) => dug.Entrance is null || dug.Plan.ToShape(x, z).X >= roofStart ? float.MaxValue : Beyond(dug, x, z, 1.2f)) : cavity.Mask()).Save(holeFile, "");

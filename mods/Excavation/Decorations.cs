@@ -31,8 +31,8 @@ static class Decorations
     static readonly string[] Pebbles = ["02", "03", "16", "17", "small18", "small19", "small20", "small21"];
     static readonly Dictionary<string, Mesh> Models = [];
 
-    /// "dug" tells whether the player already opened space there, with that clearance: what stood there left with the rock.
-    public static Part[] From(Cave c, Func<float, float, float> terrain, string folder, string cliff, Func<Vector3, float, bool> dug, Mood mood, Signs signs, List<Vector3> glows)
+    /// "dug" tells whether the player already opened space there, with that clearance: what stood there left with the rock. "taken": a gate stands there, or the way down to it.
+    public static Part[] From(Cave c, Func<float, float, float> terrain, string folder, string cliff, Func<Vector3, float, bool> dug, Func<Vector3, bool> taken, Mood mood, Signs signs, List<Vector3> glows)
     {
         var r = new Random(c.Seed * 31 + 7);
         var parts = new Dictionary<(string, bool), Mesh>();
@@ -419,7 +419,7 @@ static class Decorations
                     points[j * sides + i] = mid + new Vector3(d.X, 0, d.Y);
                 }
             }
-            if (dug(foot + new Vector3(0, tall * 0.2f, 0), radius) || dug(foot + new Vector3(0, tall * 0.7f, 0), radius)) return;
+            if (taken(foot) || dug(foot + new Vector3(0, tall * 0.2f, 0), radius) || dug(foot + new Vector3(0, tall * 0.7f, 0), radius)) return;
             for (int j = 0; j < rings; j++)
                 for (int i = 0; i < sides; i++)
                 {
@@ -439,7 +439,7 @@ static class Decorations
 
         void Place(Mesh model, string material, bool inside, Vector3 spot, float scale, Quaternion spin)
         {
-            if (inside && dug(spot + new Vector3(0, 6, 0), material == cliff ? 14 * scale : 6)) return;
+            if (taken(spot) || inside && dug(spot + new Vector3(0, 6, 0), material == cliff ? 14 * scale : 6)) return;
             MeshFor(material, inside).Append(model, Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(spin) * Matrix4x4.CreateTranslation(spot - c.Origin),
                 material == cliff ? scale * 0.35f : 1);
         }
