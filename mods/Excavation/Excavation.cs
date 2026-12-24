@@ -92,6 +92,7 @@ public sealed class Excavation : IMod, IModDataPhase
         Rumours.Install(c, _settings);
         TownGuides.Install(c, _settings);
         c.AddSystem("town-thieves", _ => new Thieves(c.Id, _settings), anchor);
+        c.AddSystem("factions", _ => new FactionNumbers(c.Id), anchor); // after all that keep a faction
         DigMode.Install(c);
         Guide.Install(c);
         Pickaxe.Install(c);

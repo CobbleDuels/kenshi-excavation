@@ -570,6 +570,13 @@ public sealed partial class Dig
         GiveUp();
     }
 
+    /// The dig and the breach in its wall under the new numbers of their factions.
+    internal void Renumber(Func<int, int> now)
+    {
+        Owner = now(Owner);
+        if (Breakthrough is { } b) Breakthrough = b with { Defender = now(b.Defender) };
+    }
+
     /// One bite of each row already open, from the entrance on. The first row stays out: it is the way out of the room before it.
     internal IEnumerable<Bite> OpenRows() => _bites.GroupBy(m => m.Center.X).OrderBy(g => g.Key).Skip(1).Select(g => g.FirstOrDefault(m => m.Open)).OfType<Bite>();
 

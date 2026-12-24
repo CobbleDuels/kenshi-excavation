@@ -339,6 +339,19 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
         foreach (var (who, wanted) in _wanted) { h.Add(who); h.Add(wanted.Town); h.Add((int)wanted.Code); h.Add(wanted.Until); }
     }
 
+    internal void Renumber(Func<int, int> now)
+    {
+        foreach (var o in _heists) o.Faction = now(o.Faction);
+        _heists.RemoveAll(o => o.Faction < 0);
+        var visits = _visits.ToArray();
+        _visits.Clear();
+        foreach (var (key, visit) in visits)
+            if (now(key.Faction) is >= 0 and var number) _visits.TryAdd((key.Town, number), visit);
+        foreach (var (who, crime) in _seen.ToArray())
+            if (now(crime.Faction) is >= 0 and var victim) _seen[who] = crime with { Faction = victim };
+            else _seen.Remove(who);
+    }
+
     public void Write(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);

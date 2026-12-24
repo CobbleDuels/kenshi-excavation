@@ -272,6 +272,8 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
         }
     }
 
+    internal void Renumber(Func<int, int> now) => FactionNumbers.Renumber(_turns, now);
+
     public void Write(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);

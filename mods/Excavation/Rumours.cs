@@ -187,6 +187,8 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
         }
     }
 
+    internal void Renumber(Func<int, int> now) => FactionNumbers.Renumber(_heard, now);
+
     public void Write(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
