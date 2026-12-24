@@ -10,8 +10,9 @@ using Meitou.Simulation.Population;
 
 namespace Excavation;
 
-/// The answer to a guide: go there with him, or only hear where it is.
-public sealed record AnswerGuide(CharacterId Npc, CharacterId By, bool Lead) : SimCommand;
+/// To a guide: only hear where it is, go there with him, or neither.
+public enum GuideAnswer : byte { Tell, Lead, Decline }
+public sealed record AnswerGuide(CharacterId Npc, CharacterId By, GuideAnswer Answer) : SimCommand;
 
 /// The guides who wait for an answer, for the replies in the conversation window.
 sealed record GuideOffer(CharacterId Npc, int Faction, string Town, int Price);
@@ -63,7 +64,13 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
         var table = world.Characters;
         if (_turns.GetValueOrDefault(owner.Index) is not { Guide: { Stage: Stage.Offering } guide } turn || Body(world, owner.Index) is not { } body || body.Id != answer.Npc
             || !table.TryResolveNext(answer.By, out int by) || Vector3.Distance(table.Next[by].Position, body.At) > 250) return;
-        if (!answer.Lead)
+        if (answer.Answer == GuideAnswer.Decline)
+        {
+            Rumours.Say(world, body.Id, answer.By, "Your loss. Safe digging.", free: false);
+            Leave(world, owner.Index, guide);
+            return;
+        }
+        if (answer.Answer == GuideAnswer.Tell)
         {
             Rumours.Say(world, body.Id, answer.By, "Suit yourself. I will mark it for you, roughly.", free: false);
             world.SystemOf<Rumours>()?.Mark(world, owner.Index, guide.Town);
@@ -197,8 +204,9 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
             case Stage.Coming:
                 Walk(world, body, near.At);
                 break;
-            case Stage.Offering when gap > Apart:
-                guide.Stage = Stage.Coming;
+            // While he waits his own mind takes him for a walk. He comes back without a word: the offer is made once, and its time goes on.
+            case Stage.Offering when gap > Together:
+                Walk(world, body, near.At);
                 break;
             case Stage.Leading when cave.Holds(body.At) || Vector2.Distance(OnMap(body.At), cave.Mouth) < 130:
                 if (gap > Together) break; // the last ones catch up first
@@ -299,8 +307,8 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
         }
     }
 
-    internal static readonly ICommandCodec<AnswerGuide> AnswerCodec = Net.CodecOf<AnswerGuide>((w, c) => { Net.Character(w, c.Npc); Net.Character(w, c.By); w.Write(c.Lead); },
-        (r, tick) => new(Net.Character(r), Net.Character(r), r.ReadBoolean()) { Tick = tick });
+    internal static readonly ICommandCodec<AnswerGuide> AnswerCodec = Net.CodecOf<AnswerGuide>((w, c) => { Net.Character(w, c.Npc); Net.Character(w, c.By); w.Write((byte)c.Answer); },
+        (r, tick) => new(Net.Character(r), Net.Character(r), r.ReadByte() is <= (byte)GuideAnswer.Decline and var answer ? (GuideAnswer)answer : throw new InvalidDataException("Unknown answer to a guide")) { Tick = tick });
 
     internal static readonly ISnapshotExtraCodec<GuideOffers> OffersCodec = Net.ExtraOf<GuideOffers>((w, all) =>
     {
@@ -326,12 +334,13 @@ sealed class GuideUi : IUiExtension
     {
         var npc = talk.Conversation.Npc;
         if (talk.Player is not { } player || talk.Snapshot.Extra<GuideOffers>()?.Offers.FirstOrDefault(o => o.Npc == npc && o.Faction == talk.Snapshot.Viewer.Faction) is not { } offer) yield break;
-        yield return new($"Take me to {offer.Town}. ({offer.Price} cats)", () => Send(true));
-        yield return new("Just tell me where it is.", () => Send(false));
+        yield return new($"Take me to {offer.Town}. ({offer.Price} cats)", () => Send(GuideAnswer.Lead));
+        yield return new("Just tell me where it is.", () => Send(GuideAnswer.Tell));
+        yield return new("Not interested.", () => Send(GuideAnswer.Decline));
 
-        void Send(bool lead)
+        void Send(GuideAnswer answer)
         {
-            talk.Enqueue(new AnswerGuide(npc, player.Id, lead) { Tick = talk.Tick });
+            talk.Enqueue(new AnswerGuide(npc, player.Id, answer) { Tick = talk.Tick });
             talk.Leave();
         }
     }
