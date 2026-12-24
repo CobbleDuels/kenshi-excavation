@@ -72,7 +72,11 @@ public sealed class Excavation : IMod, IModDataPhase
     string? _filling; // the finished dig X was pressed on once
     readonly HashSet<int> _enemies = []; // factions at war with the player's
 
-    public void EditData(ModDataContext data) => Pickaxe.StockShops(data);
+    public void EditData(ModDataContext data)
+    {
+        Pickaxe.StockShops(data);
+        TownGuides.AddTalk(data);
+    }
 
     public void Initialize(ModContext c)
     {

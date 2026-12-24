@@ -1,8 +1,12 @@
 using System.Numerics;
+using Meitou.Data;
+using Meitou.Data.Fcs;
 using Meitou.Data.Gameplay.Ai;
+using Meitou.Data.Gameplay.Dialogue;
 using Meitou.Game.Ui;
 using Meitou.Modding;
 using Meitou.Simulation;
+using Meitou.Simulation.Dialogue;
 using Meitou.Simulation.Factions;
 using Meitou.Simulation.Network;
 using Meitou.Simulation.Player;
@@ -25,6 +29,8 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
     const int Format = 1, Every = 30;
     const float Close = 70, Apart = 420, Lost = 2500, Together = 220, TooFar = 65000;
     const double Patience = 8, LongestTrip = 48, Goodbye = 12;
+    /// What he says when he is spoken to. The game's own people of his kind have no word for a player outside a cage, and then no window opens for the replies.
+    internal const string Talk = "guide-talk-excavation.mod", TalkLine = "guide-line-excavation.mod", TalkLater = "guide-later-excavation.mod";
 
     enum Stage : byte { Coming, Offering, Leading, Leaving }
 
@@ -47,6 +53,19 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
         c.RegisterCommand("answer-guide", AnswerCodec, (world, o) => DigWork.Seat(world, o) is { } seat && DigWork.MayOrder(world, seat, o.By));
         c.RegisterSnapshotExtra("guides", OffersCodec);
         c.AddUi(new GuideUi());
+    }
+
+    public static void AddTalk(ModDataContext data)
+    {
+        var talk = data.Add(Talk, FcsRecordType.Dialogue, "Excavation guide");
+        talk.References["lines"] = [new FcsReference(TalkLine, 0, 0, 0)];
+        var line = data.Add(TalkLine, FcsRecordType.DialogueLine, "Excavation guide offer");
+        line.Ints["speaker"] = (int)Talker.Me;
+        line.Strings["text0"] = "I was born down there, under the rock. I know the way. So, what do you say?";
+        line.References["lines"] = [new FcsReference(TalkLater, 0, 0, 0)]; // without an answer of its own the game shows the line over his head, not in the window
+        var later = data.Add(TalkLater, FcsRecordType.DialogueLine, "Excavation guide later");
+        later.Ints["speaker"] = (int)Talker.Target;
+        later.Strings["text0"] = "Let me think about it.";
     }
 
     static string Tag(int faction) => $"town-guide/{faction}";
@@ -84,6 +103,7 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
             return;
         }
         owner.Money -= price;
+        Dismiss(world, body);
         (guide.Stage, guide.Until, guide.Alone, guide.Waiting) = (Stage.Leading, world.GameHours + LongestTrip, 0, false);
         Rumours.Say(world, body.Id, answer.By, "Stay close. I wait if you fall behind.", free: false);
         DigWork.Notice(world, owner.Index, $"{body.Cold.Name} leads the way to {TownPlaces.NameOf(guide.Town)}");
@@ -197,16 +217,16 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
                 guide.Stage = Stage.Offering;
                 guide.Until = now + Patience;
                 string name = TownPlaces.NameOf(guide.Town);
-                Stand(world, body);
+                Attend(world, body, near.Id);
                 Rumours.Say(world, body.Id, near.Id, $"You dig, don't you? I was born in {name}, under the rock. For {Price(_turns[faction].Count)} cats I take you there.");
                 DigWork.Notice(world, faction, $"{body.Cold.Name} knows the way to {name}. Talk to them");
                 break;
             case Stage.Coming:
                 Walk(world, body, near.At);
                 break;
-            // While he waits his own mind takes him for a walk. He comes back without a word: the offer is made once, and its time goes on.
-            case Stage.Offering when gap > Together:
-                Walk(world, body, near.At);
+            // The offer is made once, and its time goes on.
+            case Stage.Offering:
+                Attend(world, body, near.Id);
                 break;
             case Stage.Leading when cave.Holds(body.At) || Vector2.Distance(OnMap(body.At), cave.Mouth) < 130:
                 if (gap > Together) break; // the last ones catch up first
@@ -240,6 +260,7 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
             DigWork.Notice(world, faction, "The guide went his own way");
         guide.Stage = Stage.Leaving;
         guide.Until = world.GameHours + Goodbye;
+        if (Body(world, faction) is { } body) Dismiss(world, body);
         if (world.Platoons.FindByTag(mod, Tag(faction)) is { } p) PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
         return true;
     }
@@ -248,6 +269,20 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
     {
         PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
         p.ModTags.Remove(mod);
+    }
+
+    /// He stays with that person and can be spoken to. Left without an order, his own mind takes him for a walk.
+    static void Attend(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body, CharacterId who)
+    {
+        if (world.SystemOf<DialogueSystem>() is { } dialogue && !dialogue.InOpenTalk(body.Id) && dialogue._interrupts.TryAdd(body.Id, Talk)) dialogue._talkVersion++;
+        if (body.Cold.OrderQueue.Front is not { Row: TaskType.StayCloseToTarget } order || order.Target != who) world.GiveOrder(body.Id, TaskType.StayCloseToTarget, target: who);
+    }
+
+    /// The end of the offer: he goes his way, and says nothing about it any more.
+    static void Dismiss(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body)
+    {
+        if (world.SystemOf<DialogueSystem>() is { } dialogue && dialogue._interrupts.GetValueOrDefault(body.Id) == Talk && dialogue._interrupts.Remove(body.Id)) dialogue._talkVersion++;
+        if (body.Cold.OrderQueue.Front is { Row: TaskType.StayCloseToTarget }) PlayerOrders.Stop(world, body.Id.Slot, body.Cold);
     }
 
     static void Stand(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body) => world.GiveOrder(body.Id, TaskType.MoveCusOrdered, point: body.At);

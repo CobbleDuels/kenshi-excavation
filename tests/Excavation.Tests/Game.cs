@@ -35,13 +35,16 @@ sealed class Game : IDisposable
     public Game(string kenshi, string mod)
     {
         var install = GameInstall.Open(kenshi);
-        Db = GameDatabase.Load(LoadOrder.FromInstall(install));
+        List<ModInfo> enabled = [new ModInfo("Excavation", Path.Combine(mod, "Excavation.mod"), ModSource.Local)];
+        _mods = ModHost.Prepare(enabled);
+        // The mod changes the game's data while it loads, as in the game.
+        Db = GameDatabase.Load(LoadOrder.FromInstall(install), data => _mods.EditData(data, enabled.Select(m => m.Name).ToHashSet()));
         _levels = WorldLevelData.Load(install, includeInteriors: true);
         _map = TerrainHeightmap.Open(install);
         var buildings = TownBuildings.Build(Db, _levels, new(Db, _levels.Interiors), (x, z) => Height((float)x, (float)z));
         Data = PopulationData.Create(Db, _levels.Towns().ToList(), new GeneratedAppearances(Db, install.Root), biomes: BiomeMap.Create(Db, WeatherAreas.Load(install)),
             buildings: buildings, roads: _levels.Roads(), townZones: _levels.TownZones(), level: _levels.Level);
-        _mods = ModHost.Load(new ModHostOptions([new ModInfo("Excavation", Path.Combine(mod, "Excavation.mod"), ModSource.Local)], Db, Data, () => _world!));
+        _mods.Start(new ModHostOptions(enabled, Db, Data, () => _world!));
         if (_mods.Mods.Count == 0) throw new InvalidOperationException("The game did not load the mod: " + string.Join("; ", _mods.Notices));
         _mods.Terrain.Install = install;
         _terrain = new(_mods.Terrain, () => _world, Mod);
