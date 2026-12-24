@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <MeitouPublicized>true</MeitouPublicized>
+    <!-- The reference assembly of the mod leaves out what is private. -->
+    <CompileUsingReferenceAssemblies>false</CompileUsingReferenceAssemblies>
+    <!-- The attribute that lets the tests in at run time comes with Meitou.References already (see Runner.cs). -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+    <PublicizerRuntimeStrategies>Unsafe</PublicizerRuntimeStrategies>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- The mod's own types, private ones too. Only here: the mod itself is built without it. -->
+    <PackageReference Include="Krafs.Publicizer" Version="2.3.2" PrivateAssets="all" ExcludeAssets="contentFiles" />
+    <Publicize Include="Excavation" />
+    <!-- Not beside the tests: the game's mod loader has to load it, from the folder below. -->
+    <ProjectReference Include="../../mods/Excavation/Excavation.csproj" Private="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Where to look for the game by default. -->
+    <AssemblyMetadata Include="MeitouVersion" Value="$(MeitouVersion)" />
+  </ItemGroup>
+  <Target Name="PackMod" AfterTargets="Build">
+    <ItemGroup>
+      <ModFile Include="../../mods/Excavation/bin/$(Configuration)/$(TargetFramework)/Excavation.dll;../../mods/Excavation/Excavation.mod;../../mods/Excavation/meitou.json;../../mods/Excavation/underground.glsl" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ModFile)" DestinationFolder="$(OutDir)mod/Excavation" />
+  </Target>
+</Project>

@@ -98,6 +98,22 @@ dotnet build -c Release
 
 Put `bin/Release/net11.0/Excavation.dll`, `Excavation.mod`, `meitou.json` and `underground.glsl` together in a folder named `Excavation` inside your Kenshi `mods` folder.
 
+## Tests
+
+`tests/Excavation.Tests` runs the mod in the game's own simulation on the real map, without a window. It needs Kenshi and MeitouClient on the PC, so it does not run on GitHub. It takes about half a minute and leaves your saves alone.
+
+```
+cd tests/Excavation.Tests
+dotnet run -c Release
+```
+
+It checks that caves and towns go on living without an error, that a base survives loading and importing a save, that digs stay with their clan when other mods come or go, and that hundreds of digs still run fast. Run it before a release and when a new MeitouClient comes out.
+
+- For another Meitou version: `dotnet run -c Release -p:MeitouVersion=0.46.2`. That version has to be installed.
+- `-- --kenshi <folder>` and `-- --meitou <folder>` if they are not in the usual place.
+- `-- import` runs only the tests with "import" in their name.
+- `-- --mod <folder>` tests another build of the mod, to see since when something is broken.
+
 ## License
 
 [GPL-3.0](LICENSE). Kenshi belongs to Lo-Fi Games. This is a fan-made mod and is not affiliated with them.
