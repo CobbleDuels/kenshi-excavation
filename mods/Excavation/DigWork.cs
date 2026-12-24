@@ -86,6 +86,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         RestoreJobs(world);
         (_pace, _hunger, _wear, _stone) = (settings.Speed, settings.Hunger, settings.Wear, settings.Stone);
         bool changed = FinishWalls(world) | UpdateHalls(world);
+        ExpireOffers(world);
         int plans = 0, walls = 0;
         foreach (var command in commands)
         {
@@ -98,7 +99,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 }
                 continue;
             }
-            if (command is not (PlanDig or CancelDig or GiveUpDig or OrderDig or WorkWall) || Seat(world, command) is not { } seat) continue;
+            if (command is not (PlanDig or CancelDig or GiveUpDig or OrderDig or WorkWall or GiveBase or AnswerBase) || Seat(world, command) is not { } seat) continue;
             int faction = seat.Faction.Index;
             switch (command)
             {
@@ -113,6 +114,9 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                     break;
                 case GiveUpDig giveUp when Net.ValidId(giveUp.Id):
                     changed |= GiveUp(world, faction, giveUp.Id);
+                    break;
+                case GiveBase or AnswerBase:
+                    changed |= ApplyHandover(world, seat, command);
                     break;
                 case OrderDig order when Net.Valid(order) && CanOrder(world, order):
                     changed |= ApplyOrder(world, faction, order);
@@ -725,6 +729,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         h.Add(_cavesDisabled ? 1 : 0);
         h.Add(_cleaning ?? -1);
         h.Add(_lastId);
+        foreach (var o in Offers) { h.Add(o.Id); h.Add(o.From); h.Add(o.To); h.Add(o.Until); h.Add(o.Scope); }
         foreach (var o in _digs)
         {
             h.Add(Net.Number(o.Id));

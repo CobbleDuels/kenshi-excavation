@@ -29,6 +29,7 @@ sealed class Game : IDisposable
     public List<string> Faults { get; } = [];
     public string Mod => _mods.Mods[0].Manifest.Id;
     public string Version => _mods.Mods[0].Manifest.Version?.ToString() ?? "?";
+    public Meitou.Simulation.Network.ModCommands Commands => _mods.Simulation!.Commands;
     public int Player => Data.PlayerFaction;
 
     public Game(string kenshi, string mod)

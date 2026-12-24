@@ -10,7 +10,7 @@ namespace Excavation;
 
 public enum Tool { Enter, Down, Ramp, Reinforce }
 
-/// Digging mode: one key turns it on and off. While on, a click places the shape on the plan, and 1-5, Tab, F, Z, X, R, H, -, =, Esc and Shift+wheel belong to the mod;
+/// Digging mode: one key turns it on and off. While on, a click places the shape on the plan, and 1-5, Tab, F, Z, X, R, H, L, T, -, =, Esc and Shift+wheel belong to the mod;
 /// while off, everything belongs to the game.
 public static class DigMode
 {
@@ -37,11 +37,13 @@ public static class DigMode
     public static Shape Shape => Shape.All[Index].Scaled(Scale, Tool == Tool.Enter ? Shape.Roofs[Roof] : 1);
 
     /// What the player asked for since the last frame; whoever handles it reads and clears it.
-    public static bool Clicked, Undo, Cancel, Send, CloseCaves;
+    public static bool Clicked, Undo, Cancel, Send, CloseCaves, Give, Answer;
     /// Only whoever hosts the world may close its caves.
     public static bool Hosting;
     /// On a server where clans can break into each other's digs.
     public static bool Breaching;
+    /// A base another clan offers, waiting for an answer.
+    public static string? Offer;
     /// The cursor is over one of the player's people: the click selects, as always.
     public static bool OverFriend;
     /// The line that explains the aim, and the digs in progress.
@@ -82,7 +84,7 @@ public static class DigMode
         Active = active;
         if (!active) _confirmCleanup = false;
         if (active) Guide.Introduce();
-        Clicked = Undo = Cancel = Send = CloseCaves = OverFriend = false;
+        Clicked = Undo = Cancel = Send = CloseCaves = Give = Answer = OverFriend = false;
     }
 
     internal static void Choose(int index)
@@ -121,6 +123,7 @@ public static class DigMode
         else if (key == Key.Z) Undo = true;
         else if (key == Key.X) Cancel = true;
         else if (key == Key.F) Send = true;
+        else if (key == Key.T) Give = true;
         else if (key == Key.R) Rotate();
         else if (key == Key.L && CanChangeLevel) _level = _level switch { 0 => -1, < 0 => 1, _ => 0 };
         else if (key == Key.H) Roof = (Roof + 1) % Shape.Roofs.Length;
@@ -197,6 +200,8 @@ public static class DigMode
     /// With the "?" window open, the last line offers the way out of the mod: without it, the natural caves would stay behind as open pits.
     internal static bool OffersCleanup => Hosting && Guide.KeysOpen || (_confirmCleanup = false);
     internal const float CleanupLeft = 508;
+    internal const string AnswerLabel = "Answer";
+    internal static void PressAnswer() => Answer = true;
     internal static string CleanupText => _confirmCleanup ? "Fill in all natural caves for good? Your own digs stay. Save the game afterwards."
         : "Removing the mod? Close the natural caves first, or they stay behind as open pits.";
     internal static string CleanupLabel => _confirmCleanup ? "Yes, close them" : "Close all caves";
@@ -253,6 +258,12 @@ public static class DigMode
         {
             ui.Text(CleanupText, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
             if (ui.Button("cleanup", R(CleanupLeft, 130, 648 - CleanupLeft, 22), CleanupLabel, _confirmCleanup)) PressCleanup();
+            return;
+        }
+        if (Offer is { } offer)
+        {
+            ui.Text(canvas.Renderer.FitText(offer, (CleanupLeft - 20) * s, 11 * s), b.X + 12 * s, b.Y + 133 * s, 11, colors.PaperLight);
+            if (ui.Button("answer", R(CleanupLeft, 130, 648 - CleanupLeft, 22), AnswerLabel, true)) PressAnswer();
             return;
         }
         ui.Text(Status, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);

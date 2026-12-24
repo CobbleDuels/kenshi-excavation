@@ -363,7 +363,7 @@ static class Net
         return n <= max ? n : throw new InvalidDataException("Excavation count is too large");
     }
 
-    static string? OptionalId(BinaryReader r)
+    internal static string? OptionalId(BinaryReader r)
     {
         // The command writes only ASCII digits (max ten), so its string prefix is a single byte.
         int size = r.ReadByte();

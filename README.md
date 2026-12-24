@@ -36,7 +36,7 @@
 - **Find underground towns.** Whole houses, shops, residents and guards at the end of a winding cave. They are hidden across the map from the start: hear rumours, pay a former resident to guide you, or stumble on one.
 - **Meet people down there.** Prisoners, a lost explorer and caravans hiding from storms.
 - **Live under the mountain.** It is safe from acid rain and dust storms, and dark without lamps. Farms need water there.
-- **Play together.** Each faction owns its digs, and allies can join theirs.
+- **Play together.** Each faction owns its digs, and allies can join theirs. A clan can give a whole base to another, buildings included.
 - **Raid through the rock.** In a clan war, tunnel into the enemy base. Servers can turn this off.
 
 ## Getting started
@@ -65,6 +65,7 @@ The in-game guide "How to dig a base" explains the rest.
 | `F` | Dig everything planned |
 | `X` | Remove the shape under the cursor. Twice on a finished, empty dig fills it in |
 | `Z` | Undo the last shape |
+| `T` | Give the base under the cursor to another clan, or answer an offer |
 
 </details>
 
@@ -107,7 +108,7 @@ cd tests/Excavation.Tests
 dotnet run -c Release
 ```
 
-It checks that caves and towns go on living without an error, that a base survives loading and importing a save, that digs stay with their clan when other mods come or go, and that hundreds of digs still run fast. Run it before a release and when a new MeitouClient comes out.
+It checks that caves and towns go on living without an error, that a base survives loading and importing a save, that digs stay with their clan when other mods come or go, that a base can be given to another clan, and that hundreds of digs still run fast. Run it before a release and when a new MeitouClient comes out.
 
 - For another Meitou version: `dotnet run -c Release -p:MeitouVersion=0.46.2`. That version has to be installed.
 - `-- --kenshi <folder>` and `-- --meitou <folder>` if they are not in the usual place.

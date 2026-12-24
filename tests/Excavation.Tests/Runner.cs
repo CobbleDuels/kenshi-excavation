@@ -33,7 +33,7 @@ static class Runner
     static int RunTests(Game game, string? only)
     {
         int failed = 0, ran = 0;
-        foreach (var (name, test) in (IEnumerable<(string, Action<Game>)>)[.. LifeTests.All, .. SaveTests.All, .. FactionTests.All, .. SizeTests.All])
+        foreach (var (name, test) in (IEnumerable<(string, Action<Game>)>)[.. LifeTests.All, .. SaveTests.All, .. FactionTests.All, .. HandoverTests.All, .. SizeTests.All])
         {
             if (only is not null && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
             ran++;

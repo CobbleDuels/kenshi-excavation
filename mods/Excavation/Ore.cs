@@ -101,6 +101,13 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         if (_rocks.TryGetValue(cave, out var rock) && !rock.Seen.Contains(faction)) _rocks[cave] = rock with { Seen = [.. rock.Seen, faction] };
     }
 
+    /// The veins in these digs and caves are known to that faction from now on.
+    internal void Show(IReadOnlyCollection<Dig> digs, IReadOnlyCollection<Cave> caves, int faction)
+    {
+        foreach (var rock in _rocks.Values.ToArray())
+            if (caves.Any(c => c.Id == rock.Cave) || digs.Any(d => d.IsOpenAt(new(rock.At.X, rock.At.Z)))) See(rock.Cave, faction);
+    }
+
     /// Whoever holds the cave takes the ore out little by little: a fight nobody else joins ends too.
     internal void Mine(World world, string cave, bool held)
     {

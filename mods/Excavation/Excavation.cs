@@ -93,6 +93,7 @@ public sealed class Excavation : IMod, IModDataPhase
         TownGuides.Install(c, _settings);
         c.AddSystem("town-thieves", _ => new Thieves(c.Id, _settings), anchor);
         c.AddSystem("factions", _ => new FactionNumbers(c.Id), anchor); // after all that keep a faction
+        Handover.Install(c);
         DigMode.Install(c);
         Guide.Install(c);
         Pickaxe.Install(c);
@@ -154,15 +155,18 @@ public sealed class Excavation : IMod, IModDataPhase
         SendButtons();
 
         bool cancel = DigMode.Cancel, send = DigMode.Send;
-        DigMode.Cancel = DigMode.Send = false;
+        bool give = DigMode.Give, answer = DigMode.Answer;
+        DigMode.Cancel = DigMode.Send = DigMode.Give = DigMode.Answer = false;
         _pointed = null;
         if (frame.ModalOpen) return;
+        if (answer) AnswerOffer(frame);
         if (send) Send(frame, null);
         var ray = frame.Ray(frame.Pointer);
         var at = ray is { } aimRay && _enemies.Count > 0
             ? CaveView.AimPoint(aimRay.Origin, aimRay.Direction)
             : frame.MovePoint(frame.Pointer);
         bool below = false;
+        if (give) AskToGive(frame, ray, at);
         if (!cancel && Defend(frame, at, clicked)) return;
         bool free = frame.Ctrl, ramp = DigMode.Tool == Tool.Ramp, down = DigMode.Tool == Tool.Down;
         DigView? under = null;
@@ -352,6 +356,65 @@ public sealed class Excavation : IMod, IModDataPhase
             ?? (at is { } g ? Array.Find(mine, o => (o.IsRamp || o.Downward) && o.Covers(new(g.X, g.Z), 0)) : null);
     }
 
+    #region Giving a base away
+
+    /// The oldest offer the player can answer.
+    static BaseOffer? OfferTo(WorldSnapshot snapshot) => snapshot.Extra<BaseOffers>()?.Offers.FirstOrDefault(o => o.To == snapshot.Viewer.Faction);
+
+    static string FactionName(ModFrame frame, int faction) => faction < 0 ? "nobody" : frame.Ui.ShownFactionName(faction) ?? "another faction";
+
+    /// T: the base under the cursor for another clan or, away from the own digs, the answer to an offer.
+    void AskToGive(ModFrame frame, (Vector3 Origin, Vector3 Direction)? ray, Vector3? at)
+    {
+        var snapshot = frame.Snapshot;
+        bool admin = frame.Ui.Session.MayCheat;
+        DigView? Under(Func<DigView, bool> of) => (ray is { } r ? Digs.Where(o => of(o) && !o.IsRamp && Snapping.OnFloor(o, r.Origin, r.Direction) is { } p && o.Plan.Contains(p.X, p.Y)).MaxBy(o => o.Floor) : null)
+            ?? (at is { } g ? Digs.FirstOrDefault(o => of(o) && (o.IsRamp || o.Downward) && o.Covers(new(g.X, g.Z), 0)) : null);
+        var under = Under(o => o.Owner == _faction) ?? (admin ? Under(o => o.Owner != _faction) : null);
+        var mine = snapshot.Extra<BaseOffers>()?.Offers.FirstOrDefault(o => o.From == _faction);
+        if (under is null && OfferTo(snapshot) is not null)
+        {
+            AnswerOffer(frame);
+            return;
+        }
+        if (under is null && mine is null)
+        {
+            frame.Notify("Point at a dig of your faction to give its base to another clan", error: true);
+            return;
+        }
+        if (mine is not null && (under is null || under.Owner == _faction))
+        {
+            frame.Ui.Confirm("Give a base", $"You offered a base to {FactionName(frame, mine.To)} ({Handover.Contents(mine.Digs, mine.Buildings)}). They have not answered yet.",
+                () => _c.Enqueue(new AnswerBase(mine.Id, BaseAnswer.Withdraw) { Tick = 0 }), yes: "Withdraw", cancel: "Close");
+            return;
+        }
+        bool asAdmin = under!.Owner != _faction;
+        int[] clans = [.. (snapshot.Extra<BaseOffers>()?.Clans ?? []).Where(f => f != under.Owner && (asAdmin || snapshot.Players.Any(p => p.Faction == f && !p.Away)))];
+        if (clans.Length == 0) frame.Notify("There is no other clan here to give it to", error: true);
+        else Choose(frame.Ui, under, clans, 0, asAdmin);
+    }
+
+    void Choose(Meitou.Game.PlayerInterface ui, DigView dig, int[] clans, int i, bool asAdmin)
+    {
+        int to = clans[i];
+        string name = ui.ShownFactionName(to) ?? "another faction", owner = ui.ShownFactionName(dig.Owner) ?? "another faction";
+        string text = dig.Owner < 0 ? $"This base belongs to nobody. Give it to {name}? All joined digs go along."
+            : asAdmin ? $"Take this base from {owner} and give it to {name}? All joined digs go along, with what {owner} built inside."
+            : $"Offer this base to {name}? All joined digs go along, with what your faction built inside.";
+        (string, Action)? next = clans.Length < 2 ? null : ("Next clan", () => Choose(ui, dig, clans, (i + 1) % clans.Length, asAdmin));
+        ui.Confirm("Give a base", text, () => _c.Enqueue(new GiveBase(dig.Id, to, asAdmin) { Tick = 0 }), yes: asAdmin ? "Give" : "Offer", middle: next, cancel: "Cancel", large: true);
+    }
+
+    void AnswerOffer(ModFrame frame)
+    {
+        if (OfferTo(frame.Snapshot) is not { } offer) return;
+        void Send(BaseAnswer answer) => _c.Enqueue(new AnswerBase(offer.Id, answer) { Tick = 0 });
+        frame.Ui.Confirm("A base for you", $"{FactionName(frame, offer.From)} offers you a base: {Handover.Contents(offer.Digs, offer.Buildings)}.",
+            () => Send(BaseAnswer.Accept), yes: "Accept", middle: ("Decline", () => Send(BaseAnswer.Decline)), cancel: "Later");
+    }
+
+    #endregion
+
     static string PeopleCount(int n) => n == 1 ? "1 person" : $"{n} people";
 
     /// Where to draw from: a piece linked to an open space starts at the wall, so nothing hangs in the air in there.
@@ -411,6 +474,7 @@ public sealed class Excavation : IMod, IModDataPhase
         DigMode.Breaching = _options?.Breaching == true;
         if (!DigMode.Breaching && DigMode.Tool == Tool.Reinforce) DigMode.Tool = Tool.Enter;
         DigMode.Hosting = snapshot.Viewer is { SeatId: 0, Faction: >= 0 };
+        DigMode.Offer = OfferTo(snapshot) is { } offer ? $"{FactionName(frame, offer.From)} offers you a base: {Handover.Contents(offer.Digs, offer.Buildings)}" : null;
         _enemies.Clear();
         foreach (var t in snapshot.Treaties)
             if (t.Treaty == FactionTreaty.War && (t.First == _faction || t.Second == _faction)) _enemies.Add(t.First == _faction ? t.Second : t.First);
