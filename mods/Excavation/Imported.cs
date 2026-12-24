@@ -1,4 +1,5 @@
 using Meitou.Data.Save;
+using Meitou.Data.World;
 using Meitou.Modding;
 using Meitou.Simulation;
 
@@ -28,6 +29,9 @@ static class Imported
 
 public sealed partial class DigWork : IWorldReady
 {
+    /// The terrain an imported world was loaded with, until its first tick.
+    TerrainPatches? _uncut;
+
     public void Ready(World world, bool fromSave)
     {
         if (_readDigs || Imported.Open(world, mod, "digs") is not { } data) return; // the game brought them itself, or there are none
@@ -46,6 +50,11 @@ public sealed partial class DigWork : IWorldReady
         foreach (var c in Caves) QueueCut(world, c.Trench(terrain.ReadSamples), c.Id);
         foreach (var dig in _digs)
             if (dig.Started && (dig.Building is null || dig.HasSoil)) QueueCut(world, dig.Terrain(), dig.Id);
+        // Right away: the rock is drawn from the ground of the first tick. The people loaded on top of the caves only go down in that tick.
+        _uncut = world.Terrain.Patches;
+        world.Terrain.Take(_cuts);
+        PublishFloors(world);
+        _cuts.Clear();
         _checkTerrain = false;
     }
 }

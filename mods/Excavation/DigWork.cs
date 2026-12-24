@@ -70,6 +70,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
         TownLife.CheckVendors(world, Caves, mod);
+        if (_uncut is { } before)
+        {
+            Land(world, before);
+            _uncut = null;
+        }
         if (_cuts.Count > 0)
         {
             ApplyTerrain(world, _cuts);
@@ -201,6 +206,12 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         var before = world.Terrain.Patches;
         world.Terrain.Take(changes);
         PublishFloors(world);
+        Land(world, before);
+    }
+
+    /// Whoever stood on the ground as it was goes down with it.
+    void Land(World world, TerrainPatches before)
+    {
         // A standing character on the new slab keeps the same height when the ground under it drops.
         var kept = new List<(int Slot, Vector3 At)>();
         if (_floors.Count > 0)
