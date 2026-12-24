@@ -108,6 +108,7 @@ static class CaveView
         Halls.Install(c);
         Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorMasks", postfix: new(typeof(CaveView), nameof(CutHoles)));
         Hooks.Patch(c, typeof(InteriorMaskRenderer), "HoldsEye", prefix: new(typeof(CaveView), nameof(EyeInside)));
+        Overlaps.Install(c);
         Hooks.Patch(c, typeof(MaterialResolver), "Candidates", postfix: new(typeof(CaveView), nameof(ApplyTexture)));
         // Indoor light from the game itself, with no lamps beyond those the characters carry.
         Hooks.Patch(c, typeof(WorldObjectRenderer), "IndoorFurniture", postfix: new(typeof(CaveView), nameof(RockInside)));
@@ -165,6 +166,8 @@ static class CaveView
             if (Vector3.Distance(hole.Node.Translation, eye) < range + 1000) into.Add(behind.Inside(eye) > 0 ? insideMask : hole);
         into.AddRange(Fused.Near(eye, range));
     }
+
+    internal static bool IsCave(InteriorVolume volume) => Array.Exists(_holes, h => ReferenceEquals(h.Hole, volume) || ReferenceEquals(h.InsideMask, volume));
 
     /// The game decides whether the eye is inside by the convex outline; here the cavity decides.
     static bool EyeInside(InteriorVolume volume, Vector3 eye, ref bool __result)
