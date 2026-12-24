@@ -357,14 +357,15 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         Forget(world, site);
     }
 
+    /// Read by name: Meitou 0.47 made these dictionaries concurrent, and code compiled for one type does not find the field of the other.
+    static readonly System.Reflection.FieldInfo?[] RockFields = [.. new[] { "_naturalSites", "_restoredRocks", "_naturalBounds", "_naturalYields" }
+        .Select(name => AccessTools.Field(typeof(ProductionSystem), name))];
+
     /// The game remembers a rock for good: it has to be told that this one left, and drops its machine and orders by itself.
     static void Forget(World world, string site)
     {
         if (world.SystemOf<ProductionSystem>() is not { } production) return;
-        production._naturalSites.Remove(site);
-        production._restoredRocks.Remove(site);
-        production._naturalBounds.Remove(site);
-        production._naturalYields.Remove(site);
+        foreach (var known in RockFields) (known?.GetValue(production) as System.Collections.IDictionary)?.Remove(site);
         production.SiteSourcesChanged();
     }
 

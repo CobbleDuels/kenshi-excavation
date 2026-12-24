@@ -545,8 +545,9 @@ static class TownLife
                     {
                         if (!CanWalk(m.Cold)) continue;
                         // The assault has a town as its objective. The squad keeps its normal faction towards everyone else.
+                        // Visitors have no victims, and raiders may have none in sight: MinBy throws on an empty sequence of tuples.
                         var victim = victims.Where(v => Vector3.DistanceSquared(v.At, m.At) < 210 * 210
-                            && world.Walkability.LineOfSight(m.At, v.At)).MinBy(v => Vector3.DistanceSquared(v.At, m.At));
+                            && world.Walkability.LineOfSight(m.At, v.At)).OrderBy(v => Vector3.DistanceSquared(v.At, m.At)).FirstOrDefault();
                         if (victim.Cold is not null && world.GiveOrder(m.Id, TaskType.FocusedMeleeAttack, victim.Id).CanRun) continue;
                         if (target is { } goal && (m.Cold.Running?.Row != TaskType.MoveCusOrdered || leaving && goal != m.Cold.OrderQueue.Front?.Point)
                             && Vector3.DistanceSquared(goal, m.At) > 18 * 18)
