@@ -41,6 +41,9 @@ public sealed class DigSettings
     [Setting("Days between guides to towns", Hint = "How often somebody born in an underground town offers to lead you there. 0: never.", Min = 0, Max = 30, Step = 0.05)]
     public float Guides { get; set; } = 5;
 
+    [Setting("Rock closes around buildings", Hint = "A building placed on a slope too steep for it is set into the rock, which changes the land around it. Off: it cannot be placed there. Buildings already set into the rock stay as they are.")]
+    public bool Slopes { get; set; } = true;
+
     [Setting("Breaching", Hint = "Allow tunnels into an enemy clan at war while its players are online.")]
     public bool Breaching { get; set; } = true;
 }
@@ -472,6 +475,7 @@ public sealed class Excavation : IMod, IModDataPhase
         CaveView.Follow(snapshot, layout.Digs, layout.Caves);
         _floors.Frame(frame, layout);
         DigMode.Breaching = _options?.Breaching == true;
+        Fused.Allowed = _options?.Slopes != false;
         if (!DigMode.Breaching && DigMode.Tool == Tool.Reinforce) DigMode.Tool = Tool.Enter;
         DigMode.Hosting = snapshot.Viewer is { SeatId: 0, Faction: >= 0 };
         DigMode.Offer = OfferTo(snapshot) is { } offer ? $"{FactionName(frame, offer.From)} offers you a base: {Handover.Contents(offer.Digs, offer.Buildings)}" : null;

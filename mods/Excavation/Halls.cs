@@ -438,6 +438,21 @@ static class Halls
     /// The doors of a building, seen from its own origin.
     internal static IEnumerable<Meitou.Simulation.Locks.DoorSpot> Doors(string record) =>
         Enumerable.Range(0, _c.Data.Find(record)?.GetReferences("doors").Count ?? 0).Select(i => _doors!.Value.Spot(record, i)).OfType<Meitou.Simulation.Locks.DoorSpot>();
+    /// The corners of what the game measures against the ground, seen from the building's origin: floors, which stay over it, and foundations, which stay in it.
+    internal static (bool Above, Vector3[] Corners)[] Feet(BuildingBuildData b, Vector3 at)
+    {
+        if (_c.Data.Find(b.Id) is not { } record) return [];
+        var feet = new List<(bool, Vector3[])>();
+        foreach (var part in WorldObjectLayout.Building(_c.Data, record, "excavation:" + b.Id, Vector3.Zero, Quaternion.Identity, new BuildingState { SeedPosition = at }))
+            if (part.Source.GetBool("affects footprint") && _footprints!.Value.PartBounds(part.MeshPath) is var (min, max))
+            {
+                float y = part.Source.GetFloat("footprint vertical") * b.Scale;
+                var node = part.Transform.Translation;
+                Vector3 Corner(float x, float z) => new Vector3(x * b.Scale, y, z * b.Scale) + node;
+                feet.Add((part.Source.GetBool("above ground"), [Corner(min.X, min.Z), Corner(max.X, min.Z), Corner(max.X, max.Z), Corner(min.X, max.Z)]));
+            }
+        return [.. feet];
+    }
     internal static float Mountain(float x, float z) => _c.Terrain.BaseHeightAt(x, z);
 
     #region While placing
@@ -496,6 +511,7 @@ static class Halls
     static void BeforeTilt(BuildMode __instance, BuildingBuildData __1, Vector3? __3, Vector2 __4)
     {
         bool open = Opening is not null || Fused.Opening is not null;
+        Footing.Tilt = __instance._ghostTilt;
         Ask(__1, new(__4.X, 0, __4.Y), __instance._ghostYaw, __3 is not null);
         if (!open && (Opening is not null || Fused.Opening is not null)) __instance._ghostLift = 0; // what it climbed over the rock on the way here
     }

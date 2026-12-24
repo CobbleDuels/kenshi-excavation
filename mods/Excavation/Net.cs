@@ -193,7 +193,7 @@ static class Net
 
     internal static readonly ISnapshotExtraCodec<DigOptions> OptionsCodec = new Extra<DigOptions>((w, value) =>
     {
-        w.Write(value.Speed); w.Write(value.Hunger); w.Write(value.Wear); w.Write(value.Retake); w.Write(value.Sound); w.Write(value.Stone); w.Write(value.Breaching);
+        w.Write(value.Speed); w.Write(value.Hunger); w.Write(value.Wear); w.Write(value.Retake); w.Write(value.Sound); w.Write(value.Stone); w.Write(value.Breaching); w.Write(value.Slopes);
         w.Write((ushort)value.Survey.Length);
         foreach (var cave in value.Survey)
         {
@@ -204,7 +204,7 @@ static class Net
     }, r =>
     {
         float speed = r.ReadSingle(), hunger = r.ReadSingle(), wear = r.ReadSingle(), retake = r.ReadSingle(), sound = r.ReadSingle(), stone = r.ReadSingle();
-        bool breaching = r.ReadBoolean();
+        bool breaching = r.ReadBoolean(), slopes = r.ReadBoolean();
         var survey = new CaveKnowledge[Count(r, MaxCaves)];
         for (int i = 0; i < survey.Length; i++)
         {
@@ -215,7 +215,7 @@ static class Net
             for (int n = Count(r, MaxFactions); n > 0; n--) known.Add(r.ReadInt32(), r.ReadString());
             survey[i] = new(id, owner, gated, known);
         }
-        return new(speed, hunger, wear, retake, sound, stone, breaching, survey);
+        return new(speed, hunger, wear, retake, sound, stone, breaching, slopes, survey);
     });
 
     internal static readonly ISnapshotExtraCodec<WallMarks> WallMarksCodec = new Extra<WallMarks>((w, value) =>

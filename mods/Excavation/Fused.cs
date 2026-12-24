@@ -64,6 +64,9 @@ sealed class Fused
     internal bool InPlan(float x, float z, float margin = 0) => Depth(x, z) > -margin;
     internal bool Holds(Vector3 p) => p.Y > Floor - 2 && p.Y < Top && InPlan(p.X, p.Z, -Skin);
 
+    /// Whether the mountain gives way to buildings on this server; gates at a mouth always fit it.
+    internal static bool Allowed = true;
+
     /// The buildings that may be set into the rock: houses, and gates.
     static BuildingFootprint? SizeOf(BuildingBuildData b, string record) => b.IsWallGate ? Halls.Measure(record) : Halls.SizeOf(record);
 
@@ -349,7 +352,7 @@ sealed class Fused
         return outer == 0 ? yaw : outer > 0 ? -MathF.Atan2(-forward.Y, -forward.X) : -MathF.Atan2(forward.Y, forward.X);
     }
 
-    static (string Building, Vector2 At, float Yaw)? _asked;
+    static (string Building, Vector2 At, float Yaw, float Tilt, bool Allowed)? _asked;
     static long _askedAt, _until;
     static (Fused? Fits, string? Reason) _answer;
 
@@ -359,17 +362,18 @@ sealed class Fused
     internal static string? Ask(BuildingBuildData building, Vector2 at, float yaw)
     {
         long now = Environment.TickCount64;
-        if (_asked != (building.Id, at, yaw) || now - _askedAt > 1000)
+        if (_asked != (building.Id, at, yaw, Footing.Tilt, Allowed) || now - _askedAt > 1000)
         {
-            (_asked, _askedAt) = ((building.Id, at, yaw), now);
-            _answer = SizeOf(building, building.Id) is { } size ? Look(building.Id, size, at, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), building.IsWallGate) : default;
+            (_asked, _askedAt) = ((building.Id, at, yaw, Footing.Tilt, Allowed), now);
+            _answer = SizeOf(building, building.Id) is { } size ? Look(building, size, at, yaw) : default;
         }
         _until = now + 400;
         return _answer.Reason;
     }
 
-    static (Fused?, string?) Look(string record, BuildingFootprint size, Vector2 at, Quaternion rotation, bool gate)
+    static (Fused?, string?) Look(BuildingBuildData building, BuildingFootprint size, Vector2 at, float yaw)
     {
+        var (record, gate, rotation) = (building.Id, building.IsWallGate, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw));
         // At a mouth it stands on the floor that was dug, and its foundations reach the ground outside.
         float? dug = null;
         float low = float.MaxValue;
@@ -383,6 +387,8 @@ sealed class Fused
                 deepest = MathF.Min(deepest, CaveView.Walked(point.X + inward.X * d, point.Y + inward.Y * d));
             return floor - deepest > -size.YMin + 8 ? (null, Drops) : Find("", size, at, floor, rotation, CaveView.Walked, Halls.Mountain, mouth: true);
         }
+        // Where the game takes it as it is, the land stays as it is.
+        if (!Allowed || gate || Footing.Snaps(building) || !Footing.Refuses(building, at, yaw, size.Bounds, CaveView.Walked)) return default;
         foreach (var p in Points(hull, 0))
         {
             low = MathF.Min(low, CaveView.Walked(p.X, p.Y));
@@ -1127,6 +1133,7 @@ public sealed partial class DigWork
     {
         var mouth = Halls.BuildData(b.Record) is { IsWallGate: true } && Halls.Measure(b.Record) is { } frame ? MouthOf(frame.Place(b.Position, b.Rotation)) : null;
         if (mouth is Cave { IsTown: true }) return false;
+        if (mouth is null && !GivesWay(world, b)) return false;
         if (world.Terrain.Patches.Count >= WorldTerrain.MaxPatches || Fused.For(world, b, mouth, terrain.ReadSamples, terrain.BaseHeightAt) is not { } cut) return false;
         QueueCut(world, cut, cut.Id);
         Vector2[][] others = [.. world.Buildings.All.Where(o => o != b && !o.Stowed && o.Carried is null && Vector3.Distance(o.Position, b.Position) < 900)
@@ -1141,6 +1148,17 @@ public sealed partial class DigWork
         }
         Notice(world, b.Owner, $"The rock closed around {b.Name}");
         return true;
+    }
+
+    readonly HashSet<string> _old = []; // the buildings that were there before this world was loaded
+
+    /// Only for a new building, and only where the game would have refused it: any other was placed on the land as it is.
+    bool GivesWay(World world, Meitou.Simulation.Construction.BuildSite b)
+    {
+        // One not begun yet may have been saved in the moment between its placing and its cut.
+        if (!settings.Slopes || _old.Contains(b.Id) && (b.Complete || b.Progress > 0)) return false;
+        return Halls.BuildData(b.Record) is { IsWallGate: false } data && !Footing.Snaps(data) && Halls.SizeOf(b.Record) is { } size
+            && Footing.Buried(data, b.Position, b.Rotation, size.Bounds, world.Walkability.TerrainHeight);
     }
 
     readonly List<(string Id, string Building, Vector2 Front, long Until)> _landed = []; // the land being changed around buildings
