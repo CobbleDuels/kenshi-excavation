@@ -96,6 +96,7 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
     {
         if (world.Characters.Cold(slot) is not { IsPlayer: false, SquadId: >= 0 } cold || cold.Fighter?.IsAnimal == true || world.Squads.Find(cold.SquadId) is not { } squad
             || world.SystemOf<PopulationSystem>() is not { Data: var data }) return false;
+        if (world.SystemOf<TownGuides>()?.Leads(world, squad.Id) == true) return false;
         if (squad.HomeBuilding is { IsBar: true }) return true;
         if (!_travelers.TryGetValue(squad.TemplateId, out bool travels))
         {
@@ -260,6 +261,7 @@ sealed class RumourUi : IUiExtension
     {
         if (!talk.Conversation.PlayerStarted || talk.Npc is null || talk.Player is not { } player) yield break;
         var npc = talk.Conversation.Npc;
+        if (talk.Snapshot.Extra<GuideOffers>()?.Offers.Any(o => o.Npc == npc) == true) yield break; // a guide has replies of his own
         yield return new("Heard of any towns under the ground?", () =>
         {
             talk.Enqueue(new AskRumour(npc, player.Id) { Tick = talk.Tick });

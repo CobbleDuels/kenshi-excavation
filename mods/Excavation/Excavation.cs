@@ -41,6 +41,9 @@ public sealed class DigSettings
     [Setting("Days between guides to towns", Hint = "How often somebody born in an underground town offers to lead you there. 0: never.", Min = 0, Max = 30, Step = 0.05)]
     public float Guides { get; set; } = 5;
 
+    [Setting("Guides who lie (%)", Hint = "How many of the guides never saw a town and lead you into a trap in a cave nearby. You can call them out on the way, but some honest ones talk like scoundrels too: ask what they know. 0: all are honest.", Min = 0, Max = 100, Step = 5)]
+    public float Liars { get; set; } = 25;
+
     [Setting("Rock closes around buildings", Hint = "A building placed on a slope too steep for it is set into the rock, which changes the land around it. Off: it cannot be placed there. Buildings already set into the rock stay as they are.")]
     public bool Slopes { get; set; } = true;
 

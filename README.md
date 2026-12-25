@@ -33,7 +33,7 @@
 - **Put whole buildings underground.** Place one inside a dig or a cave and the rock opens a hall deep enough for it.
 - **Let the mountain hold your walls.** A building on a slope too steep for it is set into the rock, and gates across a cave mouth get the rock closed around them. Servers can turn off the slopes.
 - **Fight for ore.** Some caves end in a rich vein of iron or copper, and digging can uncover one in your own walls. Whoever sees it and gets away brings their faction back for it.
-- **Find underground towns.** Whole houses, shops, residents and guards at the end of a winding cave. They are hidden across the map from the start: hear rumours, pay a former resident to guide you, or stumble on one.
+- **Find underground towns.** Whole houses, shops, residents and guards at the end of a winding cave. They are hidden across the map from the start: hear rumours, pay a former resident to guide you, or stumble on one. A guide talks on the way, so listen: some lie and lead you into a trap, and some scoundrels keep their word.
 - **Meet people down there.** Prisoners, a lost explorer and caravans hiding from storms.
 - **Live under the mountain.** It is safe from acid rain and dust storms, and dark without lamps. Farms need water there.
 - **Play together.** Each faction owns its digs, and allies can join theirs. A clan can give a whole base to another, buildings included.

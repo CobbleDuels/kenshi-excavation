@@ -19,7 +19,7 @@ static class Residents
     internal const string AttackAll = "47957-rebirth.mod";
     internal const string AttackEnemies = "96361-rebirth.mod";
     const string RobotSpiders = "62778-rebirth.mod", Guards = "55647-rebirth.mod", AncientMachines = "42085-rebirth.mod", Savages = "3943-gamedata.base";
-    const string DustBandits = "1302-gamedata.base", DustFaction = "200-gamedata.base";
+    internal const string DustBandits = "1302-gamedata.base", DustFaction = "200-gamedata.base";
     internal const string TownFaction = "1233-gamedata.base", TownGuards = "98561-rebirth.mod", TownFolk = "1125-gamedata.base";
     internal const string TownShop = "50357-rebirth.mod", TownRecruits = "50563-Dialogue.mod", TownIdle = "3011-gamedata.base";
     internal const string Counter = "3469-otto.mod";

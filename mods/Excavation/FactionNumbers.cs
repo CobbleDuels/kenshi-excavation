@@ -34,7 +34,7 @@ sealed class FactionNumbers(string mod) : IModSaveData, IWorldReady
         int Now(int faction) => (uint)faction < (uint)moved.Length ? moved[faction] : faction;
         world.SystemOf<DigWork>()?.Renumber(world, Now);
         world.SystemOf<Rumours>()?.Renumber(Now);
-        world.SystemOf<TownGuides>()?.Renumber(Now);
+        world.SystemOf<TownGuides>()?.Renumber(world, Now);
         world.SystemOf<Thieves>()?.Renumber(Now);
         Console.WriteLine($"mod       {mod}: the factions are numbered differently since the save; the owners of the digs were matched by id");
     }
