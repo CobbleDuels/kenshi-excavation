@@ -105,7 +105,7 @@ sealed partial class TownGuides
             return;
         }
         Walk(world, body, Door(world, cave));
-        if (world.GameHours >= guide.Speak && Vector3.Distance(near.At, body.At) < Together
+        if (world.GameHours >= guide.Speak && Vector3.Distance(near.At, body.At) < Apart
             && Rumours.Say(world, body.Id, near.Id, Urging[guide.Step % Urging.Length]))
         {
             guide.Step++;
