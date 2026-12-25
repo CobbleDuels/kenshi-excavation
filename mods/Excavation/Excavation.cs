@@ -73,6 +73,7 @@ public sealed class Excavation : IMod, IModDataPhase
     DigLayouts? _residentLayout;
     string? _pointed;
     string? _filling; // the finished dig X was pressed on once
+    bool _warned; // of what this version of the game lacks
     readonly HashSet<int> _enemies = []; // factions at war with the player's
 
     public void EditData(ModDataContext data)
@@ -469,6 +470,11 @@ public sealed class Excavation : IMod, IModDataPhase
             _target = null;
             Hologram.Figures = [];
             return;
+        }
+        if (!_warned)
+        {
+            _warned = true;
+            if (Hooks.Warning(Hooks.Off.Count, typeof(World).Assembly.GetName().Version?.ToString(3) ?? "") is { } warning) frame.Notify(warning, error: true);
         }
         if (_world != frame.WorldNumber || _faction != snapshot.Viewer.Faction)
         {

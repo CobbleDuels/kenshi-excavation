@@ -64,7 +64,7 @@ public static class DigMode
             if (ui.Button("dig", r, $"Dig [{KeyName}]", Active, tooltip: ButtonTooltip)) Toggle();
         });
         c.AddUi(new ClassicPanel(c)); // the button above and the panel below only show in the Meitou interface
-        if (Canvas is null) c.Log("Disabled Dig panel: HUD canvas field unavailable.");
+        if (Canvas is null) Hooks.Disable(c, "Dig panel", "HUD canvas field unavailable.");
         else
         {
             c.MeitouUi.AddHudDock(Panel, new MeitouDockOptions("Digging", Width, Height, HudAnchor.BottomCenter, 0, -172), Draw);

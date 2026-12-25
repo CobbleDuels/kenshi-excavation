@@ -101,7 +101,7 @@ static class CaveView
             || AccessTools.Field(typeof(TerrainStreamer), "_terrain")?.FieldType != typeof(TerrainRenderer)
             || AccessTools.Field(typeof(TerrainStreamer), "_map")?.FieldType != typeof(TerrainHeightmap)
             || AccessTools.Field(typeof(ModTerrain), "_host")?.FieldType != typeof(ModTerrainHost))
-            c.Log("Disabled cavity rendering: a required terrain field is unavailable.");
+            Hooks.Disable(c, "cavity rendering", "a required terrain field is unavailable.");
         else _drawCavities = Hooks.Patch(c, typeof(TerrainStreamer), "FollowPatches", prefix: new(typeof(CaveView), nameof(SwapLayer)));
         if (!_drawCavities) return;
         c.AddPlacementRule(new() { Waive = FurnishRock });
@@ -127,7 +127,7 @@ static class CaveView
         Hooks.Patch(c, typeof(WorldPicking), nameof(WorldPicking.GroundHit), prefix: new(typeof(CaveView), nameof(ClickGround)));
         Hooks.Patch(c, typeof(CameraRig), nameof(CameraRig.GroundAt), postfix: new(typeof(CaveView), nameof(CameraGround)),
             parameters: [typeof(float), typeof(float), typeof(float)]);
-        if (Host is null) c.Log("Disabled CameraSync.SendView: game host field unavailable.");
+        if (Host is null) Hooks.Disable(c, "CameraSync.SendView", "game host field unavailable.");
         else Hooks.Patch(c, typeof(CameraSync), "SendView", prefix: new(typeof(CaveView), nameof(StopAtRock)));
         Hooks.Patch(c, typeof(StrategyCamera), "ZoomBy", prefix: new(typeof(CaveView), nameof(ZoomInside)));
         Hooks.Patch(c, typeof(StrategyCamera), "Pan", prefix: new(typeof(CaveView), nameof(BeforePan)),

@@ -33,12 +33,12 @@ public static class Guide
     {
         if (Player is null)
         {
-            c.Log("Disabled digging guide: tutorial player field unavailable.");
+            Hooks.Disable(c, "digging guide", "tutorial player field unavailable.");
             return;
         }
         try { _state = Enum.TryParse(File.ReadAllText(FilePath), out State e) ? e : State.Listed; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _state = State.Waiting; }
-        if (TutorialList is null) c.Log("Disabled the digging guide's tutorial list entry: tutorial manager field unavailable.");
+        if (TutorialList is null) Hooks.Disable(c, "the digging guide's tutorial list entry", "tutorial manager field unavailable.");
         if (Hooks.Patch(c, typeof(TutorialPanel), nameof(TutorialPanel.AddTutorialPanel), postfix: new(typeof(Guide), nameof(Draw))))
             c.AddUi(new Actions());
     }
