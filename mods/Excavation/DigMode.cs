@@ -63,7 +63,7 @@ public static class DigMode
         _key = c.AddKeyAction("dig-mode", "Digging mode on / off", _ => Toggle(), Key.G);
         c.MeitouUi.AddUtilityPill("dig", 0, (_, ui, r) =>
         {
-            if (ui.Button("dig", r, $"Dig [{KeyName}]", Active, tooltip: ButtonTooltip)) Toggle();
+            if (ui.Button("dig", r, Words.Of($"Dig [{KeyName}]"), Active, tooltip: Words.Of(ButtonTooltip))) Toggle();
         });
         c.AddUi(new ClassicPanel(c)); // the button above and the panel below only show in the Meitou interface
         if (Canvas is null) Hooks.Disable(c, "Dig panel", "HUD canvas field unavailable.");
@@ -260,54 +260,57 @@ public static class DigMode
         float s = ui.Scale;
         UiRect R(float x, float y, float w, float h) => new(b.X + x * s, b.Y + y * s, w * s, h * s);
 
+        bool Button(string id, UiRect r, string label, bool selected = false, bool disabled = false, string? tooltip = null) =>
+            ui.Button(id, r, Words.Of(label), selected, disabled: disabled, tooltip: tooltip is null ? null : Words.Of(tooltip));
+
         for (int i = 0; i < WayCount; i++)
-            if (ui.Button("way" + i, R(12 + i * WayStep, 10, WayStep - 6, 24), Ways[i].Name, (int)Tool == i, tooltip: Ways[i].Tooltip)) Tool = (Tool)i;
+            if (Button("way" + i, R(12 + i * WayStep, 10, WayStep - 6, 24), Ways[i].Name, (int)Tool == i, tooltip: Ways[i].Tooltip)) Tool = (Tool)i;
         foreach (var c in Commands)
-            if (ui.Button(c.Id, R(c.X, 10, c.Width, 24), c.Label, disabled: !c.Enabled, tooltip: c.Tooltip)) c.Press();
+            if (Button(c.Id, R(c.X, 10, c.Width, 24), c.Label, disabled: !c.Enabled, tooltip: c.Tooltip)) c.Press();
 
         bool shapeless = Shapeless;
         for (int i = 0; i < Shape.All.Length; i++)
         {
             var r = R(12 + i * 96, 40, 90, 66);
             bool chosen = i == Index && !shapeless;
-            if (ui.Button("shape" + i, r, "", chosen, tooltip: ShapeTooltip(i))) Choose(i);
+            if (Button("shape" + i, r, "", chosen, tooltip: ShapeTooltip(i))) Choose(i);
             foreach (var strip in Icon(Shape.All[i], new(r.X, r.Y + 4 * s, r.Width, 42 * s)))
                 canvas.Renderer.Rect(strip, chosen ? new(0.45f, 0.75f, 1, 1) : colors.PaperLight with { W = shapeless ? 0.35f : 0.8f });
-            canvas.DrawCenteredText(Shape.All[i].Name, new(r.X, r.Y + 47 * s, r.Width, 16 * s), 10.5f * s, chosen ? colors.PaperLight : colors.Main);
+            canvas.DrawCenteredText(Words.Of(Shape.All[i].Name), new(r.X, r.Y + 47 * s, r.Width, 16 * s), 10.5f * s, chosen ? colors.PaperLight : colors.Main);
             canvas.Renderer.DrawText((i + 1).ToString(), r.X + 6 * s, r.Y + 4 * s, 10.5f * s, colors.Main with { W = 0.8f });
         }
 
-        if (ui.Button("smaller", R(498, 40, 30, 20), "-", disabled: !CanShrink, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-ScaleStep);
-        canvas.DrawCenteredText($"Size {Scale * 100:0}%", R(528, 40, 90, 20), 12 * s, colors.PaperLight);
-        if (ui.Button("bigger", R(618, 40, 30, 20), "+", disabled: !CanGrow, tooltip: "Bigger [=] or [Shift + wheel]")) Resize(ScaleStep);
-        if (ui.Button("lower", R(498, 63, 30, 20), "-", disabled: !CanRaise || Roof == 0, tooltip: LowerTooltip)) Raise(-1);
-        canvas.DrawCenteredText(RoofText, R(528, 63, 90, 20), 12 * s, CanRaise ? colors.PaperLight : colors.Main);
-        if (ui.Button("higher", R(618, 63, 30, 20), "+", disabled: !CanRaise || Roof == Shape.Roofs.Length - 1, tooltip: RaiseTooltip)) Raise(1);
-        if (ui.Button("level-below", R(498, 86, 30, 20), "-", disabled: !CanChangeLevel || Level == -1, tooltip: BelowTooltip)) ChangeLevel(-1);
-        canvas.DrawCenteredText(LevelText, R(528, 86, 90, 20), 12 * s, CanChangeLevel ? colors.PaperLight : colors.Main);
-        if (ui.Button("level-above", R(618, 86, 30, 20), "+", disabled: !CanChangeLevel || Level == 1, tooltip: AboveTooltip)) ChangeLevel(1);
+        if (Button("smaller", R(498, 40, 30, 20), "-", disabled: !CanShrink, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-ScaleStep);
+        canvas.DrawCenteredText(Words.Of($"Size {Scale * 100:0}%"), R(528, 40, 90, 20), 12 * s, colors.PaperLight);
+        if (Button("bigger", R(618, 40, 30, 20), "+", disabled: !CanGrow, tooltip: "Bigger [=] or [Shift + wheel]")) Resize(ScaleStep);
+        if (Button("lower", R(498, 63, 30, 20), "-", disabled: !CanRaise || Roof == 0, tooltip: LowerTooltip)) Raise(-1);
+        canvas.DrawCenteredText(Words.Of(RoofText), R(528, 63, 90, 20), 12 * s, CanRaise ? colors.PaperLight : colors.Main);
+        if (Button("higher", R(618, 63, 30, 20), "+", disabled: !CanRaise || Roof == Shape.Roofs.Length - 1, tooltip: RaiseTooltip)) Raise(1);
+        if (Button("level-below", R(498, 86, 30, 20), "-", disabled: !CanChangeLevel || Level == -1, tooltip: BelowTooltip)) ChangeLevel(-1);
+        canvas.DrawCenteredText(Words.Of(LevelText), R(528, 86, 90, 20), 12 * s, CanChangeLevel ? colors.PaperLight : colors.Main);
+        if (Button("level-above", R(618, 86, 30, 20), "+", disabled: !CanChangeLevel || Level == 1, tooltip: AboveTooltip)) ChangeLevel(1);
 
-        string text = canvas.Renderer.FitText(Aim.Text, 636 * s, 12 * s);
+        string text = canvas.Renderer.FitText(Words.Of(Aim.Text), 636 * s, 12 * s);
         ui.Text(text, b.X + 12 * s, b.Y + 112 * s, 12, Aim.Error ? colors.BadBright : colors.PaperLight);
         if (OffersCleanup)
         {
-            ui.Text(CleanupText, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
-            if (ui.Button("cleanup", R(CleanupLeft, 130, 648 - CleanupLeft, 22), CleanupLabel, _confirmCleanup)) PressCleanup();
+            ui.Text(Words.Of(CleanupText), b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+            if (Button("cleanup", R(CleanupLeft, 130, 648 - CleanupLeft, 22), CleanupLabel, _confirmCleanup)) PressCleanup();
             return;
         }
         if (Offer is { } offer)
         {
-            ui.Text(canvas.Renderer.FitText(offer, (CleanupLeft - 20) * s, 11 * s), b.X + 12 * s, b.Y + 133 * s, 11, colors.PaperLight);
-            if (ui.Button("answer", R(CleanupLeft, 130, 648 - CleanupLeft, 22), AnswerLabel, true)) PressAnswer();
+            ui.Text(canvas.Renderer.FitText(Words.Of(offer), (CleanupLeft - 20) * s, 11 * s), b.X + 12 * s, b.Y + 133 * s, 11, colors.PaperLight);
+            if (Button("answer", R(CleanupLeft, 130, 648 - CleanupLeft, 22), AnswerLabel, true)) PressAnswer();
             return;
         }
         if (OffersDrop)
         {
-            ui.Text(canvas.Renderer.FitText(Status, (CleanupLeft - 20) * s, 11 * s), b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
-            if (ui.Button("drop", R(CleanupLeft, 130, 648 - CleanupLeft, 22), DropLabel, DropAsked, tooltip: DropTooltip)) PressDrop();
+            ui.Text(canvas.Renderer.FitText(Words.Of(Status), (CleanupLeft - 20) * s, 11 * s), b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+            if (Button("drop", R(CleanupLeft, 130, 648 - CleanupLeft, 22), DropLabel, DropAsked, tooltip: DropTooltip)) PressDrop();
             return;
         }
-        ui.Text(Status, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+        ui.Text(Words.Of(Status), b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
         if (Digs is [var dig, ..]) ui.ProgressBar("work", R(400, 136, 248, 10), dig.Progress);
     }
 

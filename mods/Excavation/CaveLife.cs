@@ -310,7 +310,7 @@ sealed class CaveMap : IUiExtension
             if (c.Kind == CaveKind.Town && known == (c.Town?.Identity?.Name ?? CaveLife.TownName))
             {
                 string name = TownPlaces.NameOf(c.Seed);
-                yield return new(c.Mouth, "SmallPlace", Green, name, name == known ? known : $"{name}\n{known}", 0, 0.8f);
+                yield return new(c.Mouth, "SmallPlace", Green, name, name == known ? known : Words.Of($"{name}\n{known}"), 0, 0.8f);
                 continue;
             }
             var (group, color, row) = survey.Owner == faction ? ("Outpost", Green, survey.Gated ? "Your base" : "Yours") : known switch
@@ -320,7 +320,7 @@ sealed class CaveMap : IUiExtension
             // The ore is known only to who has been in there.
             string ore = Array.Find(rocks, o => o.Cave == c.Id) is { } rock && rock.Seen.Contains(faction)
                 ? $"\n{(rock.Kind == OreKind.Copper ? "Copper" : "Iron")}\t{(rock.Left > 0 ? rock.Left : "Exhausted")}" : "";
-            yield return new(c.Mouth, group, color, "Cave", $"Cave\nLast seen\t{row}{ore}", 0, 0.8f);
+            yield return new(c.Mouth, group, color, Words.Of("Cave"), Words.Of($"Cave\nLast seen\t{row}{ore}"), 0, 0.8f);
         }
     }
 }

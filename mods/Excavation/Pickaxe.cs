@@ -49,8 +49,8 @@ public static class Pickaxe
     {
         int i = t.Record == Item ? lines.FindLastIndex(l => l.Key == "-Charges") : -1;
         if (i < 0) return;
-        lines[i] = lines[i] with { Key = "-Durability", Value = $"{MathF.Ceiling(100 * t.Charges / t.MaxCharges):0}%" };
-        if (t.Charges < t.MaxCharges) lines.Insert(i + 1, lines[i] with { Key = "-Repair", Value = "Right-click, uses Iron Plates" });
+        lines[i] = lines[i] with { Key = Words.Of("-Durability"), Value = $"{MathF.Ceiling(100 * t.Charges / t.MaxCharges):0}%" };
+        if (t.Charges < t.MaxCharges) lines.Insert(i + 1, lines[i] with { Key = Words.Of("-Repair"), Value = Words.Of("Right-click, uses Iron Plates") });
     }
 
     /// The most worn one the person carries, to finish one before starting another.

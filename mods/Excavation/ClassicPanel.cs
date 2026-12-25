@@ -54,7 +54,7 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
         _presses[id] = press;
         var button = new UiNode(id, UiNodeKind.Button)
         {
-            Placement = at, Style = _button, Text = text, Action = _press, Argument = id, Tooltip = tooltip, Enabled = enabled,
+            Placement = at, Style = _button, Text = Words.Of(text), Action = _press, Argument = id, Tooltip = Words.Of(tooltip), Enabled = enabled,
             TextColour = chosen ? Lit : null, Opacity = enabled ? 1 : 0.5f,
         };
         // The skin's own lit state is out of reach of a mod: a line at the foot marks what is on.
@@ -80,7 +80,7 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
         };
         void Add(UiNode node) => panel.Children.Add(node);
         UiNode Text(string id, UiPlacement at, string text, string style, Vector4? color = null) =>
-            new(id, UiNodeKind.Label) { Placement = at, Text = text, Style = style, TextColour = color };
+            new(id, UiNodeKind.Label) { Placement = at, Text = Words.Of(text), Style = style, TextColour = color };
 
         for (int i = 0; i < DigMode.WayCount; i++)
         {

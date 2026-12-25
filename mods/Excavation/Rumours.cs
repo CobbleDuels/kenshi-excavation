@@ -261,7 +261,7 @@ sealed class RumourUi : IUiExtension
     {
         foreach (var rumour in snapshot.Extra<RumourMap>()?.Rumours ?? [])
             if (rumour.Faction == snapshot.Viewer.Faction)
-                yield return new(rumour.At, "SmallPlace", Pale, $"{rumour.Name}?", $"Rumour\n{rumour.Name}\nSomewhere within 300 m of here", 0, 1.3f);
+                yield return new(rumour.At, "SmallPlace", Pale, $"{rumour.Name}?", Words.Of($"Rumour\n{rumour.Name}\nSomewhere within 300 m of here"), 0, 1.3f);
     }
 
     static IEnumerable<UiDialogueReply> Replies(UiDialogueContext talk)

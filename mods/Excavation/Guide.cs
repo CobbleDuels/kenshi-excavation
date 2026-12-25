@@ -112,7 +112,7 @@ public static class Guide
         {
             float tallness = MathF.Round(TutorialPanel.TutorialLineHeight * player.UiScale), wide = MathF.Round(player.Width * TutorialPanel.TutorialListWidth);
             float y = player.Height * TutorialPanel.TutorialListHeight - (list.Active.Count + 1) * tallness;
-            var line = __instance.TutorialLine(new(0, Title, wide, tallness, y, player.UiScale, __instance.TutorialLineLayout, player.UiResources.Layers, Loc.Language));
+            var line = __instance.TutorialLine(new(0, Words.Of(Title), wide, tallness, y, player.UiScale, __instance.TutorialLineLayout, player.UiResources.Layers, Loc.Language));
             foreach (var control in line)
                 controls.Add(control with
                 {
@@ -134,11 +134,11 @@ public static class Guide
         bool last = _page == pages.Length - 1;
         var b = new UiBindings { TextHeight = c => player.UiTextHeight(c, player.StandardPixels) };
         b.Hidden.Add("TooltipsPanel");
-        b.Text["TutorialWindow"] = last ? "Digging keys" : Title;
-        b.Text["TutorialDescription"] = pages[_page];
+        b.Text["TutorialWindow"] = Words.Of(last ? "Digging keys" : Title);
+        b.Text["TutorialDescription"] = Words.Of(pages[_page]);
         b.Text["PagingText"] = $"{_page + 1} / {pages.Length}";
-        b.Text["NextTutorialButton"] = !last ? "CONTINUE" : _keysOnly ? "CLOSE" : "FINISH";
-        b.Text["DismissButton"] = "DISMISS";
+        b.Text["NextTutorialButton"] = Words.Of(!last ? "CONTINUE" : _keysOnly ? "CLOSE" : "FINISH");
+        b.Text["DismissButton"] = Words.Of("DISMISS");
         if (last || _keysOnly) b.Hidden.Add("DismissButton");
         if (_page == 0) b.Disabled.Add("PrevTutorialButton");
         foreach (var c in MyGuiPresentation.Arrange(layout, player.Width, player.Height, b, player.UiResources.Layers))

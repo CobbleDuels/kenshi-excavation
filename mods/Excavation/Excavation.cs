@@ -85,6 +85,7 @@ public sealed class Excavation : IMod, IModDataPhase
     public void Initialize(ModContext c)
     {
         _c = c;
+        Words.Install(c);
         c.AddSettings(_settings);
         _sound = new(c.Streams);
         _caveSound = new(c.Streams);
@@ -375,7 +376,7 @@ public sealed class Excavation : IMod, IModDataPhase
     /// The oldest offer the player can answer.
     static BaseOffer? OfferTo(WorldSnapshot snapshot) => snapshot.Extra<BaseOffers>()?.Offers.FirstOrDefault(o => o.To == snapshot.Viewer.Faction);
 
-    static string FactionName(ModFrame frame, int faction) => faction < 0 ? "nobody" : frame.Ui.ShownFactionName(faction) ?? "another faction";
+    static string FactionName(ModFrame frame, int faction) => faction < 0 ? Words.Of("nobody") : frame.Ui.ShownFactionName(faction) ?? Words.Of("another faction");
 
     /// T: the base under the cursor for another clan or, away from the own digs, the answer to an offer.
     void AskToGive(ModFrame frame, (Vector3 Origin, Vector3 Direction)? ray, Vector3? at)
@@ -411,7 +412,7 @@ public sealed class Excavation : IMod, IModDataPhase
     void Choose(Meitou.Game.PlayerInterface ui, DigView dig, int[] clans, int i, bool asAdmin)
     {
         int to = clans[i];
-        string name = ui.ShownFactionName(to) ?? "another faction", owner = ui.ShownFactionName(dig.Owner) ?? "another faction";
+        string name = ui.ShownFactionName(to) ?? Words.Of("another faction"), owner = ui.ShownFactionName(dig.Owner) ?? Words.Of("another faction");
         string text = dig.Owner < 0 ? $"This base belongs to nobody. Give it to {name}? All joined digs go along."
             : asAdmin ? $"Take this base from {owner} and give it to {name}? All joined digs go along, with what {owner} built inside."
             : $"Offer this base to {name}? All joined digs go along, with what your faction built inside.";

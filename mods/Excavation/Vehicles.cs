@@ -218,9 +218,13 @@ sealed record RockCover(TerrainPatches Ground, TerrainPatches Outside, Func<floa
             {
                 var (a, b) = (points[j * columns + i], points[j * columns + i + 1]);
                 var (c, d) = (points[(j + 1) * columns + i], points[(j + 1) * columns + i + 1]);
-                // Over the way in there is no rock, and none may hang down in front of it.
-                if (!(a.Covered || b.Covered || c.Covered || d.Covered) || a.Open || b.Open || c.Open || d.Open) continue;
-                triangles.AddRange([a.At, b.At, c.At, b.At, d.At, c.At]);
+                if (!(a.Covered || b.Covered || c.Covered || d.Covered)) continue;
+                // Over the way in the rock ends, and none may hang down in front of it: its edge goes on level, or a vehicle on top falls in there.
+                float edge = float.MaxValue;
+                foreach (var p in (ReadOnlySpan<(Vector3 At, bool Covered, bool Open)>)[a, b, c, d])
+                    if (p.Covered) edge = MathF.Min(edge, p.At.Y);
+                Vector3 Top((Vector3 At, bool Covered, bool Open) p) => p.Open ? p.At with { Y = MathF.Max(p.At.Y, edge) } : p.At;
+                triangles.AddRange([Top(a), Top(b), Top(c), Top(b), Top(d), Top(c)]);
             }
     }
 

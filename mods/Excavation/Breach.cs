@@ -645,6 +645,6 @@ sealed class BreachMap : IUiExtension
     {
         foreach (var mark in snapshot.Extra<WallMarks>()?.Marks ?? [])
             if (mark.Defender == snapshot.Viewer.Faction && !mark.Sealed)
-                yield return new(mark.Point, "Nest", new(1, 0.35f, 0.25f, 1), "Breach", mark.Sealing ? "Seal work ordered" : "Enemy tunnel", 0, 0.85f);
+                yield return new(mark.Point, "Nest", new(1, 0.35f, 0.25f, 1), Words.Of("Breach"), Words.Of(mark.Sealing ? "Seal work ordered" : "Enemy tunnel"), 0, 0.85f);
     }
 }

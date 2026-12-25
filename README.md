@@ -79,6 +79,7 @@ The in-game guide "How to dig a base" explains the rest.
 
 ## Good to know
 
+- The mod speaks English and Brazilian Portuguese, and follows the language of the game. On a server, everybody reads their own.
 - On a server, everyone needs the same version of the mod.
 - From 1.12.0 on, a save made with a newer version of the mod keeps its digs: digging stays off until you update. Versions before 1.12.0 still lose them.
 - To remove the mod from a save, open digging mode, press `?` and use **Close all caves**, then save. Your own digs stay as they are.
