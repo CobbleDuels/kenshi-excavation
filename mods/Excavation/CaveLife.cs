@@ -35,7 +35,7 @@ static class CaveLife
         if (inside || people.Exists(p => Distance(p, c.Mouth) < Discover))
         {
             Residents.LeaveLoot(world, c, data, mod);
-            if (!c.IsTown) world.SystemOf<Chests>()?.Fill(world, c, data);
+            world.SystemOf<Chests>()?.Fill(world, c, data);
         }
         void Witnesses(string line)
         {

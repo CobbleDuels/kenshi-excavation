@@ -1,7 +1,9 @@
+using System.Numerics;
 using Meitou.Data.Gameplay;
 using Meitou.Modding;
 using Meitou.Simulation;
 using Meitou.Simulation.Construction;
+using Meitou.Simulation.Crime;
 using Meitou.Simulation.Items;
 using Meitou.Simulation.Locks;
 using Meitou.Simulation.Population;
@@ -11,12 +13,14 @@ namespace Excavation;
 
 /// The chests, boxes and barrels of the camps can be opened and have something in them. The game gives an inventory only to the buildings of players, and brings back from a
 /// save only theirs: for those of the others the mod does both.
-sealed class Chests(string mod) : ITickSystem, IModSaveData, IKept, IWorldReady, IStateHashed
+sealed class Chests(string mod) : ITickSystem, IModSaveData, IKept, IWorldReady, IStateHashed, IGoodsTakenObserver
 {
     const int Format = 1;
+    const float Sight = 250; // of those in a town who look after their things
 
     readonly SortedDictionary<string, string> _saved = new(StringComparer.Ordinal); // site -> contents, until the world is ready
     readonly SortedSet<string> _filled = new(StringComparer.Ordinal); // sites that had their goods: an emptied chest stays empty
+    readonly List<GoodsTaken> _taken = []; // out of these since the last tick
     World? _world;
 
     static Machine? Open(World world, BuildSite site) =>
@@ -44,6 +48,37 @@ sealed class Chests(string mod) : ITickSystem, IModSaveData, IKept, IWorldReady,
     internal void Restock(World world, Cave cave) =>
         _filled.RemoveWhere(id => cave.Furniture.Contains(id) && world.Machines.Find(id)?.Storage is not { Items.Count: > 0 });
 
+    public void GoodsTaken(World world, in GoodsTaken take)
+    {
+        if (take is { Caught: false, Units: > 0 } && _filled.Contains(take.Site)) _taken.Add(take);
+    }
+
+    /// In a town it is theft if somebody sees it. The game itself only looks after what stands in a house somebody lives in.
+    public void SlowWorld(World world)
+    {
+        if (_taken.Count == 0) return;
+        if (!Kept.Asleep && world.SystemOf<CrimeSystem>() is { } crime && world.SystemOf<DigWork>() is { } work)
+            foreach (var take in _taken.DistinctBy(t => (t.Taker, t.Site)))
+                if (world.Buildings.Find(take.Site) is { } site && Array.Find(work.Caves, c => c.IsTown && c.Furniture.Contains(site.Id)) is { } town)
+                    Noticed(world, crime, town, site, take.Taker);
+        _taken.Clear();
+    }
+
+    void Noticed(World world, CrimeSystem crime, Cave town, BuildSite site, CharacterId taker)
+    {
+        var table = world.Characters;
+        if (!table.TryResolveNext(taker, out int thief) || table.Cold(thief) is not { } cold || cold.Faction == site.Owner) return;
+        var at = table.Next[thief].Position;
+        (CharacterId Id, float Far) witness = (CharacterId.None, Sight);
+        foreach (var group in town.Groups)
+            if (world.Platoons.FindByTag(mod, group.Tag) is { } p && world.Squads.Find(p.SquadId) is { } squad)
+                foreach (var id in squad.Members)
+                    if (table.TryResolveNext(id, out int slot) && Rumours.Talks(table, slot) && Vector3.Distance(table.Next[slot].Position, at) is var far
+                        && far < witness.Far && world.Walkability.LineOfSight(table.Next[slot].Position, at)) witness = (id, far);
+        if (witness.Id.IsNone) return;
+        crime.StealRoll(world, taker, witness.Id, CrimeSystem.StealChance(CrimeSystem.Thievery(cold), witness.Far, false, false), site.Owner, witness.Id);
+    }
+
     /// The machines of the others are not in a loaded world yet.
     public void Ready(World world, bool fromSave)
     {
@@ -65,6 +100,7 @@ sealed class Chests(string mod) : ITickSystem, IModSaveData, IKept, IWorldReady,
     {
         h.Add(_filled.Count);
         foreach (string id in _filled) h.Add(Rng.StableHash(id));
+        h.Add(_taken.Count);
     }
 
     public Kept Kept { get; } = new("chests");

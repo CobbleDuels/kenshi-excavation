@@ -31,7 +31,7 @@ static class TownLife
         [("equipment", Residents.TownShop, 1), ("supplies", Supplies, 2), ("bar", Bar, 0)];
     static readonly float[] RoadAngles = [0, -0.3f, 0.3f, -0.65f, 0.65f];
 
-    enum Role { Vendor, Recruit, Resident, Guard, Patrol }
+    enum Role { Vendor, Recruit, Resident, Guard, Patrol, Folk }
     readonly record struct Post(string Name, string Template, Role Role, int Count, Vector2 At, int Lot = -1);
     readonly record struct Eye(Vector3 At, float Range);
 
@@ -131,6 +131,8 @@ static class TownLife
                 notice(p.Faction, TownPlaces.IsPlaced(cave.Seed) ? $"Found {name}, an underground town. It is marked on the map{(TownCharacter.Hint(cave.Seed) is { Length: > 0 } hint ? "." + hint : "")}"
                     : "Found an underground town. It is marked on the map");
         }
+        if (cave.Populated && viewers.Skip(first).Any(p => cave.Holds(p.At) || FlatDistance(p.At, cave.Mouth) < 450))
+            world.SystemOf<Chests>()?.Fill(world, cave, data);
         if (!cave.Accessible) return;
         bool legacy = !cave.Chambered && cave.TownHall is null;
         if (cave.IsTown && !legacy && !cave.Populated && Halls.TownAssets is not { IsCompleted: true }) return;
@@ -295,6 +297,10 @@ static class TownLife
                         1 + identity.Scale, lot.Front + lot.Facing * 24, i);
                 }
             }
+            // Those between the houses. In a city only guards and traders have one.
+            var folk = identity.Posts.Where(p => p.Use == TownUse.Home).Select(p => p.Template).DefaultIfEmpty(Residents.TownFolk).ToArray();
+            for (int i = 0, n = identity.Size switch { TownSize.Hamlet => 2, TownSize.Town => 3, _ => 5 }; i < n; i++)
+                yield return new($"home-out-{i}", folk[i % folk.Length], Role.Folk, 2, Stroll(town, i));
             yield break;
         }
         yield return new(Gate, Residents.TownGuards, Role.Guard, TownCharacter.Guards(cave.Seed), gate);
@@ -317,6 +323,14 @@ static class TownLife
             var house = town.Lots[lot];
             yield return new($"home-{lot}", Residents.TownFolk, Role.Resident, 2, house.Front + house.Facing * 24, lot);
         }
+    }
+
+    /// Somewhere on the ways through the halls of the town.
+    static Vector2 Stroll(TownPlan town, int step)
+    {
+        int halls = town.Chambers.Length;
+        float along = (step / halls % 3) switch { 0 => 38, 1 => -38, _ => 0 };
+        return TownPlan.Street(town.Chambers[step % halls]) + town.Axis * along + town.Side * (step % 2 == 0 ? 9 : -9);
     }
 
     static BuildSite? ShopCounter(World world, Cave cave, TownPlan.Lot lot, int index, int faction)
@@ -371,10 +385,12 @@ static class TownLife
     {
         if (world.SystemOf<LockSystem>() is not { } locks) return;
         bool open = bar || world.Hour >= ShopOpens && world.Hour < ShopCloses;
+        // Locked up once each evening. Whoever picks the lock or breaks in after that finds it open.
+        if (!open && locks.IsHouseLocked(world, house)) return;
         bool locked = false;
         foreach (var door in world.Fixtures.OfBuilding(house))
         {
-            if (door.Kind != FixtureKind.Door || door.DoorBroken) continue;
+            if (door.Kind != FixtureKind.Door || door.DoorBroken || !open && door.Lock is null) continue;
             if (open)
             {
                 if (door.Lock is { Locked: true }) world.Fixtures.SetLocked(door, false);
@@ -442,8 +458,8 @@ static class TownLife
         if (group.Squad != squad.Id)
         {
             group.Squad = squad.Id;
-            squad.HomeCentre = post.Role == Role.Patrol ? town.Center : post.At;
-            squad.HomeRadius = post.Role == Role.Patrol ? cave.Chambered ? cave.Reach * 2 : 550 : 85;
+            squad.HomeCentre = post.Role is Role.Patrol or Role.Folk ? town.Center : post.At;
+            squad.HomeRadius = post.Role is Role.Patrol or Role.Folk ? cave.Chambered ? cave.Reach * 2 : 550 : 85;
             world.Defer(new SetSquadPackages(squad.Id, [new SquadPackage(0, group.Behavior)]) { Tick = world.Tick + 1 });
         }
 
@@ -461,6 +477,7 @@ static class TownLife
             int hour = (int)(world.GameHours * 4);
             Vector2 to = post.At;
             if (post.Role == Role.Patrol) to = circuit[cave.TownPatrolLeg];
+            else if (post.Role == Role.Folk) to = Stroll(town, hour / 6 + id.Slot); // on to another hall every hour and a half
             else if (post.Role is Role.Resident or Role.Recruit)
             {
                 var lot = town.Lots[post.Lot];
