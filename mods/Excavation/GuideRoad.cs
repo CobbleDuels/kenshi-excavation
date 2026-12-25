@@ -18,8 +18,9 @@ sealed partial class TownGuides
     const double Pause = 0.075, Silence = 0.35, MoreSilence = 0.25;
     /// Of the honest ones, how many talk like scoundrels.
     const double Rogues = 0.4;
+    const double Rests = 0.5;
 
-    [Flags] enum Remarks : byte { None = 0, Nearly = 1, Night = 2, Storm = 4, Fight = 8 }
+    [Flags] enum Remarks : byte { None = 0, Nearly = 1, Night = 2, Storm = 4, Fight = 8, Left = 16 }
 
     // In every exchange the guide speaks first, and then they take turns. Great heroes, all of them, until something moves.
     static readonly string[][] SmallTalk =
@@ -49,6 +50,20 @@ sealed partial class TownGuides
         ["When we arrive, you go in first. It is... an old custom.", "Whose custom?", "Mine. It is why I am old."],
         ["My last customers loved the place. They never left.", "Never?", "What a view. Look, a bird!"],
         ["If you hear voices inside, it is the wind.", "And if the wind has knives?", "You are too clever for this price."],
+    ];
+
+    internal static readonly string[] Left =
+    [
+        "Hey! Do not leave me alone out here! I am coming back. For you. Not for me.",
+        "Wait! Where are you? Something here is breathing! Oh. It is me.",
+        "Alone again. Fine. I will just walk back. Quickly. Because I like walking quickly.",
+    ];
+
+    internal static readonly string[] Again =
+    [
+        "There you are! I was not hiding. I was guarding this rock.",
+        "On we go! I was not worried. This is sweat from... thinking.",
+        "Rested? Good. My heart rested too. It stopped twice.",
     ];
 
     static readonly string[] Urging =
@@ -95,6 +110,26 @@ sealed partial class TownGuides
             dice.Shuffle(copy);
             return copy;
         }
+    }
+
+    /// One word about being left, and not the same again for a good while.
+    static void Fuss(World world, Guide guide, CharacterId him, CharacterId who, string[] lines)
+    {
+        bool left = lines == Left;
+        // The welcome belongs to the complaint: without the one there is no other.
+        if (left ? world.GameHours < guide.Fuss || guide.Said.HasFlag(Remarks.Left) : !guide.Said.HasFlag(Remarks.Left)) return;
+        if (!Rumours.Say(world, him, who, lines[(int)((uint)(guide.Town + guide.Chat) % lines.Length)], free: false)) return;
+        guide.Said ^= Remarks.Left;
+        guide.Fuss = world.GameHours + 1.5;
+        guide.Speak = Math.Max(guide.Speak, world.GameHours + Silence);
+    }
+
+    /// Do they go on? Somebody near him walks or follows him, or they have rested long enough.
+    static bool SetsOut(World world, Guide guide, (CharacterId Id, Vector3 At)[] clan, Vector3 at)
+    {
+        if (guide.Rest == 0) guide.Rest = world.GameHours + Rests;
+        return world.GameHours >= guide.Rest
+            || clan.Any(c => Vector3.Distance(c.At, at) < Together && world.Characters.Cold(c.Id.Slot) is { OrderQueue.Front: { } order } && order.Row is TaskType.MoveCusOrdered or TaskType.FollowPlayerOrder);
     }
 
     void Chat(World world, int faction, Turn turn, Guide guide, (CharacterId Id, CharacterCold Cold, Vector3 At) body, (CharacterId Id, Vector3 At)[] clan, Cave goal)

@@ -49,6 +49,8 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
         // What he has told on the way.
         public int Chat, Step;
         public double Speak;
+        // Beside those who stand still: until when he gives them time. And when he may complain again about being left.
+        public double Rest, Fuss;
         public Remarks Said;
     }
 
@@ -239,7 +241,9 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
             // Out of sight he comes after the closest of the clan, so nobody can lose him by accident.
             if (clan.Length > 0 && !work.Caves.Any(c => c.Holds(Closest(clan, p.Position).At))) PopulationSystem.SendPlatoon(world, p.Id, mod, Closest(clan, p.Position).Id);
             else PopulationSystem.SendPlatoon(world, p.Id, mod, (Vector2?)null);
-            return clan.Length > 0 || LeftAlone(world, faction, guide);
+            if (clan.Length == 0) return LeftAlone(world, faction, guide);
+            guide.Alone = 0; // the way to them may take longer than his patience with those who are gone
+            return true;
         }
 
         if (clan.Length == 0) return LeftAlone(world, faction, guide);
@@ -302,12 +306,16 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
                 Rumours.Say(world, body.Id, near.Id, guide.Shady ? "Here it is. What, did you think I would rob you? I thought about it. You looked strong." : "Here it is, and nobody died! I go no further. I owe someone money in there.", free: false);
                 return Leave(world, faction, guide, arrived: true);
             case Stage.Leading when gap > Apart || guide.Waiting && gap > Together:
-                if (!guide.Waiting) Rumours.Say(world, body.Id, near.Id, "Hey! Do not leave me alone out here! I am coming back. For you. Not for me.");
-                guide.Waiting = true;
+                if (!guide.Waiting) Fuss(world, guide, body.Id, near.Id, Left);
+                (guide.Waiting, guide.Rest) = (true, 0);
                 Attend(world, body, near.Id, Road); // standing alone, his own mind would take him for a walk
                 break;
+            // He is back with them. Those who rest get a while of rest, or he would walk to and fro all day.
+            case Stage.Leading when guide.Waiting && !SetsOut(world, guide, clan, body.At):
+                Attend(world, body, near.Id, Road);
+                break;
             case Stage.Leading:
-                if (guide.Waiting) Rumours.Say(world, body.Id, near.Id, "There you are! I was not hiding. I was guarding this rock.");
+                if (guide.Waiting) Fuss(world, guide, body.Id, near.Id, Again);
                 guide.Waiting = false;
                 Walk(world, body, Door(world, cave));
                 Chat(world, faction, turn, guide, body, clan, cave);
@@ -392,7 +400,7 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
             h.Add(faction); h.Add(turn.Next); h.Add(turn.Count); h.Add(turn.GangUntil); h.Add(turn.Hunting ? 1 : 0);
             if (turn.Guide is not { } g) { h.Add(-1); continue; }
             h.Add(g.Town); h.Add((int)g.Stage); h.Add(g.Until); h.Add(g.Alone); h.Add(g.Waiting ? 1 : 0);
-            h.Add(g.Shady ? 1 : 0); h.Add(g.Trap); h.Add(g.Paid); h.Add((int)g.Trick); h.Add(g.Chat); h.Add(g.Step); h.Add(g.Speak); h.Add((int)g.Said);
+            h.Add(g.Shady ? 1 : 0); h.Add(g.Trap); h.Add(g.Paid); h.Add((int)g.Trick); h.Add(g.Chat); h.Add(g.Step); h.Add(g.Speak); h.Add(g.Rest); h.Add(g.Fuss); h.Add((int)g.Said);
         }
     }
 
@@ -417,7 +425,7 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
             w.Write(faction); w.Write(turn.Next); w.Write(turn.Count); w.Write(turn.GangUntil); w.Write(turn.Hunting); w.Write(turn.Guide is not null);
             if (turn.Guide is not { } g) continue;
             w.Write(g.Town); w.Write((byte)g.Stage); w.Write(g.Until); w.Write(g.Alone); w.Write(g.Waiting);
-            w.Write(g.Shady); w.Write(g.Trap); w.Write(g.Paid); w.Write((byte)g.Trick); w.Write(g.Chat); w.Write(g.Step); w.Write(g.Speak); w.Write((byte)g.Said);
+            w.Write(g.Shady); w.Write(g.Trap); w.Write(g.Paid); w.Write((byte)g.Trick); w.Write(g.Chat); w.Write(g.Step); w.Write(g.Speak); w.Write(g.Rest); w.Write(g.Fuss); w.Write((byte)g.Said);
         }
     }
 
@@ -432,7 +440,7 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
             if (format >= 2) (turn.GangUntil, turn.Hunting) = (r.ReadDouble(), r.ReadBoolean());
             if (r.ReadBoolean()) turn.Guide = new() { Town = r.ReadInt32(), Stage = (Stage)r.ReadByte(), Until = r.ReadDouble(), Alone = r.ReadDouble(), Waiting = r.ReadBoolean() };
             if (format >= 2 && turn.Guide is { } g)
-                (g.Shady, g.Trap, g.Paid, g.Trick, g.Chat, g.Step, g.Speak, g.Said) = (r.ReadBoolean(), r.ReadInt32(), r.ReadInt32(), (Trick)r.ReadByte(), r.ReadInt32(), r.ReadInt32(), r.ReadDouble(), (Remarks)r.ReadByte());
+                (g.Shady, g.Trap, g.Paid, g.Trick, g.Chat, g.Step, g.Speak, g.Rest, g.Fuss, g.Said) = (r.ReadBoolean(), r.ReadInt32(), r.ReadInt32(), (Trick)r.ReadByte(), r.ReadInt32(), r.ReadInt32(), r.ReadDouble(), r.ReadDouble(), r.ReadDouble(), (Remarks)r.ReadByte());
             _turns.Add(faction, turn);
         }
     }

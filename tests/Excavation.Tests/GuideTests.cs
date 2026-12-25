@@ -14,6 +14,7 @@ static class GuideTests
     public static readonly (string, Action<Game>)[] All =
     [
         ("guide: talks on the way and answers", Road),
+        ("guide: rests with those who rest", Rested),
         ("guide: an honest one is called a liar", g => Accused(g, lies: false)),
         ("guide: a shady one keeps his word", Rogue),
         ("guide: a liar is called out", g => Accused(g, lies: true)),
@@ -25,6 +26,35 @@ static class GuideTests
         ("guide: nobody saves him on the way", Killed),
         ("guide: saved on the way", Saved),
     ];
+
+    /// They stand for two hours and a half. He does not walk to and fro, and does not complain each time.
+    static void Rested(Game game)
+    {
+        using var trip = new Trip(game, liars: 0);
+        trip.Pay();
+        int apart = 0, all = 0, leaves = 0;
+        bool away = false;
+        double from = trip.World.GameHours;
+        while (trip.World.GameHours < from + 2.5)
+        {
+            trip.Run(50);
+            float gap = Vector3.Distance(trip.Him.At, trip.At);
+            all++;
+            if (gap > 220) apart++;
+            if (gap > 300 != away && (away = !away)) leaves++;
+            Check.True(gap < 700, $"he is {gap:0} away");
+        }
+        int fuss = trip.Said.Count(s => TownGuides.Left.Any(s.EndsWith)), again = trip.Said.Count(s => TownGuides.Again.Any(s.EndsWith));
+        string seen = $"left {leaves} times, away {100 * apart / all}% of the time, complained {fuss} times, welcomed {again} times";
+        Check.True(fuss is 1 or 2 && again <= fuss, seen);
+        Check.True(leaves <= 6 && apart * 100 < all * 45, seen);
+        // They walk again, and he leads at once.
+        trip.Until(4000, () => trip.Turn.Guide!.Waiting && Vector3.Distance(trip.Him.At, trip.At) < 200, "he did not come back");
+        var goal = TownGuides.Goal(trip.World, trip.Turn.Guide!)!.Mouth;
+        float Left() => Vector2.Distance(new(trip.Him.At.X, trip.Him.At.Z), goal);
+        float left = Left();
+        trip.Follow(1500, () => Left() < left - 500, "he did not go on with them");
+    }
 
     /// One trip: a town, a cave to be led into, and somebody 1500 from its mouth.
     sealed class Trip : IDisposable
