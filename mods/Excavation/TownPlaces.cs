@@ -10,7 +10,7 @@ namespace Excavation;
 /// The towns of the whole world, settled from its seed before anybody finds one: a little per tick, always with the same answer.
 /// The map is split into blocks far wider than a town, each with at most one in its core. Only the seed, the ground as the game made it and the game's
 /// own towns decide. A player's building or an already settled square can only refuse a spot. A town enters the world when somebody comes near.
-sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateHashed
+sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IKept, IStateHashed
 {
     const int Format = 1;
     internal const float Block = 40000, Core = 19000; // two cores are never closer than a town may be to another
@@ -73,6 +73,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
 
     public void SlowWorld(World world)
     {
+        if (Kept.Asleep) return;
         if (_off || world.SystemOf<DigWork>() is not { } work || world.SystemOf<PopulationSystem>() is not { Data: var data }) return;
         if (work.CavesClosed)
         {
@@ -232,7 +233,12 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
         }
     }
 
-    public void Write(Stream s)
+    public Kept Kept { get; } = new("town-places");
+
+    public void Write(Stream s) => Kept.Write(s, Save);
+    public void Read(Stream s) => Kept.Read(s, Load);
+
+    void Save(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
         w.Write(Format);
@@ -249,7 +255,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IStateH
         }
     }
 
-    public void Read(Stream s)
+    void Load(Stream s)
     {
         using var r = new BinaryReader(s, System.Text.Encoding.UTF8, leaveOpen: true);
         int version = r.ReadInt32();

@@ -54,7 +54,11 @@ public sealed record DigView(string Id, int Owner, string? Planner, Plan Plan, f
 }
 
 sealed record DigLayouts(DigView[] Digs, Cave[] Caves);
-readonly record struct DigProgress(float Volume, float Done, float Pace, int People, bool Ordered)
+
+/// Why nobody is digging what was ordered. Of several, the player is told the first one here.
+public enum Stall : byte { None, Walking, Repairing, NoPickaxe, Hungry, NoPath, Down, JobsOff, Busy, Nobody, Elsewhere, Blocked }
+
+readonly record struct DigProgress(float Volume, float Done, float Pace, int People, bool Ordered, Stall Why = Stall.None)
 {
     internal float Fraction => Volume <= 0 ? 1 : Math.Clamp(Done / Volume, 0, 1);
 }
@@ -100,7 +104,7 @@ public sealed partial class DigWork
     {
         if (!_activityChanged && _activity is not null && world.Tick % 4 != 0) return _activity;
         _activityChanged = false;
-        var progress = _digs.Where(d => !d.Finished).ToDictionary(d => d.Id, d => new DigProgress(d.Volume, d.Done, d.Pace, d.People, d.Ordered));
+        var progress = _digs.Where(d => !d.Finished).ToDictionary(d => d.Id, d => new DigProgress(d.Volume, d.Done, d.Pace, d.People, d.Ordered, d.Why));
         var residents = new Dictionary<int, string>();
         foreach (var cave in Caves)
             foreach (var group in cave.Groups)

@@ -16,7 +16,7 @@ namespace Excavation;
 
 /// The digs, finished ones included (drawing the tunnel needs them), and who works on them. The "Dig" job sits in the character's job list, like the game's own;
 /// only people carrying a pickaxe work. Everything here runs in the serial step of the simulation.
-public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain terrain, TaskType job) : ISnapshotSource, IPausedCommandHandler, IStateHashed, IModSaveData, IChooserOwner, IJobSource, INeedRateFilter
+public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain terrain, TaskType job) : ISnapshotSource, IPausedCommandHandler, IStateHashed, IModSaveData, IKept, IChooserOwner, IJobSource, INeedRateFilter
 {
     internal const string Animation = "stonemine";
     const string InHand = "excavation-pickaxe";
@@ -70,6 +70,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        if (Kept.Asleep)
+        {
+            Rest(world, commands);
+            return;
+        }
         TownLife.CheckVendors(world, Caves, mod);
         if (_uncut is { } before)
         {
@@ -100,7 +105,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 }
                 continue;
             }
-            if (command is not (PlanDig or CancelDig or GiveUpDig or OrderDig or WorkWall or GiveBase or AnswerBase) || Seat(world, command) is not { } seat) continue;
+            if (command is not (PlanDig or CancelDig or GiveUpDig or DropPlans or OrderDig or WorkWall or GiveBase or AnswerBase) || Seat(world, command) is not { } seat) continue;
             int faction = seat.Faction.Index;
             switch (command)
             {
@@ -115,6 +120,9 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                     break;
                 case GiveUpDig giveUp when Net.ValidId(giveUp.Id):
                     changed |= GiveUp(world, faction, giveUp.Id);
+                    break;
+                case DropPlans:
+                    changed |= Drop(world, faction);
                     break;
                 case GiveBase or AnswerBase:
                     changed |= ApplyHandover(world, seat, command);
@@ -138,6 +146,22 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             _loadNotice = null;
         }
     }
+
+    internal const string Unread = "This save's digs could not be read: a newer Excavation made it. They stay safe in the save, but digging is off until you update the mod";
+
+    /// With a save that could not be read: says so once, and to whoever tries to dig.
+    void Rest(World world, IReadOnlyList<SimCommand> commands)
+    {
+        if (!_toldUnread && world.Players.Seat(0) is { Faction.Exists: true } host)
+        {
+            _toldUnread = true;
+            Notice(world, host.Faction.Index, Unread);
+        }
+        foreach (int faction in commands.Where(c => c is PlanDig or CancelDig or GiveUpDig or DropPlans or OrderDig or WorkWall or GiveBase or AnswerBase or CleanCaves)
+            .Select(c => Seat(world, c)?.Faction.Index).OfType<int>().Distinct()) Notice(world, faction, Unread);
+    }
+
+    bool _toldUnread;
 
     /// A save made right after a bite can miss its cut: the terrain only takes it on the next tick.
     void CheckTerrain(World world)
@@ -169,6 +193,27 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         else _digs.Remove(dig);
         _wallHits.Remove(dig.Id);
         Notice(world, faction, dig.Started ? $"{dig.Name} canceled, what was dug stays" : $"{dig.Name} canceled");
+        return true;
+    }
+
+    /// Planned and not touched yet. What the rock opens for a building goes with the building.
+    internal static bool CanDrop(string? planner, bool started, bool finished) => !started && !finished && Halls.BuildingOf(planner) is null;
+
+    /// Forgets the faction's plans nobody has started to dig.
+    bool Drop(World world, int faction)
+    {
+        var plans = _digs.Where(o => o.Owner == faction && CanDrop(o.Planner, o.Started, o.Finished)).ToArray();
+        if (plans.Length == 0)
+        {
+            Notice(world, faction, "There are no plans to cancel: what is started is canceled one by one, with X");
+            return false;
+        }
+        foreach (var dig in plans)
+        {
+            _digs.Remove(dig);
+            _wallHits.Remove(dig.Id);
+        }
+        Notice(world, faction, plans.Length == 1 ? $"{plans[0].Name} canceled" : $"{plans.Length} planned shapes canceled");
         return true;
     }
 
@@ -434,6 +479,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     public void SlowWorld(World world)
     {
+        if (Kept.Asleep) return;
         HoldGates(world);
         Migrate(world);
         var population = world.SystemOf<Meitou.Simulation.Population.PopulationSystem>();
@@ -489,10 +535,12 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
         var characters = world.Characters;
         var teams = new Dictionary<Dig, List<int>>();
+        var sent = new List<(int Faction, int Slot, Stall Why)>();
         for (int s = 0; s < characters.HighWater; s++)
         {
             if (!characters.Next[s].Alive || characters.Cold(s) is not { } cold) continue;
             if (cold.IsPlayer && world.Tick % 32 == 0 && HasPickaxe(cold)) _diggers.Add(cold.Faction); // on the way, fixes the ones from old saves
+            if (cold.IsPlayer && cold.Jobs.Exists(j => j.Type == job)) sent.Add((cold.Faction, s, WhyIdle(world, characters.IdOf(s), cold)));
             bool works = cold.IsPlayer && HasWork(cold.Faction) && cold.Running?.Row == job && cold.Jobs.Exists(j => j.Type == job) && HasPickaxe(cold) && !_repairs.ContainsKey(characters.IdOf(s));
             if (works && Starving(cold))
             {
@@ -565,8 +613,29 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             if (dig.Finished && wall is null) Notice(world, dig.Owner, $"{dig.Name} finished");
             if (terrain is not null) QueueCut(world, terrain, terrain.Id);
         }
+        foreach (var dig in _digs) dig.Why = dig.Finished || !dig.Ordered || dig.People > 0 ? Stall.None : WhyStopped(dig, sent, teams);
         if (!digging.SetEquals(_digging)) _digging = digging;
         _workers = workers;
+    }
+
+    /// What keeps somebody with the job of digging from it.
+    Stall WhyIdle(World world, CharacterId id, CharacterCold cold) =>
+        cold.Medical is { Incapacitated: true } ? Stall.Down
+        : _repairs.ContainsKey(id) ? Stall.Repairing
+        : !HasPickaxe(cold) ? Stall.NoPickaxe
+        : Starving(cold) ? Stall.Hungry
+        : _failures.GetValueOrDefault(id) >= 4 ? Stall.NoPath
+        : _noPath.TryGetValue(id, out long to) && world.Tick < to ? Stall.Walking
+        : !cold.Orders.HasFlag(CharacterOrders.Jobs) ? Stall.JobsOff : Stall.Busy;
+
+    /// Why nobody is digging an ordered piece: what the player can do something about comes first.
+    Stall WhyStopped(Dig dig, List<(int Faction, int Slot, Stall Why)> sent, Dictionary<Dig, List<int>> teams)
+    {
+        if (!sent.Exists(p => p.Faction == dig.Owner)) return Stall.Nobody;
+        if (!_ready.Contains(dig)) return Stall.Blocked;
+        if (teams.TryGetValue(dig, out var team)) return team.TrueForAll(s => sent.Exists(p => p.Slot == s && p.Why == Stall.NoPath)) ? Stall.NoPath : Stall.Walking;
+        var free = sent.Where(p => p.Faction == dig.Owner && !teams.Values.Any(t => t.Contains(p.Slot))).ToArray();
+        return free.Length == 0 ? Stall.Elsewhere : free.Min(p => p.Why);
     }
 
     /// The station closest to the rock that can be stood on: the navigation mesh reads only one terrain point in two (36), and its edge can be well before the wall.
@@ -797,7 +866,12 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         HashWalls(ref h);
     }
 
-    public void Write(Stream s)
+    public Kept Kept { get; } = new("digs");
+
+    public void Write(Stream s) => Kept.Write(s, Save);
+    public void Read(Stream s) => Kept.Read(s, Load);
+
+    void Save(Stream s)
     {
         var w = new BinaryWriter(s);
         w.Write(Format);
@@ -817,15 +891,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         w.Flush();
     }
 
-    public void Read(Stream s)
+    void Load(Stream s)
     {
         var r = new BinaryReader(s);
         int version = r.ReadInt32();
-        if (version is not (>= 1 and <= Format))
-        {
-            _loadNotice = "This save was made with a newer Excavation. Update the mod before you save, or its digs are lost";
-            return;
-        }
+        if (version is not (>= 1 and <= Format)) throw new InvalidDataException("Unknown dig save format.");
         for (int n = r.ReadInt32(); n > 0; n--) _digs.Add(Dig.Read(r, version));
         if (version >= 2) Caves = [.. Enumerable.Range(0, r.ReadInt32()).Select(_ => Cave.Read(r, version))];
         if (version >= 3)

@@ -17,6 +17,8 @@ public sealed record PlanDig(Tool Tool, byte Shape, byte Scale, Vector2 Point, C
 }
 public sealed record OrderDig(IReadOnlyList<CharacterId> Who, string? Target = null) : SimCommand, IPausedCommand;
 public sealed record GiveUpDig(string Id) : SimCommand, IPausedCommand;
+/// Cancels everything the faction planned and has not started.
+public sealed record DropPlans : SimCommand, IPausedCommand;
 public sealed record CancelDig : SimCommand, IPausedCommand;
 
 [Flags]
@@ -36,6 +38,7 @@ static class Net
         c.RegisterCommand("plan", PlanCodec, (world, order) => Valid(order) && DigWork.Seat(world, order) is not null);
         c.RegisterCommand("order", OrderCodec, (world, order) => Valid(order) && DigWork.CanOrder(world, order));
         c.RegisterCommand("give-up", GiveUpCodec, (world, order) => ValidId(order.Id) && DigWork.Seat(world, order) is not null);
+        c.RegisterCommand("drop-plans", DropCodec, (world, order) => DigWork.Seat(world, order) is not null);
         c.RegisterCommand("undo", UndoCodec, (world, order) => DigWork.Seat(world, order) is not null);
         c.RegisterCommand("wall", WallCodec, (world, order) => DigWork.Valid(order) && DigWork.Seat(world, order) is not null);
         c.RegisterSnapshotExtra("layouts", LayoutCodec);
@@ -56,6 +59,7 @@ static class Net
     internal static int Number(string id) => int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int n) ? n : 0;
 
     internal static bool ValidId(string id) => id.Length is >= 1 and <= MaxIdLength && Number(id) > 0;
+    static Stall Why(BinaryReader r) => (Stall)r.ReadByte() is var why && Enum.IsDefined(why) ? why : throw new InvalidDataException("Unknown reason");
     static bool ValidCharacter(CharacterId id) => id.Slot >= 0 && id.Generation >= 0;
 
     internal static readonly ICommandCodec<PlanDig> PlanCodec = new Command<PlanDig>((w, c) =>
@@ -84,6 +88,7 @@ static class Net
 
     internal static readonly ICommandCodec<GiveUpDig> GiveUpCodec = new Command<GiveUpDig>((w, c) => w.Write(c.Id),
         (r, tick) => new GiveUpDig(OptionalId(r) ?? throw new InvalidDataException("Missing excavation id")) { Tick = tick });
+    internal static readonly ICommandCodec<DropPlans> DropCodec = new Command<DropPlans>((_, _) => { }, (_, tick) => new() { Tick = tick });
     internal static readonly ICommandCodec<CancelDig> UndoCodec = new Command<CancelDig>((_, _) => { }, (_, tick) => new() { Tick = tick });
 
     internal static readonly ICommandCodec<WorkWall> WallCodec = new Command<WorkWall>((w, c) =>
@@ -167,7 +172,7 @@ static class Net
         w.Write((ushort)value.Progress.Count);
         foreach (var (id, p) in value.Progress)
         {
-            w.Write(id); w.Write(p.Volume); w.Write(p.Done); w.Write(p.Pace); w.Write((ushort)p.People); w.Write(p.Ordered);
+            w.Write(id); w.Write(p.Volume); w.Write(p.Done); w.Write(p.Pace); w.Write((ushort)p.People); w.Write(p.Ordered); w.Write((byte)p.Why);
         }
         w.Write((ushort)value.Workers.Count);
         foreach (var (id, worker) in value.Workers)
@@ -181,7 +186,7 @@ static class Net
     }, r =>
     {
         var progress = new Dictionary<string, DigProgress>();
-        for (int n = Count(r, MaxDigs); n > 0; n--) progress.Add(r.ReadString(), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadUInt16(), r.ReadBoolean()));
+        for (int n = Count(r, MaxDigs); n > 0; n--) progress.Add(r.ReadString(), new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadUInt16(), r.ReadBoolean(), Why(r)));
         var workers = new Dictionary<CharacterId, DigSound.Worker>();
         for (int n = Count(r, ushort.MaxValue); n > 0; n--) workers.Add(Character(r), new(r.ReadString(), Point(r), r.ReadBoolean()));
         var residents = new Dictionary<int, string>();

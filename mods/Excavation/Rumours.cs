@@ -17,7 +17,7 @@ sealed record Rumour(int Faction, string Name, Vector2 At);
 sealed record RumourMap(Rumour[] Rumours);
 
 /// Travelers and people in bars talk of an underground town: a rough area goes on the map of the faction that heard it. Always true, never told twice.
-sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, IStateHashed
+sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, IKept, IStateHashed
 {
     const int Format = 1, Every = 40;
     const float Hearing = 90, Asking = 250, Near = 1200, Far = 2800;
@@ -46,6 +46,7 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        if (Kept.Asleep) return;
         foreach (var command in commands)
             if (command is AskRumour ask && DigWork.Seat(world, ask) is { } seat && DigWork.MayOrder(world, seat, ask.By)) Ask(world, seat.Faction.Index, ask);
     }
@@ -63,6 +64,7 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
 
     public void SlowWorld(World world)
     {
+        if (Kept.Asleep) return;
         if (world.Tick % Every != 17 || settings.Rumours <= 0) return;
         var table = world.Characters;
         for (int by = 0; by < table.HighWater; by++)
@@ -190,7 +192,12 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
 
     internal void Renumber(Func<int, int> now) => FactionNumbers.Renumber(_heard, now);
 
-    public void Write(Stream s)
+    public Kept Kept { get; } = new("rumours");
+
+    public void Write(Stream s) => Kept.Write(s, Save);
+    public void Read(Stream s) => Kept.Read(s, Load);
+
+    void Save(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
         w.Write(Format);
@@ -202,7 +209,7 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, ISta
         }
     }
 
-    public void Read(Stream s)
+    void Load(Stream s)
     {
         using var r = new BinaryReader(s, System.Text.Encoding.UTF8, leaveOpen: true);
         if (r.ReadInt32() is not (>= 1 and <= Format)) throw new InvalidDataException("Unknown rumour save format.");

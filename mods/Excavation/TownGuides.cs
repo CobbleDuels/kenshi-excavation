@@ -24,7 +24,7 @@ sealed record GuideOffers(GuideOffer[] Offers);
 
 /// Now and then somebody who was born in an underground town looks a faction up and offers to lead the way.
 /// One per faction at a time. He leaves by himself when nobody answers, when he is left behind, and after the trip.
-sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IModSaveData, IStateHashed
+sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IModSaveData, IKept, IStateHashed
 {
     const int Format = 2, Every = 30;
     const float Close = 70, Apart = 420, Lost = 2500, Together = 220, Beside = 110, TooFar = 65000;
@@ -98,6 +98,7 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        if (Kept.Asleep) return;
         foreach (var command in commands)
             if (command is AnswerGuide answer && DigWork.Seat(world, answer) is { } seat && DigWork.MayOrder(world, seat, answer.By)) Answer(world, seat.Faction, answer);
     }
@@ -150,6 +151,7 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
 
     public void SlowWorld(World world)
     {
+        if (Kept.Asleep) return;
         if (world.Tick % Every != 11 || world.SystemOf<PopulationSystem>() is not { } population || world.SystemOf<DigWork>() is not { } work) return;
         var players = Players(world);
         foreach (var group in players.GroupBy(p => p.Faction))
@@ -425,7 +427,12 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
         FactionNumbers.Renumber(_turns, now);
     }
 
-    public void Write(Stream s)
+    public Kept Kept { get; } = new("town-guides");
+
+    public void Write(Stream s) => Kept.Write(s, Save);
+    public void Read(Stream s) => Kept.Read(s, Load);
+
+    void Save(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
         w.Write(Format);
@@ -439,7 +446,7 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
         }
     }
 
-    public void Read(Stream s)
+    void Load(Stream s)
     {
         using var r = new BinaryReader(s, System.Text.Encoding.UTF8, leaveOpen: true);
         if (r.ReadInt32() is not (>= 1 and <= Format and var format)) throw new InvalidDataException("Unknown guide save format.");

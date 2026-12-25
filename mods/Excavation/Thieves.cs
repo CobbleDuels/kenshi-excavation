@@ -15,7 +15,7 @@ namespace Excavation;
 /// Thieves of dangerous towns and the strict guards of lawless ones.
 /// A thief is a resident who walks up to a player's character, takes a little of the purse or one loose item, and runs. The goods are in his inventory:
 /// whoever brings him down has them back. Nothing is made or lost, and nobody is robbed who could not react.
-sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHashed, ICrimeObserver
+sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IKept, IStateHashed, ICrimeObserver
 {
     const int Format = 1, Look = 60, Step = 15;
     const float Reach = 24, LoseInterest = 700, Watched = 1200;
@@ -51,6 +51,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
 
     public void SlowWorld(World world)
     {
+        if (Kept.Asleep) return;
         if (_seen.Count > 0) Answer(world);
         if (world.Tick % Step != 3) return;
         for (int i = _heists.Count - 1; i >= 0; i--)
@@ -352,7 +353,12 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
             else _seen.Remove(who);
     }
 
-    public void Write(Stream s)
+    public Kept Kept { get; } = new("town-thieves");
+
+    public void Write(Stream s) => Kept.Write(s, Save);
+    public void Read(Stream s) => Kept.Read(s, Load);
+
+    void Save(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
         w.Write(Format);
@@ -371,7 +377,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IStateHas
         foreach (var (who, wanted) in _wanted) { w.Write(who); w.Write(wanted.Town); w.Write((int)wanted.Code); w.Write(wanted.Until); }
     }
 
-    public void Read(Stream s)
+    void Load(Stream s)
     {
         using var r = new BinaryReader(s, System.Text.Encoding.UTF8, leaveOpen: true);
         if (r.ReadInt32() is not (>= 1 and <= Format)) throw new InvalidDataException("Unknown thieves save format.");

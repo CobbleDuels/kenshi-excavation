@@ -37,7 +37,7 @@ public static class DigMode
     public static Shape Shape => Shape.All[Index].Scaled(Scale, Tool == Tool.Enter ? Shape.Roofs[Roof] : 1);
 
     /// What the player asked for since the last frame; whoever handles it reads and clears it.
-    public static bool Clicked, Undo, Cancel, Send, CloseCaves, Give, Answer;
+    public static bool Clicked, Undo, Cancel, DropPlans, Send, CloseCaves, Give, Answer;
     /// Only whoever hosts the world may close its caves.
     public static bool Hosting;
     /// On a server where clans can break into each other's digs.
@@ -48,7 +48,9 @@ public static class DigMode
     public static bool OverFriend;
     /// The line that explains the aim, and the digs in progress.
     public static (string Text, bool Error) Aim = ("", false);
-    public static (string Name, float Progress, int People, float Hours)[] Digs = [];
+    public static (string Name, float Progress, int People, float Hours, Stall Why)[] Digs = [];
+    /// How many plans can still be canceled at once.
+    public static int Droppable;
     /// How many pieces are not dug yet, and how much is left.
     public static (int Pieces, float Volume, int Pickaxes) Planned;
 
@@ -83,8 +85,9 @@ public static class DigMode
     {
         Active = active;
         if (!active) _confirmCleanup = false;
+        _dropAsked = 0;
         if (active) Guide.Introduce();
-        Clicked = Undo = Cancel = Send = CloseCaves = Give = Answer = OverFriend = false;
+        Clicked = Undo = Cancel = DropPlans = Send = CloseCaves = Give = Answer = OverFriend = false;
     }
 
     internal static void Choose(int index)
@@ -121,6 +124,7 @@ public static class DigMode
         if (key >= Key.D1 && key < Key.D1 + Shape.All.Length) Choose(key - Key.D1);
         else if (key == Key.Tab) Tool = (Tool)(((int)Tool + 1) % WayCount);
         else if (key == Key.Z) Undo = true;
+        else if (key == Key.X && __instance.HeldModifiers.HasFlag(KeyModifiers.Shift)) PressDrop();
         else if (key == Key.X) Cancel = true;
         else if (key == Key.F) Send = true;
         else if (key == Key.T) Give = true;
@@ -188,12 +192,43 @@ public static class DigMode
 
     /// How the first dig is going or, with nobody sent, what is planned.
     internal static string Status => Digs is [var dig, ..]
-        ? $"{dig.Name} {dig.Progress * 100:0}%: {(dig.People == 0 ? "nobody digging" : $"{dig.People} digging, {Hours(dig.Hours)} left")}{(Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "")}"
-        : Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m³{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people, then F digs it all, or click one shape.")
+        ? $"{dig.Name} {dig.Progress * 100:0}%: {(dig.People == 0 ? Reason(dig.Why) : $"{dig.People} digging, {Hours(dig.Hours)} left")}{(Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "")}"
+        : Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m3{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people and press F.")
         : Tool == Tool.Reinforce ? $"The one who reinforces must be within {DigWork.WallReach / 10:0} m of where you click."
         : Level < 0 ? "One level down [L]: point past a wall of your base for stairs or a ramp, or at the floor of a large room to dig right under it."
         : Level > 0 ? "One level up [L]: point past a wall of your base, near it for stairs, farther for a ramp."
         : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.";
+
+    internal static string Reason(Stall why) => why switch
+    {
+        Stall.Walking => "on the way",
+        Stall.Repairing => "repairing the pickaxe first",
+        Stall.NoPickaxe => "stopped, no pickaxe",
+        Stall.Hungry => "stopped, too hungry to dig",
+        Stall.NoPath => "stopped, no way to get there",
+        Stall.Down => "stopped, the diggers are down",
+        Stall.JobsOff => "stopped, turn on JOBS for the diggers",
+        Stall.Busy => "the diggers are busy with something else",
+        Stall.Nobody => "nobody sent, select people and press F",
+        Stall.Elsewhere => "the diggers are on another shape",
+        Stall.Blocked => "waits for the way to it",
+        _ => "nobody digging",
+    };
+
+    const int DropWait = 5000; // ms to press again
+    static long _dropAsked;
+    static bool DropAsked => _dropAsked > 0 && Environment.TickCount64 - _dropAsked < DropWait;
+
+    /// In the room of the progress bar, while nobody is digging. For a single plan there is X.
+    internal static bool OffersDrop => Droppable > 1 && !(Digs is [var dig, ..] && dig.People > 0);
+    internal static string DropLabel => DropAsked ? $"Cancel all {Droppable}?" : "Cancel plans";
+    internal const string DropTooltip = "Cancel every shape nobody started to dig. Press twice [Shift + X]";
+
+    internal static void PressDrop()
+    {
+        if (DropAsked || Droppable == 0) (DropPlans, _dropAsked) = (true, 0);
+        else _dropAsked = Environment.TickCount64;
+    }
 
     static bool _confirmCleanup;
 
@@ -264,6 +299,12 @@ public static class DigMode
         {
             ui.Text(canvas.Renderer.FitText(offer, (CleanupLeft - 20) * s, 11 * s), b.X + 12 * s, b.Y + 133 * s, 11, colors.PaperLight);
             if (ui.Button("answer", R(CleanupLeft, 130, 648 - CleanupLeft, 22), AnswerLabel, true)) PressAnswer();
+            return;
+        }
+        if (OffersDrop)
+        {
+            ui.Text(canvas.Renderer.FitText(Status, (CleanupLeft - 20) * s, 11 * s), b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);
+            if (ui.Button("drop", R(CleanupLeft, 130, 648 - CleanupLeft, 22), DropLabel, DropAsked, tooltip: DropTooltip)) PressDrop();
             return;
         }
         ui.Text(Status, b.X + 12 * s, b.Y + 133 * s, 11, colors.Main);

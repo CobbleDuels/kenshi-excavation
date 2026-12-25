@@ -72,6 +72,7 @@ public sealed partial class Dig
 
     /// How many are digging and how many m³ they take out per second, for the panel.
     public volatile int People;
+    internal volatile Stall Why;
     public volatile float Pace;
     public string Name => Building is not null && !Plan.Shape.IsStairs ? "Hall" : Below is not null ? $"{Plan.Shape.Name} (lower level)" : Downward ? $"{Plan.Shape.Name} (down)" : Plan.Shape.Name;
     public float Progress => Volume <= 0 ? 1 : Math.Clamp(Done / Volume, 0, 1);

@@ -129,6 +129,12 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
             Add(Button("dig-answer", At(DigMode.CleanupLeft, 129, 648 - DigMode.CleanupLeft, 24), DigMode.AnswerLabel, DigMode.PressAnswer, ""));
             return panel;
         }
+        if (DigMode.OffersDrop)
+        {
+            Add(Text("dig-status", At(12, 131, DigMode.CleanupLeft - 16, 18), DigMode.Status, _label, Dim));
+            Add(Button("dig-drop", At(DigMode.CleanupLeft, 129, 648 - DigMode.CleanupLeft, 24), DigMode.DropLabel, DigMode.PressDrop, DigMode.DropTooltip));
+            return panel;
+        }
         bool digging = DigMode.Digs.Length > 0;
         Add(Text("dig-status", At(12, 131, digging ? 380 : 636, 18), DigMode.Status, _label, Dim));
         if (digging)

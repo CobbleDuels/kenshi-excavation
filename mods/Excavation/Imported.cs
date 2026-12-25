@@ -37,9 +37,11 @@ public sealed partial class DigWork : IWorldReady
 
     public void Ready(World world, bool fromSave)
     {
+        Kept.Join(world);
         foreach (var b in world.Buildings.All) _old.Add(b.Id);
         if (_readDigs || Imported.Open(world, mod, "digs") is not { } data) return; // the game brought them itself, or there are none
         Read(data);
+        if (Kept.Asleep) return;
         // The residents and their furniture stayed in the old world: who lived in a cave is drawn again. A cleared cave stays empty, and one with an owner stays theirs.
         foreach (var c in Caves)
         {

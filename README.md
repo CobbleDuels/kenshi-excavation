@@ -64,6 +64,7 @@ The in-game guide "How to dig a base" explains the rest.
 | `Ctrl` + click | Place without snapping |
 | `F` | Dig everything planned |
 | `X` | Remove the shape under the cursor. Twice on a finished, empty dig fills it in |
+| `Shift` + `X` | Cancel every shape nobody started to dig. Press twice |
 | `Z` | Undo the last shape |
 | `T` | Give the base under the cursor to another clan, or answer an offer |
 
@@ -79,7 +80,7 @@ The in-game guide "How to dig a base" explains the rest.
 ## Good to know
 
 - On a server, everyone needs the same version of the mod.
-- A save made with a newer version loses its digs if you go back to an older one.
+- From 1.12.0 on, a save made with a newer version of the mod keeps its digs: digging stays off until you update. Versions before 1.12.0 still lose them.
 - To remove the mod from a save, open digging mode, press `?` and use **Close all caves**, then save. Your own digs stay as they are.
 - The mod needs MeitouClient 0.46.2 or newer. The last version it was tested on is 0.49.1. On newer versions some features may switch off.
 - From MeitouClient 0.49.0 on, shops in underground towns also sell goods of their region, and one shop in each town always has a pickaxe. On older versions they sell what surface shops do.

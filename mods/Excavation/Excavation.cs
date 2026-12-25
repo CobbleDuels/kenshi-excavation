@@ -167,12 +167,13 @@ public sealed class Excavation : IMod, IModDataPhase
         DigMode.Aim = ("", false);
         SendButtons();
 
-        bool cancel = DigMode.Cancel, send = DigMode.Send;
+        bool cancel = DigMode.Cancel, send = DigMode.Send, drop = DigMode.DropPlans;
         bool give = DigMode.Give, answer = DigMode.Answer;
-        DigMode.Cancel = DigMode.Send = DigMode.Give = DigMode.Answer = false;
+        DigMode.Cancel = DigMode.DropPlans = DigMode.Send = DigMode.Give = DigMode.Answer = false;
         _pointed = null;
         if (frame.ModalOpen) return;
         if (answer) AnswerOffer(frame);
+        if (drop) _c.Enqueue(new DropPlans { Tick = 0 });
         if (send) Send(frame, null);
         var ray = frame.Ray(frame.Pointer);
         var at = ray is { } aimRay && _enemies.Count > 0
@@ -253,7 +254,7 @@ public sealed class Excavation : IMod, IModDataPhase
         {
             float volume = dig.Volume + (aim.Way?.Volume ?? 0), hours = volume / ((_options?.Speed ?? 1) * Math.Max(people, 1)) * HoursPerSecond;
             string dimensions = dig.IsRamp ? FormattableString.Invariant($"{dig.Plan.Shape.End / 10:0} m long, {MathF.Atan(MathF.Abs(dig.Rise)) * 180 / MathF.PI:0}°") : dig.Plan.Shape.Dimensions;
-            DigMode.Aim = (FormattableString.Invariant($"{dig.Name}, {dimensions}{Reached(aim.Way)}{(aim.Neighbor is { } v ? $", joined to {v.Name}" : "")}: {volume:#,0} m³, up to {DigMode.Hours(hours)} for {PeopleCount(Math.Max(people, 1))}{Wears(volume)}"), false);
+            DigMode.Aim = (FormattableString.Invariant($"{dig.Name}, {dimensions}{Reached(aim.Way)}{(aim.Neighbor is { } v ? $", joined to {v.Name}" : "")}: {volume:#,0} m3, up to {DigMode.Hours(hours)} for {PeopleCount(Math.Max(people, 1))}{Wears(volume)}"), false);
         }
         else DigMode.Aim = (aim.Reason!, true);
 
@@ -541,8 +542,9 @@ public sealed class Excavation : IMod, IModDataPhase
                 figures.Add(Hologram.From(o.Tunnel!, float.MinValue, Hologram.Blue, 0.35f, 0.5f) with { Open = true, To = o.Tunnel!.End });
             }
         var orders = openDigs.Select(o => (o.Name, Work: Progress(o))).ToArray();
-        DigMode.Digs = [.. orders.Where(o => o.Work.Ordered).OrderByDescending(o => o.Work.People)
-            .Select(o => (o.Name, o.Work.Fraction, o.Work.People, o.Work.Pace <= 0 ? 0 : (o.Work.Volume - o.Work.Done) / o.Work.Pace * HoursPerSecond))];
+        DigMode.Digs = [.. orders.Where(o => o.Work.Ordered).OrderByDescending(o => o.Work.People).ThenBy(o => o.Work.Why >= Stall.Elsewhere)
+            .Select(o => (o.Name, o.Work.Fraction, o.Work.People, o.Work.Pace <= 0 ? 0 : (o.Work.Volume - o.Work.Done) / o.Work.Pace * HoursPerSecond, o.Work.Why))];
+        DigMode.Droppable = openDigs.Count(o => DigWork.CanDrop(o.Planner, o.Started, o.Finished));
         float missing = orders.Sum(o => o.Work.Volume - o.Work.Done);
         DigMode.Planned = (openDigs.Length, missing, (int)MathF.Ceiling(missing * (_options?.Wear ?? 1) / Pickaxe.Durability));
         if (DigMode.Active) AimAndPlace(frame, figures);

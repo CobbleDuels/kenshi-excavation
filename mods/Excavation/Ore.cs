@@ -31,7 +31,7 @@ sealed record OreRocks(OreRock[] Rocks);
 
 /// Who lived with the ore and got away alive carries the news to the closest place of their faction. Once there, that faction comes back for it until it
 /// runs out. Whoever stops the messenger on the way keeps the secret.
-sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProductionHold
+sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, IProductionHold
 {
     const float Scale = 0.7f, Room = 45, Away = 900; // Away: from the mouth, far enough to have escaped
     const string Fled = "fled/";
@@ -313,6 +313,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {
+        if (Kept.Asleep) return;
         if (world.SystemOf<DigWork>() is not { } work) return;
         Interlocked.Exchange(ref _simulated, Environment.TickCount64);
         if (!ReferenceEquals(work.Caves, _caves)) LookAtCaves(world, _caves = work.Caves);
@@ -396,7 +397,12 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         foreach (string room in _searched) h.Add(Rng.StableHash(room));
     }
 
-    public void Write(Stream s)
+    public Kept Kept { get; } = new("ore");
+
+    public void Write(Stream s) => Kept.Write(s, Save);
+    public void Read(Stream s) => Kept.Read(s, Load);
+
+    void Save(Stream s)
     {
         var w = new BinaryWriter(s);
         w.Write(2);
@@ -424,11 +430,11 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IProduct
         w.Flush();
     }
 
-    public void Read(Stream s)
+    void Load(Stream s)
     {
         var r = new BinaryReader(s);
         int version = r.ReadInt32();
-        if (version is not (1 or 2)) return;
+        if (version is not (1 or 2)) throw new InvalidDataException("Unknown ore save format.");
         bool old = version == 1; // only iron, and the news was there at once
         foreach (var rock in Net.ReadOre(r, old).Rocks) _rocks[rock.Cave] = rock;
         for (int n = r.ReadInt32(); n > 0; n--)

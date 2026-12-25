@@ -12,7 +12,7 @@ using Meitou.Simulation.Population;
 namespace Excavation;
 
 /// One-off guests and temporary shelter, separate from the groups that own and fight over a cave.
-sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IStateHashed
+sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IKept, IStateHashed
 {
     const int Format = 1, Every = 40;
     const float Nearby = 450;
@@ -270,7 +270,12 @@ sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IStateHashed
         foreach (var (id, storm) in _storms) { h.Add(Rng.StableHash(id)); h.Add((int)storm.Stage); h.Add(storm.Attempts); }
     }
 
-    public void Write(Stream s)
+    public Kept Kept { get; } = new("guests");
+
+    public void Write(Stream s) => Kept.Write(s, Save);
+    public void Read(Stream s) => Kept.Read(s, Load);
+
+    void Save(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
         w.Write(Format);
@@ -280,7 +285,7 @@ sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IStateHashed
         foreach (var (id, storm) in _storms) { w.Write(id); w.Write((byte)storm.Stage); w.Write(storm.Attempts); }
     }
 
-    public void Read(Stream s)
+    void Load(Stream s)
     {
         using var r = new BinaryReader(s, System.Text.Encoding.UTF8, leaveOpen: true);
         if (r.ReadInt32() != Format) throw new InvalidDataException("Unknown cave guest save format.");

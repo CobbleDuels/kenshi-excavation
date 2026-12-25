@@ -6,7 +6,7 @@ namespace Excavation;
 
 /// The game numbers its factions anew in every session: the clans of players come after the factions of the game data, so another mod with a faction moves them all.
 /// The mod keeps numbers, so the ids behind them go into the save as well, and the numbers are put right before the first tick.
-sealed class FactionNumbers(string mod) : IModSaveData, IWorldReady
+sealed class FactionNumbers(string mod) : IModSaveData, IKept, IWorldReady
 {
     const int Format = 1;
 
@@ -39,7 +39,12 @@ sealed class FactionNumbers(string mod) : IModSaveData, IWorldReady
         Console.WriteLine($"mod       {mod}: the factions are numbered differently since the save; the owners of the digs were matched by id");
     }
 
-    public void Write(Stream s)
+    public Kept Kept { get; } = new("factions");
+
+    public void Write(Stream s) => Kept.Write(s, Save);
+    public void Read(Stream s) => Kept.Read(s, Load);
+
+    void Save(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
         w.Write(Format);
@@ -48,7 +53,7 @@ sealed class FactionNumbers(string mod) : IModSaveData, IWorldReady
         foreach (string id in ids) w.Write(id);
     }
 
-    public void Read(Stream s)
+    void Load(Stream s)
     {
         using var r = new BinaryReader(s, System.Text.Encoding.UTF8, leaveOpen: true);
         if (r.ReadInt32() != Format) throw new InvalidDataException("Unknown faction save format.");
