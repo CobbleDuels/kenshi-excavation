@@ -267,14 +267,20 @@ static class GuideTests
         int pay = guide.Paid;
         trip.Follow(9000, () => guide.Stage != TownGuides.Stage.Leading, "he did not reach the cave", Where);
         Check.Equal(trick, guide.Trick, "the trick at the mouth" + (guide.Trick == trick ? "" : Where()));
-        // Those who live there may come out by themselves; the others wait.
-        trip.Run(300);
+        // Those who live there may come out by themselves; the others wait. They may also be done with him before the end.
+        var id = trip.Him.Id;
+        var tags = trip.Trap.Groups.Select(g => g.Tag).ToArray();
+        bool after = AfterHim();
+        for (int i = 0; i < 60; i++)
+        {
+            trip.Run(5);
+            after |= AfterHim();
+        }
         if (trick is TownGuides.Trick.Gang or TownGuides.Trick.Purse) Check.Equal(TownGuides.Stage.Luring, guide.Stage, "stage with everybody still outside");
         var gang = trip.World.Platoons.FindByTag(game.Mod, TownGuides.GangTag(game.Player));
         Check.Equal(trick == TownGuides.Trick.Gang, gang is not null, "a gang");
         if (gang is not null) Check.True(Vector2.Distance(gang.Position, new(trip.At.X, trip.At.Z)) > 600, "the gang is in sight");
 
-        var id = trip.Him.Id;
         var room = trip.Trap.Rooms.MaxBy(r => Vector2.Distance(new(r.X, r.Z), trip.Trap.Mouth));
         Check.True(TownGuides.IsDeep(trip.Trap, room), "the last room is not deep");
         // The test's ground is the surface: nobody can stand in a cave for longer than it takes to look, so the guide is told where they are.
@@ -311,12 +317,8 @@ static class GuideTests
         if (trick is TownGuides.Trick.Lair or TownGuides.Trick.Beasts)
         {
             // Those who live there may go for him too.
-            var tags = trip.Trap.Groups.Select(g => g.Tag).ToArray();
-            if (!AfterHim()) Check.True(trip.Guides.TurnOn(trip.World, tags, id, trip.World.Characters.Next[id.Slot].Position), "nobody there could turn on him");
-            Check.True(AfterHim(), "nobody goes for him");
-
-            bool AfterHim() => tags.Select(t => trip.World.Platoons.FindByTag(game.Mod, t)).SelectMany(p => trip.World.Squads.Find(p?.SquadId ?? -1)?.Members ?? [])
-                .Any(m => trip.World.Characters.TryResolveNext(m, out int s) && trip.World.Characters.Cold(s)?.OrderQueue.Front is { Row: TaskType.FocusedMeleeAttack } o && o.Target == id);
+            if (!after && !AfterHim()) Check.True(trip.Guides.TurnOn(trip.World, tags, id, trip.World.Characters.Next[id.Slot].Position), "nobody there could turn on him");
+            Check.True(after || AfterHim(), "nobody goes for him");
         }
         if (gang is null) return;
         Check.True(trip.Turn.Hunting, "the gang does not come");
@@ -338,6 +340,9 @@ static class GuideTests
 
         float Near() => trip.World.Squads.Find(gang.SquadId)?.Members.Where(m => trip.World.Characters.TryResolveNext(m, out _))
             .Select(m => trip.World.Characters.Next[m.Slot].Position).Min(p => Vector2.Distance(new(p.X, p.Z), trip.Trap!.Mouth)) ?? float.MaxValue;
+
+        bool AfterHim() => tags.Select(t => trip.World.Platoons.FindByTag(game.Mod, t)).SelectMany(p => trip.World.Squads.Find(p?.SquadId ?? -1)?.Members ?? [])
+            .Any(m => trip.World.Characters.TryResolveNext(m, out int s) && trip.World.Characters.Cold(s)?.OrderQueue.Front is { Row: TaskType.FocusedMeleeAttack } o && o.Target == id);
     }
 
     /// The road has no mercy on a guide: dead, he is nobody's guide any more, and the pay is on him.

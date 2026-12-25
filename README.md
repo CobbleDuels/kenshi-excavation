@@ -81,7 +81,7 @@ The in-game guide "How to dig a base" explains the rest.
 - On a server, everyone needs the same version of the mod.
 - A save made with a newer version loses its digs if you go back to an older one.
 - To remove the mod from a save, open digging mode, press `?` and use **Close all caves**, then save. Your own digs stay as they are.
-- The mod is tested on MeitouClient 0.46.2 and needs that version or newer. On newer versions some features may switch off.
+- The mod needs MeitouClient 0.46.2 or newer. The last version it was tested on is 0.49.1. On newer versions some features may switch off.
 
 ## Found a bug?
 
