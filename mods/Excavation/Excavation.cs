@@ -116,6 +116,7 @@ public sealed class Excavation : IMod, IModDataPhase
         TownGround.Install(c, () => _layout, () => _activity);
         NavigationSync.Install(c);
         Vehicles.Install(c);
+        TownStock.Install(c);
         Hologram.Install(c);
         Stones.Install(c, () => _digWork?.PublishedDigs ?? _layout?.Digs ?? []);
         c.AddFrame(Frame);
