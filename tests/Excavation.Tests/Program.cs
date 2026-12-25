@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 
-// Excavation.Tests [--kenshi <folder>] [--meitou <folder>] [--mod <folder>] [part of a test's name]
+// Excavation.Tests [--kenshi <folder>] [--meitou <folder>] [--mod <folder>] [--vehicles <folder with VehicleFramework and MadBeep>] [part of a test's name]
 string? Option(string name) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : null;
 
 string built = typeof(Program).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
@@ -23,7 +23,7 @@ foreach (var (what, option, file) in new[] { ("Kenshi", "--kenshi", Path.Combine
 AssemblyLoadContext.Default.Resolving += (context, name) =>
     name.Name == "Excavation" ? AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "Excavation")
     : Path.Combine(meitou, name.Name + ".dll") is var path && File.Exists(path) ? context.LoadFromAssemblyPath(path) : null;
-return Start(kenshi, mod, only);
+return Start(kenshi, mod, only, Option("--vehicles") is { } others ? Path.GetFullPath(others) : null);
 
 [MethodImpl(MethodImplOptions.NoInlining)] // the types of the game can only be found from here on
-static int Start(string kenshi, string mod, string? only) => Excavation.Tests.Runner.Run(kenshi, mod, only);
+static int Start(string kenshi, string mod, string? only, string? vehicles) => Excavation.Tests.Runner.Run(kenshi, mod, only, vehicles);

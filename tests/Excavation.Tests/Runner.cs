@@ -22,10 +22,10 @@ static class Check
 
 static class Runner
 {
-    public static int Run(string kenshi, string mod, string? only)
+    public static int Run(string kenshi, string mod, string? only, string? vehicles)
     {
         var clock = Stopwatch.StartNew();
-        using var game = new Game(kenshi, mod);
+        using var game = new Game(kenshi, mod, vehicles);
         Console.WriteLine($"Excavation {game.Version} on Meitou {typeof(Meitou.Simulation.World).Assembly.GetName().Version}, loaded in {clock.Elapsed.TotalSeconds:0.0} s");
         return RunTests(game, only);
     }
@@ -33,7 +33,7 @@ static class Runner
     static int RunTests(Game game, string? only)
     {
         int failed = 0, ran = 0;
-        foreach (var (name, test) in (IEnumerable<(string, Action<Game>)>)[.. LifeTests.All, .. GuideTests.All, .. SaveTests.All, .. FactionTests.All, .. HandoverTests.All, .. SizeTests.All, .. SlopeTests.All])
+        foreach (var (name, test) in (IEnumerable<(string, Action<Game>)>)[.. LifeTests.All, .. GuideTests.All, .. SaveTests.All, .. FactionTests.All, .. HandoverTests.All, .. SizeTests.All, .. SlopeTests.All, .. game.HasVehicles ? VehicleTests.All : []])
         {
             if (only is not null && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
             ran++;

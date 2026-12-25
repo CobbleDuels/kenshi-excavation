@@ -255,6 +255,13 @@ public sealed partial class DigWork
             return false;
         }
 
+        // A vehicle is measured at the middle of its body, higher than a person's feet.
+        if (dig.Started && _vehicles.At(world, p => dig.IsOpenAt(new(p.X, p.Z)) && p.Y < dig.FloorAt(new Vector2(p.X, p.Z)) + 60))
+        {
+            Say($"Drive the vehicle out first ({dig.Name})");
+            return false;
+        }
+
         foreach (var stone in lying) world.GroundItems.Take(stone.Id); // back into the rock
         _digs.Remove(dig);
         _reinforced.Remove(dig.Id);

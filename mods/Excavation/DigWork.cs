@@ -31,6 +31,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal IReadOnlyList<Dig> Digs => _digs;
     internal float Retake => settings.Retake;
     readonly List<SimCommand> _cuts = [];
+    readonly Vehicles _vehicles = new(mod, terrain.BaseHeightAt);
     readonly Dictionary<CharacterId, long> _noPath = [];
     readonly Dictionary<CharacterId, long> _waiting = []; // since when the newly opened passage has not been walkable
     readonly Dictionary<CharacterId, TaskBar> _bars = []; // who has the pickaxe in hand
@@ -130,6 +131,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             _readDigs = false;
         }
         PublishFloors(world);
+        _vehicles.Follow(world, _digs, Caves, _floors.Values);
         if (_loadNotice is { } notice && world.Players.Seat(0) is { Faction.Exists: true } host)
         {
             Notice(world, host.Faction.Index, notice);
@@ -306,7 +308,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (world.Buildings.All.Any(b => IsPlayers(b) && Near(b.Position)) || Settled(world).Any(o => o != c && Vector3.Distance(o.Origin, c.Origin) < o.Reach + c.Reach + 100)) return true;
         for (int s = 0; s < world.Characters.HighWater; s++)
             if (world.Characters.Next[s].Alive && world.Characters.Cold(s) is { IsPlayer: true } && Near(world.Characters.Next[s].Position)) return true;
-        return false;
+        return _vehicles.At(world, Near);
     }
 
     /// The right click on the pickaxe, inside the backpack: stops what they are doing and repairs it.

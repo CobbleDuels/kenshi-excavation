@@ -102,6 +102,8 @@ public sealed partial class DigWork
         for (int i = 0; i < table.HighWater; i++)
             if (table.Cold(i) is not null && table.Next[i].Position is var p && InCut(p) && !Supported(p))
                 return "Clear the excavation and ramp, then try again";
+        if (_vehicles.At(world, p => InCut(p) && !(opening && Supported(p with { Y = MathF.Min(p.Y, MathF.Max(link.Upper, p.Y - 30)) }))))
+            return "Drive the vehicle away from the excavation and ramp first";
         return null;
     }
 }

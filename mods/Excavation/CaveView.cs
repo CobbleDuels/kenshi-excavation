@@ -745,22 +745,9 @@ static class CaveView
         // The rock drawn stays up to the walls of what is set into it: a hole in it shows the building.
         foreach (var set in patches.All)
             if (set.Id.StartsWith(_c.Id + "/" + Fused.Prefix, StringComparison.Ordinal)) patches = patches.Without(set.Id);
-        foreach (var o in _digs)
-            if (o.Below is not null) patches = patches.Without(_c.Id + "/" + o.Id);
-            else if (!o.Downward && !o.IsRamp)
-            {
-                patches = patches.Without(_c.Id + "/" + o.Id);
-                // Coming out of a cave there is no mouth on the outside: the mountain above stays as it is.
-                if (FromCave(new Tunnel(o.Plan, o.Floor, 0), _caves).Throat is null && Mouths.GetValue(o, d => new(d.Entrance())).Item1 is { } entrance) patches = patches.With(entrance);
-            }
-        foreach (var cave in _caves)
-        {
-            string id = _c.Id + "/" + cave.Id;
-            if (patches.Find(id) is { } trench) patches = patches.Without(id).With(EntranceOf(cave, trench));
-        }
-        // The way down to a gate is dug into the trench of the cave.
-        foreach (var way in patches.All)
-            if (way.Id.StartsWith(_c.Id + "/" + Fused.WayPrefix, StringComparison.Ordinal)) patches = patches.Without(way.Id).With(way);
+        // Coming out of a cave there is no mouth on the outside: the mountain above stays as it is.
+        patches = Outside.Of(patches, _c.Id, _digs, _caves,
+            o => FromCave(new Tunnel(o.Plan, o.Floor, 0), _caves).Throat is null ? Mouths.GetValue(o, d => new(d.Entrance())).Item1 : null, EntranceOf);
         Layer.Publish(patches);
         Layer.PublishMaps(game.Maps);
     }

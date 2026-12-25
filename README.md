@@ -82,6 +82,7 @@ The in-game guide "How to dig a base" explains the rest.
 - A save made with a newer version loses its digs if you go back to an older one.
 - To remove the mod from a save, open digging mode, press `?` and use **Close all caves**, then save. Your own digs stay as they are.
 - The mod needs MeitouClient 0.46.2 or newer. The last version it was tested on is 0.49.1. On newer versions some features may switch off.
+- Vehicles from **Vehicle Framework** (Mad Beep: Bugman Road) stand on the mountain over a cave instead of falling in, and can drive into tunnels and caves they fit in. A driver finds the way on one level only: to cross a floor with a dig under it, or to change levels, drive by hand.
 
 ## Found a bug?
 
@@ -114,6 +115,7 @@ It checks that caves and towns go on living without an error, that a base surviv
 - `-- --kenshi <folder>` and `-- --meitou <folder>` if they are not in the usual place.
 - `-- import` runs only the tests with "import" in their name.
 - `-- --mod <folder>` tests another build of the mod, to see since when something is broken.
+- `-- --vehicles <folder>` also runs the vehicle tests. The folder has to hold the folders of Vehicle Framework and Mad Beep.
 
 ## License
 

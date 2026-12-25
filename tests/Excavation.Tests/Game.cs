@@ -24,6 +24,7 @@ sealed class Game : IDisposable
     readonly string _scratch = Directory.CreateTempSubdirectory("excavation-tests-").FullName;
     World? _world;
 
+    public ModTerrain Terrain => _terrain;
     public GameDatabase Db { get; }
     public PopulationData Data { get; }
     public List<string> Faults { get; } = [];
@@ -32,10 +33,16 @@ sealed class Game : IDisposable
     public Meitou.Simulation.Network.ModCommands Commands => _mods.Simulation!.Commands;
     public int Player => Data.PlayerFaction;
 
-    public Game(string kenshi, string mod)
+    /// Has the vehicles of other mods (VehicleFramework and MadBeep) too.
+    public bool HasVehicles { get; }
+
+    public Game(string kenshi, string mod, string? vehicles = null)
     {
         var install = GameInstall.Open(kenshi);
         List<ModInfo> enabled = [new ModInfo("Excavation", Path.Combine(mod, "Excavation.mod"), ModSource.Local)];
+        if (HasVehicles = vehicles is not null)
+            foreach (string name in new[] { "VehicleFramework", "MadBeep" })
+                enabled.Add(new ModInfo(name, Path.Combine(vehicles!, name, name + ".mod"), ModSource.Local));
         _mods = ModHost.Prepare(enabled);
         // The mod changes the game's data while it loads, as in the game.
         Db = GameDatabase.Load(LoadOrder.FromInstall(install), data => _mods.EditData(data, enabled.Select(m => m.Name).ToHashSet()));
@@ -46,6 +53,7 @@ sealed class Game : IDisposable
             buildings: buildings, roads: _levels.Roads(), townZones: _levels.TownZones(), level: _levels.Level);
         _mods.Start(new ModHostOptions(enabled, Db, Data, () => _world!));
         if (_mods.Mods.Count == 0) throw new InvalidOperationException("The game did not load the mod: " + string.Join("; ", _mods.Notices));
+        if (_mods.Mods.Count != enabled.Count) throw new InvalidOperationException("The game did not load the vehicles: " + string.Join("; ", _mods.Notices));
         _mods.Terrain.Install = install;
         _terrain = new(_mods.Terrain, () => _world, Mod);
         _walk = new(Height);

@@ -48,6 +48,11 @@ public sealed partial class DigWork
                 return;
             }
         }
+        if (_vehicles.At(world, at => AtRisk(at) is not null))
+        {
+            Notice(world, faction, "Drive the vehicles out of the caves before closing them.");
+            return;
+        }
         var footprint = world.SystemOf<ConstructionSystem>()?.Settings.Footprint;
         foreach (var site in world.Buildings.All)
             if ((!site.TownBuilt || world.Players.Of(site.Owner) is not null)
