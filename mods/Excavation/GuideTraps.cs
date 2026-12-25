@@ -141,16 +141,20 @@ sealed partial class TownGuides
             crime.AssignBounty(world, body.Id, body.Cold.Faction, Bounty);
         }
         Leave(world, faction, guide, arrived: true);
-        if (Away(world, cave) is { } away) world.GiveOrder(body.Id, TaskType.MoveCusOrdered, point: away);
+        Pace(world, body, Run);
+        // The gang comes the other way, and he has seen what they do to people.
+        Vector2? shun = guide.Trick == Trick.Gang && world.Platoons.FindByTag(mod, GangTag(faction)) is { } friends ? friends.Position : null;
+        if (Away(world, cave.Mouth, -cave.Forward, shun) is { } away) world.GiveOrder(body.Id, TaskType.MoveCusOrdered, point: away);
     }
 
-    /// The two closest of them go for him. What comes of it is up to them, and to his legs.
+    /// The closest of them go for him, two at the most and never more than half: the others have work to do. What comes of it is up to them, and to his legs.
     internal bool TurnOn(World world, IEnumerable<string> groups, CharacterId him, Vector3 at)
     {
         var table = world.Characters;
         var angry = groups.Select(tag => world.Platoons.FindByTag(mod, tag)).OfType<Platoon>().Where(p => p.State == PlatoonState.Loaded)
             .SelectMany(p => world.Squads.Find(p.SquadId)?.Members ?? []).Where(id => table.TryResolveNext(id, out int slot) && Rumours.Talks(table, slot))
-            .OrderBy(id => Vector3.DistanceSquared(table.Next[id.Slot].Position, at)).ThenBy(id => id.Slot).Take(2).ToArray();
+            .OrderBy(id => Vector3.DistanceSquared(table.Next[id.Slot].Position, at)).ThenBy(id => id.Slot).ToArray();
+        angry = angry[..Math.Min(2, (angry.Length + 1) / 2)];
         foreach (var id in angry) world.GiveOrder(id, TaskType.FocusedMeleeAttack, him);
         return angry.Length > 0;
     }
@@ -178,14 +182,27 @@ sealed partial class TownGuides
         return new(door.X, world.Walkability.GroundHeight(door.X, door.Y), door.Y);
     }
 
-    static Vector3? Away(World world, Cave cave)
+    /// Left to his own mind he would come strolling back to those he cheated.
+    static void Flee(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body, (CharacterId Id, Vector3 At)[] clan)
     {
-        foreach (float turn in (float[])[0, 0.5f, -0.5f, 1, -1])
+        if (!Rumours.Talks(world.Characters, body.Id.Slot)) return;
+        Pace(world, body, Run);
+        if (clan.Length == 0 || body.Cold.OrderQueue.Front is { Row: TaskType.MoveCusOrdered }) return;
+        var way = OnMap(body.At) - OnMap(Closest(clan, OnMap(body.At)).At);
+        if (way.Length() > 1 && Away(world, OnMap(body.At), Vector2.Normalize(way)) is { } away) world.GiveOrder(body.Id, TaskType.MoveCusOrdered, point: away);
+    }
+
+    static Vector3? Away(World world, Vector2 from, Vector2 way, Vector2? shun = null)
+    {
+        float[] turns = [0, 0.5f, -0.5f, 1, -1];
+        foreach (float turn in shun is { } them ? turns.OrderByDescending(t => Vector2.DistanceSquared(To(t), them)) : turns.AsEnumerable())
         {
-            var at = cave.Mouth + Cave.Outward(cave.Forward, turn) * 1800;
+            var at = To(turn);
             if (world.Walkability.IsWalkable(at.X, at.Y)) return new(at.X, world.Walkability.GroundHeight(at.X, at.Y), at.Y);
         }
         return null;
+
+        Vector2 To(float turn) => from + Vector2.TransformNormal(way, Matrix3x2.CreateRotation(turn)) * 1800;
     }
 
     /// The gang of a liar: they come in after their prey, and are ordinary bandits again when it is over.

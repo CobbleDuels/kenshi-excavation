@@ -53,6 +53,8 @@ static class GuideTests
         var goal = TownGuides.Goal(trip.World, trip.Turn.Guide!)!.Mouth;
         float Left() => Vector2.Distance(new(trip.Him.At.X, trip.Him.At.Z), goal);
         float left = Left();
+        var step = Vector2.Normalize(goal - new Vector2(trip.At.X, trip.At.Z)) * 150;
+        trip.World.GiveOrder(trip.Person, TaskType.MoveCusOrdered, point: trip.At + new Vector3(step.X, 0, step.Y));
         trip.Follow(1500, () => Left() < left - 500, "he did not go on with them");
     }
 
@@ -82,7 +84,7 @@ static class GuideTests
             work.Caves = Trap is null ? [town] : [Trap, town];
             work._checkTerrain = true;
             var goal = Trap ?? town;
-            game.AddPlayer(World, goal.Mouth - goal.Forward * (Trap is null ? 3000 : 1500));
+            game.AddPlayer(World, goal.Mouth - goal.Forward * (Trap is null ? 10000 : 1500));
             World.TellReady(false);
             Guides = World.SystemOf<TownGuides>()!;
             Until(3000, () => Guides._turns.ContainsKey(game.Player) && (Trap is null || Trap.Populated), "no guide is due, or nobody settled the cave");
@@ -172,13 +174,15 @@ static class GuideTests
         for (int time = 1; time <= 2; time++)
         {
             trip.World.Commands.Enqueue(new TalkOrder(trip.Person, trip.Him.Id) { Tick = trip.World.Tick });
-            trip.Until(900, () => dialogue.PublishConversation()?.Npc == trip.Him.Id, $"no conversation on the way, time {time}");
+            trip.Until(900, () => dialogue.PublishConversation()?.Npc == trip.Him.Id, $"no conversation on the way, time {time}",
+                () => $" order {trip.World.Characters.Cold(trip.Person.Slot)?.OrderQueue.Front?.Row}, his {trip.Him.Cold.OrderQueue.Front?.Row}, {Vector3.Distance(trip.Him.At, trip.At):0} apart");
             Check.Equal("Nothing. Go on.", string.Join("|", dialogue._opens[0].Choices.Select(c => c.Text)), "the replies on the way");
             var at = trip.Him.At;
             trip.Run(200);
             Check.True(Vector3.Distance(trip.Him.At, at) < 60, "he walked on in the middle of a talk");
             trip.World.Commands.Enqueue(new DialogueChoice(0) { Tick = trip.World.Tick });
             trip.Until(100, () => dialogue.PublishConversation() is null, "the conversation did not close");
+            trip.Run(40); // he is ready for the next one within a second
         }
         trip.Said.Clear();
         trip.Tell(GuideAnswer.Far);
@@ -284,6 +288,26 @@ static class GuideTests
         Check.True(trip.World.Characters.Cold(id.Slot) is { Inventory: { } pocket }
             && pocket.All().Where(i => i.ItemFunction == Meitou.Simulation.Player.PlayerSystem.MoneyFunction).Sum(i => i.Quantity * game.Data.Items!.Info(i.Record)!.Value) >= pay, "the pay is not in his pocket");
         Console.WriteLine("     " + string.Join("\n     ", trip.Said.TakeLast(4)));
+        if (trick == TownGuides.Trick.Purse)
+        {
+            // He runs for it: a walk is 17 a second.
+            trip.Run(60);
+            var start = trip.World.Characters.Next[id.Slot].Position;
+            trip.Run(60);
+            float pace = Vector3.Distance(trip.World.Characters.Next[id.Slot].Position, start) / 2;
+            Check.True(pace > 45, $"he strolls away, {pace:0} a second");
+            // And does not come back.
+            float From() => trip.Guides.Body(trip.World, game.Player) is { } him ? Vector3.Distance(him.At, trip.At) : float.MaxValue;
+            float most = 0;
+            for (int i = 0; i < 40; i++)
+            {
+                trip.Run(50);
+                Check.True(From() > most - 400, $"he comes back: {most:0} away, and then {From():0}");
+                most = Math.Max(most, From());
+            }
+            Check.True(most > 2500, $"he stopped {most:0} away");
+            return;
+        }
         if (trick is TownGuides.Trick.Lair or TownGuides.Trick.Beasts)
         {
             // Those who live there may go for him too.

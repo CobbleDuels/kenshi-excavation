@@ -15,7 +15,7 @@ sealed partial class TownGuides
 {
     const float Nearly = 900;
     /// In game hours, of which one is not quite two minutes: between two lines of an exchange, and between two exchanges.
-    const double Pause = 0.075, Silence = 0.35, MoreSilence = 0.25;
+    const double Pause = 0.075, Silence = 0.22, MoreSilence = 0.2;
     /// Of the honest ones, how many talk like scoundrels.
     const double Rogues = 0.4;
     const double Rests = 0.5;
@@ -91,7 +91,7 @@ sealed partial class TownGuides
         ];
     }
 
-    /// Everything he has to tell on this trip, in his order: something of his own after each bit of small talk.
+    /// Everything he has to tell on this trip, in his order: something of his own before each bit of small talk, so that a short trip has its hint too.
     static string[][] Topics(int faction, int count, Guide guide)
     {
         var dice = Dice(faction, count * 17 + 3);
@@ -99,8 +99,8 @@ sealed partial class TownGuides
         var all = new List<string[]>();
         for (int i = 0; i < common.Length; i++)
         {
-            all.Add(common[i]);
             if (i < own.Length) all.Add(own[i]);
+            all.Add(common[i]);
         }
         return [.. all];
 

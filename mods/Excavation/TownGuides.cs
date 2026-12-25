@@ -27,7 +27,8 @@ sealed record GuideOffers(GuideOffer[] Offers);
 sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IModSaveData, IStateHashed
 {
     const int Format = 2, Every = 30;
-    const float Close = 70, Apart = 420, Lost = 2500, Together = 220, TooFar = 65000;
+    const float Close = 70, Apart = 420, Lost = 2500, Together = 220, Beside = 110, TooFar = 65000;
+    const byte Stroll = 0, Jog = 1, Run = 2;
     const double Patience = 8, LongestTrip = 48, Goodbye = 12;
     /// What he says when he is spoken to. The game's own people of his kind have no word for a player outside a cage, and then no window opens for the replies.
     internal const string Talk = "guide-talk-excavation.mod", TalkLine = "guide-line-excavation.mod", TalkLater = "guide-later-excavation.mod";
@@ -227,7 +228,8 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
         }
         if (guide.Stage == Stage.Leaving)
         {
-            // He walks his own way and is taken out of the world as soon as he is out of everybody's sight.
+            // He walks his own way and is taken out of the world as soon as he is out of everybody's sight. A liar runs.
+            if (guide.Trap != 0 && Body(world, faction) is { } fleeing) Flee(world, fleeing, clan);
             if (p.State == PlatoonState.Unloaded && population.DespawnPlatoon(world, p.Id)) return false;
             if (now < guide.Until) return true;
             Release(world, p);
@@ -317,7 +319,7 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
             case Stage.Leading:
                 if (guide.Waiting) Fuss(world, guide, body.Id, near.Id, Again);
                 guide.Waiting = false;
-                Walk(world, body, Door(world, cave));
+                Walk(world, body, Door(world, cave), gap < Beside ? Jog : Stroll); // no faster than they come along
                 Chat(world, faction, turn, guide, body, clan, cave);
                 break;
             case Stage.Luring:
@@ -375,8 +377,16 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
         if (body.Cold.OrderQueue.Front is { Row: TaskType.StayCloseToTarget }) PlayerOrders.Stop(world, body.Id.Slot, body.Cold);
     }
 
-    static void Walk(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body, Vector3 to)
+    /// His own mind would stroll. The order starts with the pace he had, so both are set.
+    static void Pace(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body, byte pace)
     {
+        body.Cold.RunSpeed = pace;
+        if (body.Cold.Running?.Row == TaskType.MoveCusOrdered) world.Characters.Next[body.Id.Slot].Mode = pace;
+    }
+
+    static void Walk(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body, Vector3 to, byte pace = Jog)
+    {
+        Pace(world, body, pace);
         if (body.Cold.Running?.Row == TaskType.MoveCusOrdered && body.Cold.OrderQueue.Front?.Point is { } goal && Vector3.DistanceSquared(goal, to) < 60 * 60) return;
         world.GiveOrder(body.Id, TaskType.MoveCusOrdered, point: to);
     }
