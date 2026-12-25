@@ -18,7 +18,8 @@ static class Residents
     // The game's own behaviors: attack anyone, or only enemies; either way without wandering off across the map.
     internal const string AttackAll = "47957-rebirth.mod";
     internal const string AttackEnemies = "96361-rebirth.mod";
-    const string RobotSpiders = "62778-rebirth.mod", Guards = "55647-rebirth.mod", AncientMachines = "42085-rebirth.mod", Savages = "3943-gamedata.base";
+    const string RobotSpiders = "62778-rebirth.mod", Guards = "55647-rebirth.mod", Savages = "3943-gamedata.base";
+    internal const string AncientMachines = "42085-rebirth.mod";
     internal const string DustBandits = "1302-gamedata.base", DustFaction = "200-gamedata.base";
     internal const string TownFaction = "1233-gamedata.base", TownGuards = "98561-rebirth.mod", TownFolk = "1125-gamedata.base";
     internal const string TownShop = "50357-rebirth.mod", TownRecruits = "50563-Dialogue.mod", TownIdle = "3011-gamedata.base";
@@ -63,14 +64,14 @@ static class Residents
         "62658-Dialogue.mod", "42087-rebirth.mod", // traveller and skeleton searcher
     ];
 
-    internal const string Cage = "1783-gamedata.base";
-    const string Campfire = "16848-nodes_otto1.mod", Bed = "16845-nodes_otto1.mod", Chest = "3466-otto.mod", Torch = "5437-new_furniture_otto.mod", LargeTorch = "44905-rebirth.mod",
+    internal const string Cage = "1783-gamedata.base", Chest = "3466-otto.mod", AncientCrate = "14394-Newwworld.mod";
+    const string Campfire = "16848-nodes_otto1.mod", Bed = "16845-nodes_otto1.mod", Torch = "5437-new_furniture_otto.mod", LargeTorch = "44905-rebirth.mod",
         Boxes = "5193-TwoStorey.mod", Throne = "56107-Newwworld.mod", Barrels = "896-gamedata.base";
     static readonly string[] Tents = ["18026-small_changes_otto.mod", "2330-Cannibals.mod", "2614-Cannibals.mod"];
     const string LargeTent = "18028-small_changes_otto.mod";
-    const string AncientHouse = "3793-TwoStorey.mod", Machine = "48455-rebirth.mod", RobotBed = "64650-Newwworld.mod", Refinery = "42169-gamedata.base", AncientCrate = "14394-Newwworld.mod";
+    const string AncientHouse = "3793-TwoStorey.mod", Machine = "48455-rebirth.mod", RobotBed = "64650-Newwworld.mod", Refinery = "42169-gamedata.base";
 
-    static readonly (string Item, int Limit)[] Common =
+    internal static readonly (string Item, int Limit)[] Common =
     [
         ("1866-gamedata.base", 6), // raw iron
         ("42158-gamedata.base", 4), // copper
@@ -379,6 +380,7 @@ static class Residents
                 cave.Furnished = true;
             }
             cave.LootWave = cave.Waves + 1;
+            if (!beast) world.SystemOf<Chests>()?.Restock(world, cave);
         }
 
         // Bandits and hostile factions attack whoever comes in; the others only enemies.

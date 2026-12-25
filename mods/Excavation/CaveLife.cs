@@ -32,7 +32,11 @@ static class CaveLife
         var close = factions.Where(f => f.Value.Exists(p => Distance(p, c.Mouth) < Nearby || Inside(c, p))).Select(f => f.Key).ToArray();
         var within = factions.Where(f => f.Value.Exists(p => Inside(c, p))).Select(f => f.Key).ToArray();
         bool near = close.Length > 0, inside = within.Length > 0;
-        if (inside || people.Exists(p => Distance(p, c.Mouth) < Discover)) Residents.LeaveLoot(world, c, data, mod);
+        if (inside || people.Exists(p => Distance(p, c.Mouth) < Discover))
+        {
+            Residents.LeaveLoot(world, c, data, mod);
+            if (!c.IsTown) world.SystemOf<Chests>()?.Fill(world, c, data);
+        }
         void Witnesses(string line)
         {
             foreach (int faction in close) notify(faction, line);

@@ -8,7 +8,7 @@ namespace Excavation;
 /// The mod keeps numbers, so the ids behind them go into the save as well, and the numbers are put right before the first tick.
 sealed class FactionNumbers(string mod) : IModSaveData, IKept, IWorldReady
 {
-    const int Format = 1;
+    const int Format = 2; // 2: the chests are kept too
 
     World? _world;
     string[] _saved = []; // by number; empty for a save made before the ids were kept
@@ -56,7 +56,7 @@ sealed class FactionNumbers(string mod) : IModSaveData, IKept, IWorldReady
     void Load(Stream s)
     {
         using var r = new BinaryReader(s, System.Text.Encoding.UTF8, leaveOpen: true);
-        if (r.ReadInt32() != Format) throw new InvalidDataException("Unknown faction save format.");
+        if (r.ReadInt32() is not (1 or Format)) throw new InvalidDataException("Unknown faction save format.");
         _saved = new string[r.ReadInt32()];
         for (int i = 0; i < _saved.Length; i++) _saved[i] = r.ReadString();
     }
