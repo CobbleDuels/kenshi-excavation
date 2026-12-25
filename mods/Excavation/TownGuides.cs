@@ -200,7 +200,9 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
             // Out of sight he comes after the closest of the clan, so nobody can lose him by accident.
             if (clan.Length > 0 && !work.Caves.Any(c => c.Holds(Closest(clan, p.Position).At))) PopulationSystem.SendPlatoon(world, p.Id, mod, Closest(clan, p.Position).Id);
             else PopulationSystem.SendPlatoon(world, p.Id, mod, (Vector2?)null);
-            return clan.Length > 0 || LeftAlone(world, faction, guide);
+            if (clan.Length == 0) return LeftAlone(world, faction, guide);
+            guide.Alone = 0; // the way to them may take longer than his patience with those who are gone
+            return true;
         }
 
         if (clan.Length == 0) return LeftAlone(world, faction, guide);
@@ -233,8 +235,8 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
                 Rumours.Say(world, body.Id, near.Id, "Here it is. I go no further.");
                 return Leave(world, faction, guide, arrived: true);
             case Stage.Leading when gap > Apart || guide.Waiting && gap > Together:
-                if (!guide.Waiting) Stand(world, body);
                 guide.Waiting = true;
+                Stay(world, body, near.Id);
                 break;
             case Stage.Leading:
                 guide.Waiting = false;
@@ -275,6 +277,12 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
     static void Attend(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body, CharacterId who)
     {
         if (world.SystemOf<DialogueSystem>() is { } dialogue && !dialogue.InOpenTalk(body.Id) && dialogue._interrupts.TryAdd(body.Id, Talk)) dialogue._talkVersion++;
+        Stay(world, body, who);
+    }
+
+    /// He goes back to that person when he is away from them. An order to stand where he is ends at once, and then he walks on.
+    static void Stay(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body, CharacterId who)
+    {
         if (body.Cold.OrderQueue.Front is not { Row: TaskType.StayCloseToTarget } order || order.Target != who) world.GiveOrder(body.Id, TaskType.StayCloseToTarget, target: who);
     }
 
@@ -284,8 +292,6 @@ sealed class TownGuides(string mod, DigSettings settings) : ISnapshotSource, IMo
         if (world.SystemOf<DialogueSystem>() is { } dialogue && dialogue._interrupts.GetValueOrDefault(body.Id) == Talk && dialogue._interrupts.Remove(body.Id)) dialogue._talkVersion++;
         if (body.Cold.OrderQueue.Front is { Row: TaskType.StayCloseToTarget }) PlayerOrders.Stop(world, body.Id.Slot, body.Cold);
     }
-
-    static void Stand(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body) => world.GiveOrder(body.Id, TaskType.MoveCusOrdered, point: body.At);
 
     static void Walk(World world, (CharacterId Id, CharacterCold Cold, Vector3 At) body, Vector3 to)
     {

@@ -1,5 +1,6 @@
 using Meitou.Data.Gameplay.Ai;
 using Meitou.Simulation.Dialogue;
+using Meitou.Simulation;
 using Meitou.Simulation.Factions;
 
 namespace Excavation.Tests;
@@ -12,7 +13,8 @@ static class LifeTests
         ("life: a town fills up and a traveler comes", Town),
         ("life: the ore of a cave runs out", OreRunsOut),
         ("life: a guide makes his offer once, talks and takes a no", Guide),
-        ("life: a paid guide leads the way", Led),
+        ("life: a paid guide leads the way, waits and arrives", Led),
+        ("life: a guide serves the clan he came to and no other", OtherClan),
     ];
 
     static void Town(Game game)
@@ -138,14 +140,90 @@ static class LifeTests
 
         // They follow him, and he takes them nearer.
         float before = Left();
-        for (int i = 0; i < 40; i++)
-        {
-            if (guides.Body(world, game.Player) is { } now) world.GiveOrder(person, TaskType.MoveCusOrdered, point: now.At);
-            game.Run(world, 30);
-        }
-        Check.True(Left() < before - 300, $"he did not lead: {before:0} away, then {Left():0}");
+        Follow(20);
+        Check.True(Left() < before - 200, $"he did not lead: {before:0} away, then {Left():0}");
 
+        // They stop: he does not go on without them.
+        var place = TownGuides.Players(world)[0].At;
+        world.GiveOrder(person, TaskType.MoveCusOrdered, point: TownGuides.Players(world)[0].At);
+        float farthest = 0;
+        for (int i = 0; i < 150; i++)
+        {
+            game.Run(world, 10);
+            farthest = Math.Max(farthest, Gap());
+        }
+        Check.True(farthest < 600, $"he left them {farthest:0} behind");
+        Check.Equal(TownGuides.Stage.Leading, turn.Guide!.Stage, "stage while they rest");
+
+        // They run far ahead of him. He comes after them out of sight, however long it takes, and still leads on.
+        var ahead = TownGuides.Players(world)[0].At with { Y = 0 } + new System.Numerics.Vector3(town.Forward.X, 0, town.Forward.Y) * -9000;
+        ahead.Y = game.Height(ahead.X, ahead.Z);
+        world.Commands.Enqueue(new DebugTeleport([person], ahead) { Tick = world.Tick });
+        world.ViewPosition = ahead;
+        world.Commands.Enqueue(new FocusCommand(ahead) { Tick = world.Tick });
+        for (int i = 0; i < 100 && guides.Body(world, game.Player) is not null; i++) game.Run(world, 30);
+        Check.True(guides.Body(world, game.Player) is null, "he is still in sight");
+        if (turn.Guide!.Alone > 0) turn.Guide.Alone -= 4; // as after a way of some hours
+        for (int i = 0; i < 900 && turn.Guide?.Stage == TownGuides.Stage.Leading && Gap() > 300; i++) game.Run(world, 30);
+        Check.Equal(TownGuides.Stage.Leading, turn.Guide?.Stage, "stage after the way on their heels");
+        Check.True(Gap() <= 300, "he did not find them");
+        world.Commands.Enqueue(new DebugTeleport([person, guides.Body(world, game.Player)!.Value.Id], place) { Tick = world.Tick });
+        world.ViewPosition = place;
+        world.Commands.Enqueue(new FocusCommand(place) { Tick = world.Tick });
+        game.Run(world, 60);
+
+        // They go on, and he takes them to the mouth.
+        for (int i = 0; i < 16 && turn.Guide?.Stage == TownGuides.Stage.Leading; i++) Follow(20);
+        Check.Equal(TownGuides.Stage.Leaving, turn.Guide?.Stage, "stage at the end of the way");
+        Check.True(Left() < 400, $"he stopped {Left():0} away from the town");
+        var there = TownGuides.Players(world)[0].At;
+        Check.True(System.Numerics.Vector2.Distance(new(there.X, there.Z), town.Mouth) < 500, "they are not at the town");
+
+        void Follow(int times)
+        {
+            for (int i = 0; i < times; i++)
+            {
+                if (guides.Body(world, game.Player) is { } now) world.GiveOrder(person, TaskType.MoveCusOrdered, point: now.At);
+                game.Run(world, 30);
+            }
+        }
+
+        float Gap() => guides.Body(world, game.Player) is { } b ? System.Numerics.Vector3.Distance(b.At, TownGuides.Players(world)[0].At) : float.MaxValue;
         float Left() => guides.Body(world, game.Player) is { } b ? System.Numerics.Vector2.Distance(new(b.At.X, b.At.Z), town.Mouth) : float.MaxValue;
+    }
+
+    static void OtherClan(Game game)
+    {
+        using var world = game.NewWorld();
+        int other = game.Data.Relations.Count;
+        game.Data.Relations.AddClan("clan_1", "Ana");
+        int seat = world.Players.AddSeat(world.Players.AddFaction(other)).Id;
+        var town = game.FindCave(world, CaveKind.Town, 5000001, c => c.Chambered);
+        world.SystemOf<DigWork>()!.Caves = [town];
+        world.SystemOf<DigWork>()!._checkTerrain = true;
+        game.AddPlayer(world, town.Mouth - town.Forward * 3000);
+        world.TellReady(false);
+        var guides = world.SystemOf<TownGuides>()!;
+        for (int i = 0; i < 300 && !guides._turns.ContainsKey(game.Player); i++) game.Run(world, 10);
+        var turn = guides._turns[game.Player];
+        turn.Next = 0;
+        for (int i = 0; i < 600 && turn.Guide?.Stage != TownGuides.Stage.Offering; i++) game.Run(world, 10);
+        game.Run(world, 30);
+        Check.True(guides._offers.Offers.All(o => o.Faction == game.Player) && ((GuideOffers)guides.Publish(world)).Offers.All(o => o.Faction == game.Player), "the offer is shown to another clan");
+
+        // An answer from the other clan, with its own person or with somebody else's, changes nothing.
+        var npc = guides.Body(world, game.Player)!.Value.Id;
+        var person = TownGuides.Players(world)[0].Id;
+        var gate = new Meitou.Simulation.Replication.CommandGate(new Meitou.Simulation.Replication.CommandWire(game.Commands));
+        foreach (var answer in new[] { GuideAnswer.Decline, GuideAnswer.Tell, GuideAnswer.Lead })
+        {
+            var order = new AnswerGuide(npc, person, answer) { Tick = world.Tick };
+            Check.True(game.Commands.TryDecode(game.Commands.Encode(order)!, seat, out var read), "the answer cannot be read");
+            if (gate.Admit(world, read!, false, out var admitted) == Meitou.Simulation.Replication.CommandVerdict.Accepted) world.Commands.Enqueue(admitted);
+            game.Run(world, 5);
+            Check.Equal(TownGuides.Stage.Offering, turn.Guide?.Stage, $"stage after {answer} from another clan");
+        }
+        Check.True(!guides._turns.TryGetValue(other, out var theirs) || theirs.Guide is null, "a guide came to a clan with nobody in the world");
     }
 
     static void OreRunsOut(Game game)
