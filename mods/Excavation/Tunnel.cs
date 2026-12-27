@@ -130,6 +130,21 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
         return float.PositiveInfinity;
     }
 
+    /// Where the hill begins to stand over the floor. The ground before that is level, and the walls of the mouth would stand on it by themselves.
+    internal float Foot(Func<float, float, float> height)
+    {
+        for (float x = Start; x <= End - Tip; x += 0.5f)
+        {
+            float half = Section(x).Width * 0.7f;
+            for (int i = -4; i <= 4; i++)
+            {
+                var p = Plan.ToMap(new(x, half * i / 4));
+                if (height(p.X, p.Y) >= FloorAlong(x) + 1.2f) return x;
+            }
+        }
+        return Start;
+    }
+
     /// Positive inside the space, with both ends open except for what is not dug yet. Depends only on the point and on the piece itself:
     /// neighbors that do the math at the same point get the same number, and that is what closes the seam.
     float Field(Vector2 f, (float Width, float Height) section, float begin, Vector3 m, bool floor = true)
@@ -170,7 +185,8 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
         const float gap = 4;
         var f = Plan.ToShape(x, z);
         var (l, a) = Section(f.X);
-        float above = height(x, z) - FloorAlong(f.X);
+        // One step ahead: a cliff climbs past the curve between two points of this grid, and a strip of it stayed beside the wall.
+        float above = MathF.Max(height(x, z), height(x + Plan.Forward.X * Cell, z + Plan.Forward.Y * Cell)) - FloorAlong(f.X);
         float h = a < 1 ? 0 : (Math.Clamp(above, 0, CenterHeight(a)) - CenterHeight(a)) / a;
         return MathF.Min(within(x, z), l * MathF.Sqrt(1 - h * h) - gap - MathF.Abs(f.Y) + MathF.Max(0, above - 2 * gap));
     });

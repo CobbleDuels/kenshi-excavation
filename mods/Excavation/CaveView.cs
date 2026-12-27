@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using HarmonyLib;
 using Meitou.Data.Ogre;
 using Meitou.Data.Textures;
@@ -43,6 +44,7 @@ static class CaveView
         public Rendered? Current, Next;
         public int Wait;
         public string? Requested; // the signature of the last one requested
+        public bool IsCave;
         public Task<Rendered>? Making;
     }
 
@@ -66,6 +68,10 @@ static class CaveView
     {
         public Vector3[] Glows { get; init; } = [];
         public ModMesh[] Falls { get; init; } = [];
+
+        /// What it was made from: as long as both stay the same, making it again gives the same rock.
+        public string Signature { get; init; } = "";
+        public TerrainPatches Ground { get; init; } = TerrainPatches.Empty;
     }
 
     static readonly Dictionary<string, Drawing> Drawings = [];
@@ -757,7 +763,7 @@ static class CaveView
         if (!_drawCavities) return;
         (_digs, _caves) = (digs, caves);
         Publish();
-        Fused.Follow(snapshot, TerrainEditLayer.Shared.Current, Layer.Current, _c.Id, Folder, digs, caves);
+        Fused.Follow(snapshot, TerrainEditLayer.Shared.Current, Layer.Current, _c.Id, digs, caves);
     }
 
     /// Height of the visible terrain.
@@ -890,8 +896,10 @@ static class CaveView
         foreach (string id in Drawings.Keys.Except(openCavities.Select(t => t.Id)).ToArray())
         {
             Drawings.Remove(id, out var outside);
-            Discard(outside!.Current);
-            Discard(outside.Next);
+            var last = outside!.Next ?? outside.Current;
+            if (outside.Next is not null) Discard(outside.Current);
+            if (last is not null && outside.IsCave) Keep(id, last);
+            else Discard(last);
             outside.Making?.ContinueWith(t => Discard(t.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
         }
         CleanUp();
@@ -901,11 +909,13 @@ static class CaveView
         foreach (var (id, cavity) in openCavities)
         {
             var (neighbors, group, signature) = _links[id];
-            if (!Drawings.TryGetValue(id, out var d)) Drawings[id] = d = new();
+            if (!Drawings.TryGetValue(id, out var d)) Drawings[id] = d = new() { IsCave = cavity is Cave };
             if (d.Next is null && d.Making is null && d.Requested != signature)
             {
                 d.Requested = signature;
-                _queue = d.Making = _queue.ContinueWith(_ => Make(id, cavity, neighbors, group), TaskScheduler.Default);
+                var ground = GroundOf(cavity);
+                if (d.IsCave && Back(id, signature, ground) is { } same) (d.Next, d.Wait) = (same, LoadingFrames);
+                else _queue = d.Making = _queue.ContinueWith(_ => Make(id, cavity, neighbors, group, ground) with { Signature = signature, Ground = ground }, TaskScheduler.Default);
             }
             if (d.Making is { IsCompleted: true } finished)
             {
@@ -946,6 +956,64 @@ static class CaveView
         }
     }
 
+    const int MostKept = 6;
+    const long MostBytes = 400L << 20;
+    static readonly List<(string Id, Rendered Rock, long Bytes)> Kept = []; // the last one left is at the end
+
+    /// The rock of a cave out of sight stays on the disk for when the eye comes back.
+    static void Keep(string id, Rendered rock)
+    {
+        Kept.Add((id, rock, rock.Files.Sum(f => new FileInfo(f) is { Exists: true } file ? file.Length : 0)));
+        while (Kept.Count > MostKept || Kept.Sum(k => k.Bytes) > MostBytes)
+        {
+            Discard(Kept[0].Rock);
+            Kept.RemoveAt(0);
+        }
+    }
+
+    /// The rock kept of this cave, when it would come out the same now.
+    static Rendered? Back(string id, string signature, TerrainPatches ground)
+    {
+        int at = Kept.FindIndex(k => k.Id == id);
+        if (at < 0) return null;
+        var rock = Kept[at].Rock;
+        Kept.RemoveAt(at);
+        if (rock.Signature == signature && rock.Ground.All.SequenceEqual(ground.All)) return rock;
+        Discard(rock);
+        return null;
+    }
+
+    /// The visible ground around a cavity: only the patches that reach it, because each height asked for looks through all of them.
+    static TerrainPatches GroundOf(ICavity c)
+    {
+        float reach = c.Reach + 200;
+        var (c0, r0) = WorldLayout.ToSample(c.Origin.X - reach, c.Origin.Z - reach);
+        var (c1, r1) = WorldLayout.ToSample(c.Origin.X + reach, c.Origin.Z + reach);
+        var near = TerrainPatches.Empty;
+        foreach (var p in Layer.Current.All)
+            if (p.Column0 <= c1 && p.Column0 + p.Columns >= c0 && p.Row0 <= r1 && p.Row0 + p.Rows >= r0) near = near.With(p);
+        return near;
+    }
+
+    static readonly Dictionary<string, int> Used = new(StringComparer.OrdinalIgnoreCase); // how many drawings hold each file
+
+    /// Writes a mesh under a name made from what is in it. The game simplifies each new name for drawing at a distance, which takes seconds,
+    /// so rock that comes out the same has to be the same file. Each call is one use, that Discard gives back.
+    internal static string Store(Mesh mesh, string material, string suffix = ".mesh", Func<Vector3, Vector3, Vector4>? paint = null)
+    {
+        byte[] content = mesh.Write(material, paint);
+        string file = Path.Combine(Folder, $"excavation-{Convert.ToHexStringLower(SHA256.HashData(content))[..24]}{suffix}");
+        lock (Used)
+        {
+            int uses = Used.GetValueOrDefault(file);
+            Used[file] = uses + 1;
+            if (uses > 0) return file;
+        }
+        // Meshes are made one at a time, and nobody else knows the name yet.
+        if (!File.Exists(file) || new FileInfo(file).Length != content.Length) File.WriteAllBytes(file, content);
+        return file;
+    }
+
     const int KeepFor = 60_000; // ms before deleting what left the scene: the game may still be reading it
     static readonly ConcurrentQueue<(long When, string[] Files)> Trash = [];
 
@@ -961,7 +1029,16 @@ static class CaveView
     {
         while (Trash.TryPeek(out var old) && old.When < Environment.TickCount64 && Trash.TryDequeue(out old))
             foreach (string file in old.Files)
-                try { File.Delete(file); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // goes away with the folder
+                lock (Used)
+                {
+                    int uses = Used.GetValueOrDefault(file) - 1;
+                    if (uses > 0) Used[file] = uses; // something drawn or kept has the same rock
+                    else
+                    {
+                        Used.Remove(file);
+                        try { File.Delete(file); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // goes away with the folder
+                    }
+                }
     }
 
     static (string Id, ICavity Cavity)[] _linked = [];
@@ -988,9 +1065,46 @@ static class CaveView
                     if (reached.Add(other)) next.Enqueue(other);
             var group = openCavities.Where(t => reached.Contains(t.Id)).OrderBy(t => t.Cavity is Cave ? 1 : 0).ThenBy(t => t.Id, StringComparer.Ordinal).ToArray();
             _links[id] = ([.. touching[id].Select(t => t.Cavity)], [.. group.Select(t => t.Cavity)],
-                string.Join(',', touching[id].Select(t => t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id))))
+                string.Join(',', touching[id].Select(t => cavity is Cave near && t.Cavity is Tunnel dug ? AsSeenFrom(near, dug).Signature : t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id))))
                     + $" {Darkness} {(cavity is Cave c ? $"{MoodOf(c).Name} {Decorations.Of(c)} {Fused.GateOf(c)?.Id}" : Fused.GateOf(cavity)?.Id)}");
         }
+    }
+
+    static readonly Dictionary<(Cave, Tunnel), (float From, float To)> Reaches = [];
+
+    /// The tunnel as far as it changes the rock of the cave. Each bite moves its end, but what is dug away from the cave changes nothing there,
+    /// and its rock takes long to make. When the tunnel is done it is made once more, for the light.
+    internal static Tunnel AsSeenFrom(Cave cave, Tunnel t)
+    {
+        if (t.End >= t.Plan.Shape.End) return t;
+        if (Reaches.Count > 5_000) Reaches.Clear();
+        var whole = t with { End = t.Plan.Shape.End + 4 };
+        if (!Reaches.TryGetValue((cave, whole), out var reach)) Reaches[(cave, whole)] = reach = ReachIn(cave, whole);
+        return t with { End = Math.Clamp(t.End, reach.From, reach.To) };
+    }
+
+    /// Where along the tunnel its end can be for the cave to notice.
+    static (float From, float To) ReachIn(Cave cave, Tunnel t)
+    {
+        const float step = 12, beside = 48, closing = 40; // how far the light of a wall looks; the rounded end and a little more
+        float first = float.MaxValue, last = float.MinValue;
+        for (float x = t.Start - step; x <= t.End + step; x += step)
+        {
+            float width = t.Section(Math.Clamp(x, t.Start, t.Plan.Shape.End - 24)).Width + beside;
+            for (float y = -width; y <= width; y += step)
+            {
+                var m = t.Plan.ToMap(new(x, y));
+                if (cave.Clearance(m.X, m.Y) < -step) continue;
+                float floor = t.FloorAt(m.X, m.Y), top = t.Ceiling(m.X, m.Y) + beside;
+                for (float h = floor - beside; h <= top; h += step)
+                {
+                    if (cave.Field(new(m.X, h, m.Y)) <= -step) continue;
+                    (first, last) = (MathF.Min(first, x), MathF.Max(last, x));
+                    break;
+                }
+            }
+        }
+        return first > last ? (t.End, t.End) : (first - 2 * step, last + step + closing);
     }
 
     static readonly Dictionary<(Plan, float), float?> Throats = [];
@@ -1096,18 +1210,22 @@ static class CaveView
         else if (dry) inst.Materials = original;
     }
 
-    static Rendered Make(string id, ICavity cavity, ICavity[] neighbors, ICavity[] group)
+    static Rendered Make(string id, ICavity cavity, ICavity[] neighbors, ICavity[] group, TerrainPatches ground)
     {
+        // Not the terrain as it is drawn right now: until the game has loaded it whole it is coarser, and the rock would stay cut to that.
+        var land = new DrawnGround((x, z) => CaveView.Height(x, z, ground));
+        float Height(float x, float z) => land.At(x, z);
         var origin = cavity.Origin;
         float roofStart = cavity is Tunnel tunnel ? tunnel.RoofStart(Height) : float.PositiveInfinity;
+        float foot = cavity is Tunnel { Entrance: not null } entered ? entered.Foot(Height) : float.NegativeInfinity;
         // The terrain shapes the entrance, and the rock does not cross another tunnel.
         var whole = cavity.Rock(neighbors);
         bool gated = cavity is Cave shut && Fused.GateOf(shut) is not null; // the ground in front of it is the gate's
         // The first of the floor goes under the ground it comes out of, except for its edge, which hides the cut from those inside.
         if (cavity is Tunnel { Entrance: not null } ramp) whole.Move(p =>
         {
-            float ground = Height(p.X + origin.X, p.Z + origin.Z) - origin.Y;
-            return p.Y > 0.5f || p.Y + 1.2f < ground || ramp.Plan.ToShape(p.X + origin.X, p.Z + origin.Z).X < ramp.Start + 1 ? p : p with { Y = MathF.Min(p.Y, ground - 0.5f) };
+            float over = Height(p.X + origin.X, p.Z + origin.Z) - origin.Y;
+            return p.Y > 0.5f || p.Y + 1.2f < over || ramp.Plan.ToShape(p.X + origin.X, p.Z + origin.Z).X < ramp.Start + 1 ? p : p with { Y = MathF.Min(p.Y, over - 0.5f) };
         });
         var rock = whole.Clip(p => MathF.Min(Sheltered(p + origin), Apart(p + origin)));
         // From inside, the wide cut would show the sky wherever the wall is missing: there the tunnel is closed up to its mouth.
@@ -1134,7 +1252,7 @@ static class CaveView
                     // On a steep wall the drawn terrain strays further; an unfinished end runs almost flush with it.
                     high += 0.5f * (high - low) + (t.End < t.Plan.Shape.End && x > t.End - 36 ? 8 : 0);
                     pastRoofStart = x - roofStart;
-                    if (pastRoofStart < 0 && t.Entrance is not null) return MathF.Min(Beyond(t, m.X, m.Z, 0.5f), high - m.Y + (m.Y < cavity.FloorAt(m.X, m.Z) + 0.5f ? 12 : 1));
+                    if (pastRoofStart < 0 && t.Entrance is not null) return m.Y < cavity.FloorAt(m.X, m.Z) + 0.5f ? MathF.Min(MathF.Min(Beyond(t, m.X, m.Z, -2), x - foot + 5), high - m.Y + 12) : MathF.Min(x - foot + 1, high - m.Y + 1);
                 }
                 // The drawn ramp goes past the mouth; there the rock closes the sides, up to the height the ground used to have.
                 if (cavity is Cave) high = MathF.Max(high, Original(m.X, m.Z));
@@ -1144,10 +1262,12 @@ static class CaveView
         }
 
         // In front of the hill the ground goes on up to the foot of the slope, at the height people walk on, so the entrance has no edge of its own.
+        // The cut begins a little before that foot: a cliff rises more than its own height within a single step of the mask, and its bottom stayed uncut.
+        // The floor goes further than the cut, and neither goes where the ground lies under them.
         float Beyond(Tunnel t, float x, float z, float step)
         {
             float high = Height(x, z);
-            if (step < 1) foreach (var l in Sides) high = MathF.Max(high, Height(x + l.X, z + l.Y));
+            if (step < -1.5f) foreach (var l in Sides) high = MathF.Max(high, Height(x + l.X, z + l.Y));
             return Math.Clamp(high - t.FloorAt(x, z) - step, -6, 6);
         }
 
@@ -1156,9 +1276,7 @@ static class CaveView
         float Apart(Vector3 m) => neighbors.Where(v => cavity is not Tunnel || v is not Tunnel)
             .Select(v => (cavity is Tunnel != v is Tunnel ? 4 : 2) - v.Field(m)).DefaultIfEmpty(float.MaxValue).Min();
 
-        string name = $"{id}-{Interlocked.Increment(ref _made)}";
-        string holeFile = Path.Combine(Folder, $"excavation-{name}-hole.mesh"),
-            insideFile = Path.Combine(Folder, $"excavation-{name}-inside.mesh");
+        string name = $"{id}-{Interlocked.Increment(ref _made)}"; // two drawings can share files, but not what the game knows them by
         var meshes = new List<(string File, Vector3? Tint)>();
         // One base, one stone: that of the cave it comes out of, or that of the entrance.
         var holder = cavity is Cave ? cavity : group.FirstOrDefault(v => v is Cave) ?? group.FirstOrDefault(v => v.Entrance is not null) ?? cavity;
@@ -1185,35 +1303,30 @@ static class CaveView
             if (Springs.Of(cave, mood!) is { } spring && !neighbors.Any(v => v is Tunnel && v.Field(spring.Foot + new Vector3(0, 8, 0)) > -spring.Reach))
                 foreach (var (water, at) in Springs.Water(spring))
                 {
-                    string file = Path.Combine(Folder, $"excavation-{name}-fall{falls.Count}.mesh");
-                    water.Save(file, Prefix + (falls.Count < 2 ? Springs.Falling : Springs.Foaming), (p, n) => new Vector4(0.62f, 0.66f, 0.68f, 1));
+                    string file = Store(water, Prefix + (falls.Count < 2 ? Springs.Falling : Springs.Foaming), paint: (p, n) => new Vector4(0.62f, 0.66f, 0.68f, 1));
                     falls.Add(new(file, Matrix4x4.CreateTranslation(at)));
                 }
         }
-        (cavity is Tunnel dug ? dug.Mask(Height, (x, z) => dug.Entrance is null || dug.Plan.ToShape(x, z).X >= roofStart ? float.MaxValue : Beyond(dug, x, z, 1.2f)) : cavity.Mask()).Save(holeFile, "");
-        cavity.MaskFromInside(group).Save(insideFile, "");
+        string holeFile = Store(cavity is Tunnel dug ? dug.Mask(Height, (x, z) => dug.Entrance is null || dug.Plan.ToShape(x, z).X >= roofStart ? float.MaxValue : MathF.Min(Beyond(dug, x, z, -1.2f), dug.Plan.ToShape(x, z).X - foot + 3)) : cavity.Mask(), ""), insideFile = Store(cavity.MaskFromInside(group), "");
 
         float a = cavity.Reach;
         Vector2 o = new(origin.X, origin.Z);
         var place = Matrix4x4.CreateTranslation(origin);
         var parts = meshes.GroupBy(m => m.Tint)
-            .Select(g => (Path.GetFileName(g.First().File), g.Key, g.Select(m => new ModMesh(m.File, place)).ToArray()));
-        string screenFile = Path.Combine(Folder, $"excavation-{name}-screen.mesh");
-        if (!screen.Empty) screen.Save(screenFile, cliff);
-        return new([.. parts], [.. meshes.Select(m => m.File), .. falls.Select(f => f.Mesh), holeFile, insideFile, .. screen.Empty ? Array.Empty<string>() : [screenFile]], Volume(holeFile), Volume(insideFile),
-            screen.Empty ? null : (Path.GetFileName(screenFile), rockTint, new ModMesh(screenFile, place))) { Glows = [.. glows], Falls = [.. falls] };
+            .Select((g, i) => ($"{name}-{i}", g.Key, g.Select(m => new ModMesh(m.File, place)).ToArray()));
+        string? screenFile = screen.Empty ? null : Store(screen, cliff);
+        return new([.. parts], [.. meshes.Select(m => m.File), .. falls.Select(f => f.Mesh), holeFile, insideFile, .. screenFile is null ? Array.Empty<string>() : [screenFile]], Volume(holeFile), Volume(insideFile),
+            screenFile is null ? null : ($"{name}-screen", rockTint, new ModMesh(screenFile, place))) { Glows = [.. glows], Falls = [.. falls] };
 
         void Save(Mesh mesh, string material, bool inside)
         {
             if (mesh.Empty) return;
             bool stone = material == cliff;
             string suffix = inside ? ".mesh" : stone ? OutsideStone : OpenSky;
-            string file = Path.Combine(Folder, $"excavation-{name}-{meshes.Count}{suffix}");
             Vector3? tint = inside ? (stone ? rockTint : null) : (stone ? exterior.Stone : exterior.Decoration);
-            meshes.Add((file, tint));
             var dim = material.EndsWith("|glow", StringComparison.Ordinal) ? new Vector4(0.1f, 0.36f, 0.33f, 1) : material.EndsWith("|water", StringComparison.Ordinal) ? new(0.2f, 0.25f, 0.26f, 1) : Vector4.One;
             var coarse = Coarse();
-            mesh.Save(file, material, !inside ? stone && mood is not null ? (p, n) => Outer(p + origin, n) : null : stone ? (p, n) => Paint(p + origin, n, true) : dim == Vector4.One ? coarse : (p, n) => dim);
+            meshes.Add((Store(mesh, material, suffix, !inside ? stone && mood is not null ? (p, n) => Outer(p + origin, n) : null : stone ? (p, n) => Paint(p + origin, n, true) : dim == Vector4.One ? coarse : (p, n) => dim), tint));
         }
 
         // Plants and bones have many tiny faces close together: they share the light of the spot they stand on.

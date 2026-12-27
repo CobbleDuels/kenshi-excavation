@@ -270,10 +270,14 @@ public sealed partial class Dig
         if (Downward || IsRamp || Plan.Setback == 0 || Plan.Link > 0) return [];
         byte[] marks = [];
         ushort raw = WorldLayout.HeightToRaw(_floor);
-        foreach (int n in _bites.Where(m => m.Open && m.Center.X < 0).SelectMany(m => m.Samples))
+        foreach (int n in _bites.Where(m => m.Open && m.Center.X < Step).SelectMany(m => m.Samples).Where(AtMouth))
             if (raw != _ground[n]) SetBit(ref marks, n);
         return marks;
     }
+
+    /// Up to half a step past the wall: where the foot of the hill runs at an angle, the points on the wall itself already stand over the floor, and the
+    /// mouth began earlier at one side than in the middle.
+    bool AtMouth(int n) => SamplePoint(n) is var at && Plan.ToShape(at.X, at.Y).X < 9;
 
     /// One bit per terrain point; the array is only made once a bit is set.
     void SetBit(ref byte[] bits, int n)

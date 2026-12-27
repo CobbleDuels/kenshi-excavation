@@ -146,7 +146,9 @@ public sealed class Mesh
     }
 
     /// "paint" gives each point a colour the texture is multiplied by; its fourth number is how much of the first texture shows over the second.
-    public void Save(string file, string material, Func<Vector3, Vector3, Vector4>? paint = null)
+    public void Save(string file, string material, Func<Vector3, Vector3, Vector4>? paint = null) => File.WriteAllBytes(file, Write(material, paint));
+
+    internal byte[] Write(string material, Func<Vector3, Vector3, Vector4>? paint = null)
     {
         int perPoint = paint is null ? 44 : 48;
         // Each corner once, on a few cores: the rock repeats every point about six times.
@@ -212,12 +214,12 @@ public sealed class Mesh
                 b.Write(MathF.Max(min.Length(), max.Length()));
             }));
         });
-        File.WriteAllBytes(file, Bytes(w =>
+        return Bytes(w =>
         {
             w.Write((ushort)0x1000);
             Text(w, "[MeshSerializer_v1.8]");
             Chunk(w, 0x3000, mesh);
-        }));
+        });
 
         static void Element(BinaryWriter w, ushort kind, ushort use, ushort spot)
         {

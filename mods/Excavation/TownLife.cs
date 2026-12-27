@@ -1,4 +1,5 @@
 using System.Numerics;
+using HarmonyLib;
 using Meitou.Data.Gameplay;
 using Meitou.Data.Gameplay.Ai;
 using Meitou.Data.World;
@@ -434,6 +435,20 @@ static class TownLife
         }
     }
 
+    static readonly Action<World, Squad, TownBuilding?>? HomeSetter = FindSetHome();
+
+    /// Found by name: Meitou 0.52 also asks for the world, and code compiled for one form does not find the other.
+    static Action<World, Squad, TownBuilding?>? FindSetHome()
+    {
+        if (AccessTools.Method(typeof(AiSystem), "SetHome", [typeof(World), typeof(Squad), typeof(TownBuilding)]) is { } current)
+            return current.CreateDelegate<Action<World, Squad, TownBuilding?>>();
+        if (AccessTools.Method(typeof(AiSystem), "SetHome", [typeof(Squad), typeof(TownBuilding)]) is not { } older) return null;
+        var set = older.CreateDelegate<Action<Squad, TownBuilding?>>();
+        return (_, squad, home) => set(squad, home);
+    }
+
+    static void SetHome(World world, Squad squad, TownBuilding? home) => HomeSetter?.Invoke(world, squad, home);
+
     static void KeepPost(World world, Cave cave, TownPlan town, Group group, Platoon platoon, Post post)
     {
         if (world.Squads.Find(platoon.SquadId) is not { } squad) return;
@@ -443,7 +458,7 @@ static class TownLife
             shopGoal = ShopFloor(world, house, post.At);
             // The game stocks a keeper with a home only from that home's stock containers, and ours has none: the shop has to be made first.
             bool stocked = squad.Shop is not null || world.SystemOf<TradeSystem>()?.TemplateOf(squad.TemplateId) is null;
-            if (!stocked && squad.HomeBuilding is not null) AiSystem.SetHome(squad, null);
+            if (!stocked && squad.HomeBuilding is not null) SetHome(world, squad, null);
             // The cave saves the lot's construction ID, even when the population loader cannot resolve a mod-built home in the origin town.
             if (stocked && squad.HomeBuilding?.Key != house.Id)
             {
@@ -452,7 +467,7 @@ static class TownLife
                 var home = new TownBuilding(house.Id, house.Record, post.Name, house.Position,
                     MathF.Atan2(lot.Facing.X, lot.Facing.Y), post.Name != "bar", post.Name == "bar",
                     [new(HomeSpotKind.Shopkeeper, spot, MathF.Atan2(lot.Facing.X, lot.Facing.Y))]) { RuntimeKey = house.Id };
-                AiSystem.SetHome(squad, home);
+                SetHome(world, squad, home);
             }
         }
         if (group.Squad != squad.Id)

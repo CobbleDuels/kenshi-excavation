@@ -83,7 +83,7 @@ The in-game guide "How to dig a base" explains the rest.
 - On a server, everyone needs the same version of the mod.
 - From 1.12.0 on, a save made with a newer version of the mod keeps its digs: digging stays off until you update. Versions before 1.12.0 still lose them.
 - To remove the mod from a save, open digging mode, press `?` and use **Close all caves**, then save. Your own digs stay as they are.
-- The mod needs MeitouClient 0.46.2 or newer. The last version it was tested on is 0.49.1. On newer versions some features may switch off.
+- The mod needs MeitouClient 0.46.2 or newer. The last version it was tested on is 0.53.0. On newer versions some features may switch off.
 - From MeitouClient 0.49.0 on, shops in underground towns also sell goods of their region, and one shop in each town always has a pickaxe. On older versions they sell what surface shops do.
 - Vehicles from **Vehicle Framework** (Mad Beep: Bugman Road) stand on the mountain over a cave instead of falling in, and can drive into tunnels and caves they fit in. A driver finds the way on one level only: to cross a floor with a dig under it, or to change levels, drive by hand.
 

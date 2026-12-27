@@ -425,7 +425,6 @@ sealed class Fused
 
     #region Drawing
 
-    static int _made;
     static volatile Fused[] _standing = [];
     static readonly Dictionary<string, (Fused Fused, Task<Drawn> Drawn, TerrainPatch? Land, ICavity? Mouth, Tunnel[] Neighbors)> Holes = [];
     static (TerrainPatches? Patches, long Buildings, DigView[]? Digs, Cave[]? Caves) _followed;
@@ -463,7 +462,7 @@ sealed class Fused
             .Where(d => d.IsCompletedSuccessfully).Select(d => d.Result.Hole);
 
     /// The buildings whose piece of terrain is out, as this player's game has them.
-    internal static void Follow(WorldSnapshot snapshot, TerrainPatches patches, TerrainPatches visible, string mod, string folder, DigView[] digs, Cave[] caves)
+    internal static void Follow(WorldSnapshot snapshot, TerrainPatches patches, TerrainPatches visible, string mod, DigView[] digs, Cave[] caves)
     {
         var now = (patches, snapshot.BuildingsRevision, digs, caves);
         if (_followed == now) return;
@@ -494,7 +493,7 @@ sealed class Fused
                 var (record, position, rotation) = (b.Record, b.Position, b.Rotation);
                 bool gate = data.IsWallGate;
                 if (made.Drawn is { } before) Discard(before);
-                Holes[b.Id] = made = (f, CaveView.Later(() => f.Carve(record, position, rotation, land, folder, host, gate, visible, neighbors)), land, host, neighbors);
+                Holes[b.Id] = made = (f, CaveView.Later(() => f.Carve(record, position, rotation, land, host, gate, visible, neighbors)), land, host, neighbors);
             }
             standing.Add(made.Fused);
         }
@@ -929,7 +928,7 @@ sealed class Fused
     }
 
     /// The hole in the mountain, and the rock seen where the building does not fill it.
-    Drawn Carve(string record, Vector3 position, Quaternion rotation, TerrainPatch? land, string folder, ICavity? mouth, bool gate, TerrainPatches visible, Tunnel[] tunnels)
+    Drawn Carve(string record, Vector3 position, Quaternion rotation, TerrainPatch? land, ICavity? mouth, bool gate, TerrainPatches visible, Tunnel[] tunnels)
     {
         const float below = -40;
         var outline = Outline(record, position, rotation);
@@ -1073,23 +1072,14 @@ sealed class Fused
             return d * reach;
         }
         Mesh.Vertex Under(Vector2 p) => new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, (Center + p) * soil.Tiling);
-        string name = Path.Combine(folder, $"excavation-fused-{Interlocked.Increment(ref _made)}");
-        hole.Save(name + "-hole.mesh", "");
         var place = Matrix4x4.CreateTranslation(new(Center.X, Floor, Center.Y));
-        var volume = new InteriorVolume("excavation/" + Prefix + Id, Hull, Floor + below, Top) { MaskMeshes = [name + "-hole.mesh"], Node = place };
+        var volume = new InteriorVolume("excavation/" + Prefix + Id, Hull, Floor + below, Top) { MaskMeshes = [CaveView.Store(hole, "")], Node = place };
         var parts = new List<(ModMesh, Vector3)>();
         if (!rock.Empty)
-        {
-            rock.Save(name + suffix, material);
-            parts.Add((new(name + suffix, place), tint));
-        }
-        ground.Save(name + "-ground" + suffix, soil.Material);
-        parts.Add((new(name + "-ground" + suffix, place), soil.Tint));
+            parts.Add((new(CaveView.Store(rock, material, suffix), place), tint));
+        parts.Add((new(CaveView.Store(ground, soil.Material, suffix), place), soil.Tint));
         if (!crown.Empty)
-        {
-            crown.Save(name + "-roof" + suffix, material);
-            parts.Add((new(name + "-roof" + suffix, place), tint));
-        }
+            parts.Add((new(CaveView.Store(crown, material, suffix), place), tint));
         return new(volume, [.. parts]);
     }
 
@@ -1117,7 +1107,7 @@ sealed class Fused
     {
         foreach (var f in _standing)
             if (Holes.TryGetValue(f.Id, out var made) && made.Drawn is { IsCompletedSuccessfully: true, Result.Parts: var parts })
-                foreach (var (mesh, tint) in parts) c.Meshes.Draw(Path.GetFileName(mesh.Mesh), [mesh], tint);
+                for (int i = 0; i < parts.Length; i++) c.Meshes.Draw($"fused-{f.Id}-{i}", [parts[i].Mesh], parts[i].Tint);
     }
 
     #endregion
