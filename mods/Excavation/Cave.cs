@@ -478,12 +478,21 @@ public sealed class Cave : ICavity
                     sculpture.Field[sculpture.I(i, j, k)] = MathF.Min(MathF.Min(Section(c, p.X, y, p.Z), y - c.Floor), open);
                 }
             }
+        var slopes = new Dictionary<Vector3, (bool Floor, Vector3 Slope)>();
         // The lid over the mouth exists only in the mask; the rock is cut straight there.
         return closed ? sculpture.Mesh(Origin, true, (_, flat) => flat)
             : sculpture.Mesh(Origin, true, Normal).Clip(p => OpenSkyDepth(p.X + Origin.X, p.Z + Origin.Z));
 
-        Vector3 Normal(Vector3 m, Vector3 flat) => m.Y < TopView(m.X, m.Z).Floor + 2 ? FloorNormal(m.X, m.Z)
-            : Sculpture.Normal((x, y, z) => Section(TopView(x, z), x, y, z), m, flat, 1);
+        Vector3 Normal(Vector3 m, Vector3 flat)
+        {
+            if (!slopes.TryGetValue(m, out var at))
+            {
+                var here = TopView(m.X, m.Z);
+                slopes[m] = at = m.Y < here.Floor + 2 ? (true, FloorNormal(m.X, m.Z))
+                    : (false, Sculpture.Slope((x, y, z) => Section(x == m.X && z == m.Z ? here : TopView(x, z), x, y, z), m, 1));
+            }
+            return at.Floor ? at.Slope : Sculpture.Normal(at.Slope, flat);
+        }
     }
 
     internal const float TownCell = 16;

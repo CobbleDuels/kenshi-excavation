@@ -87,6 +87,16 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
         return CenterHeight(high) + high;
     }
 
+    /// How far from its origin it can hold a point, in plan.
+    internal float Span
+    {
+        get
+        {
+            float half = Plan.Shape.CircleRadius > 0 ? Plan.Shape.CircleRadius : Plan.Shape.Boxes.Max(b => b.HalfWidth);
+            return new Vector2(MathF.Max(MathF.Abs(Start), MathF.Abs(End)), 1.2f * half + 10).Length();
+        }
+    }
+
     /// Is it over the plan of what was already dug?
     public bool InPlan(float x, float z)
     {
@@ -226,6 +236,7 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
         });
         if (closed) return sculpture.Mesh(Origin, true, (_, flat) => flat);
 
+        var slopes = new Dictionary<Vector3, Vector3>();
         var mesh = sculpture.Mesh(Origin, true, Normal, m => Deepest(m) == self);
         return Attached ? mesh : mesh.Clip(p => Plan.ToShape(p.X + Origin.X, p.Z + Origin.Z).X - Start);
 
@@ -247,12 +258,19 @@ public sealed record Tunnel(Plan Plan, float Floor, float End, float? Throat = n
             return pick;
         }
 
-        Vector3 Normal(Vector3 m, Vector3 flat) => flat.Y > 0.7f * flat.Length() ? FloorNormal(m.X, m.Z) : Sculpture.Normal((x, y, z) =>
+        Vector3 Normal(Vector3 m, Vector3 flat)
+        {
+            if (flat.Y > 0.7f * flat.Length()) return FloorNormal(m.X, m.Z);
+            if (!slopes.TryGetValue(m, out var slope)) slopes[m] = slope = Sculpture.Slope(Largest, m, 1);
+            return Sculpture.Normal(slope, flat);
+        }
+
+        float Largest(float x, float y, float z)
         {
             float largest = float.MinValue;
             for (int i = 0; i < pieces.Length; i++) largest = MathF.Max(largest, From(i, new(x, y, z), false));
             return largest;
-        }, m, flat, 1);
+        }
     }
 
     (Vector2 F, (float, float) Section) Column(float x, float z)

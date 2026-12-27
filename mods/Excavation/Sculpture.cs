@@ -102,10 +102,15 @@ public sealed class Sculpture(Vector3 start, int nx, int ny, int nz, float cell)
     }
 
     /// The smooth normal of the field, or that of the face when the two disagree.
-    public static Vector3 Normal(Func<float, float, float, float> fieldAt, Vector3 m, Vector3 flat, float sense, float e = 4)
-    {
-        var g = sense * new Vector3(fieldAt(m.X + e, m.Y, m.Z) - fieldAt(m.X - e, m.Y, m.Z), fieldAt(m.X, m.Y + e, m.Z) - fieldAt(m.X, m.Y - e, m.Z),
+    public static Vector3 Normal(Func<float, float, float, float> fieldAt, Vector3 m, Vector3 flat, float sense, float e = 4) => Normal(Slope(fieldAt, m, sense, e), flat);
+
+    /// Where the field grows. It is the same for every face around a point.
+    public static Vector3 Slope(Func<float, float, float, float> fieldAt, Vector3 m, float sense, float e = 4) =>
+        sense * new Vector3(fieldAt(m.X + e, m.Y, m.Z) - fieldAt(m.X - e, m.Y, m.Z), fieldAt(m.X, m.Y + e, m.Z) - fieldAt(m.X, m.Y - e, m.Z),
             fieldAt(m.X, m.Y, m.Z + e) - fieldAt(m.X, m.Y, m.Z - e));
+
+    public static Vector3 Normal(Vector3 g, Vector3 flat)
+    {
         return g.LengthSquared() < 1e-6f || Vector3.Dot(g, flat) <= 0 ? Vector3.Normalize(flat) : Vector3.Normalize(g);
     }
 }

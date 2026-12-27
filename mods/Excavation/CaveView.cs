@@ -88,7 +88,34 @@ static class CaveView
     static DigView[] _digs = [];
     static Cave[] _caves = [];
     static volatile (InteriorVolume Hole, InteriorVolume InsideMask, ICavity Cavity)[] _holes = [];
-    static volatile ICavity[] _tunnels = [];
+    static ICavity[] _tunnels { get => _spaces.All; set => _spaces = new(value); }
+    static volatile Spaced _spaces = new([]);
+
+    /// The cavities, and a circle around each one: the game asks about every lamp, object and person it draws, and nearly all are far from nearly all of them.
+    sealed class Spaced(ICavity[] all)
+    {
+        public readonly ICavity[] All = all;
+        readonly (float X, float Z, float Reach)[] _circles = Array.ConvertAll(all, c => c is Tunnel t ? (t.Plan.Origin.X, t.Plan.Origin.Y, Square(t.Span)) : (c.Origin.X, c.Origin.Z, Square(c.Reach + 1)));
+
+        /// The next one, from "i" on, that can hold a point there; as many as there are when none can.
+        public int Next(int i, float x, float z)
+        {
+            for (; i < _circles.Length; i++)
+            {
+                ref readonly var c = ref _circles[i];
+                if (Square(c.X - x) + Square(c.Z - z) <= c.Reach) break;
+            }
+            return i;
+        }
+
+        static float Square(float v) => v * v;
+    }
+
+    static IEnumerable<ICavity> Around(float x, float z)
+    {
+        var s = _spaces;
+        for (int i = s.Next(0, x, z); i < s.All.Length; i = s.Next(i + 1, x, z)) yield return s.All[i];
+    }
     static volatile Cave[] _indoorTowns = [];
     static readonly InteriorVolume Interior = new("excavation", [], 0, 0);
     internal static volatile (FloorGeometry Floor, bool Hidden)[] Floors = [];
@@ -379,8 +406,9 @@ static class CaveView
 
     static bool InTunnel(Vector3 p)
     {
-        foreach (var t in _tunnels)
-            if (t.Inside(p) > 0) return true;
+        var s = _spaces;
+        for (int i = s.Next(0, p.X, p.Z); i < s.All.Length; i = s.Next(i + 1, p.X, p.Z))
+            if (s.All[i].Inside(p) > 0) return true;
         return false;
     }
 
@@ -389,7 +417,7 @@ static class CaveView
     {
         ICavity? best = null;
         float room = 0;
-        foreach (var t in _tunnels)
+        foreach (var t in Around(p.X, p.Z))
             if (t.Inside(p) is var inside && inside > room) (best, room) = (t, inside);
         return best;
     }
@@ -398,7 +426,7 @@ static class CaveView
     {
         ICavity? best = null;
         float room = float.NegativeInfinity;
-        foreach (var t in _tunnels)
+        foreach (var t in Around(x, z))
             if (t.InPlan(x, z) && t.Inside(new(x, t.FloorAt(x, z) + 4, z)) is var inside && inside > room) (best, room) = (t, inside);
         return best;
     }
@@ -409,7 +437,7 @@ static class CaveView
         if (Floors.Length == 0) return Under(x, z);
         ICavity? best = null;
         float highest = float.NegativeInfinity;
-        foreach (var t in _tunnels)
+        foreach (var t in Around(x, z))
             if (t.InPlan(x, z) && t.FloorAt(x, z) is var floor && y >= floor - 24 && floor > highest && t.Inside(new(x, floor + 4, z)) > 0) (best, highest) = (t, floor);
         return best ?? Under(x, z);
     }
@@ -491,7 +519,7 @@ static class CaveView
     static float Lowest(ICavity cavity, float x, float z)
     {
         float floor = cavity.FloorAt(x, z);
-        foreach (var t in _tunnels)
+        foreach (var t in Around(x, z))
             if (t != cavity && t.InPlan(x, z) && t.FloorAt(x, z) is var other && other < floor && t.Inside(new(x, other + 4, z)) > 0) floor = other;
         return floor;
     }
@@ -856,7 +884,7 @@ static class CaveView
     }
 
     /// How far inside a tunnel or cave, negative in the rock.
-    internal static float Room(Vector3 p) => _tunnels.Length == 0 ? -100 : _tunnels.Max(t => t.InPlan(p.X, p.Z) ? t.Inside(p) : -100);
+    internal static float Room(Vector3 p) => _tunnels.Length == 0 ? -100 : Around(p.X, p.Z).Select(t => t.InPlan(p.X, p.Z) ? t.Inside(p) : -100).Append(-100).Max();
 
     /// What the mountain is made of there, for rock that is seen in the open.
     /// The level ground there, like the terrain draws it.
@@ -1065,26 +1093,27 @@ static class CaveView
                     if (reached.Add(other)) next.Enqueue(other);
             var group = openCavities.Where(t => reached.Contains(t.Id)).OrderBy(t => t.Cavity is Cave ? 1 : 0).ThenBy(t => t.Id, StringComparer.Ordinal).ToArray();
             _links[id] = ([.. touching[id].Select(t => t.Cavity)], [.. group.Select(t => t.Cavity)],
-                string.Join(',', touching[id].Select(t => cavity is Cave near && t.Cavity is Tunnel dug ? AsSeenFrom(near, dug).Signature : t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id))))
+                string.Join(',', touching[id].Select(t => t.Cavity is Tunnel dug ? AsSeenFrom(cavity, dug).Signature : t.Cavity.Signature).Prepend(cavity.Signature).Append(string.Join('+', group.Select(t => t.Id))))
                     + $" {Darkness} {(cavity is Cave c ? $"{MoodOf(c).Name} {Decorations.Of(c)} {Fused.GateOf(c)?.Id}" : Fused.GateOf(cavity)?.Id)}");
         }
     }
 
-    static readonly Dictionary<(Cave, Tunnel), (float From, float To)> Reaches = [];
+    static readonly Dictionary<(ICavity, Tunnel), (float From, float To)> Reaches = [];
 
-    /// The tunnel as far as it changes the rock of the cave. Each bite moves its end, but what is dug away from the cave changes nothing there,
-    /// and its rock takes long to make. When the tunnel is done it is made once more, for the light.
-    internal static Tunnel AsSeenFrom(Cave cave, Tunnel t)
+    /// The tunnel as far as it changes the rock of the cave or tunnel it leaves from. Each bite moves its end, but what is dug away from there changes nothing,
+    /// and rock takes long to make. When the tunnel is done it is made once more, for the light.
+    internal static Tunnel AsSeenFrom(ICavity near, Tunnel t)
     {
-        if (t.End >= t.Plan.Shape.End) return t;
+        if (t.End >= t.Plan.Shape.End || near is Tunnel && t.Ramp is not null || near is Tunnel { Ramp: not null }) return t;
+        if (near is Tunnel other) near = other with { End = other.Plan.Shape.End + 4 };
         if (Reaches.Count > 5_000) Reaches.Clear();
         var whole = t with { End = t.Plan.Shape.End + 4 };
-        if (!Reaches.TryGetValue((cave, whole), out var reach)) Reaches[(cave, whole)] = reach = ReachIn(cave, whole);
+        if (!Reaches.TryGetValue((near, whole), out var reach)) Reaches[(near, whole)] = reach = ReachIn(near, whole);
         return t with { End = Math.Clamp(t.End, reach.From, reach.To) };
     }
 
-    /// Where along the tunnel its end can be for the cave to notice.
-    static (float From, float To) ReachIn(Cave cave, Tunnel t)
+    /// Where along the tunnel its end can be for the other one to notice.
+    static (float From, float To) ReachIn(ICavity near, Tunnel t)
     {
         const float step = 12, beside = 48, closing = 40; // how far the light of a wall looks; the rounded end and a little more
         float first = float.MaxValue, last = float.MinValue;
@@ -1094,11 +1123,11 @@ static class CaveView
             for (float y = -width; y <= width; y += step)
             {
                 var m = t.Plan.ToMap(new(x, y));
-                if (cave.Clearance(m.X, m.Y) < -step) continue;
+                if (near is Cave cave && cave.Clearance(m.X, m.Y) < -step) continue;
                 float floor = t.FloorAt(m.X, m.Y), top = t.Ceiling(m.X, m.Y) + beside;
                 for (float h = floor - beside; h <= top; h += step)
                 {
-                    if (cave.Field(new(m.X, h, m.Y)) <= -step) continue;
+                    if (near.Field(new(m.X, h, m.Y)) <= -step) continue;
                     (first, last) = (MathF.Min(first, x), MathF.Max(last, x));
                     break;
                 }

@@ -25,11 +25,18 @@ static class Indoors
         public DigView[] Digs = [];
         public Cave[] Caves = [];
         public Dictionary<(int, int), Spot> Spots = [];
+        public Dictionary<(int, int), Spot> Rock = []; // the caves alone
+        public Base[] Bases = [];
         public readonly Dictionary<string, Dictionary<(int, int), Spot>> ByCave = [];
         public World World = null!;
     }
 
+    /// Digs close enough to change each other's points, and every point they decided.
+    sealed record Base(DigView[] Digs, (int, int)[] Cells);
+
     static readonly ConditionalWeakTable<SightMap, Map> Maps = [];
+    /// What each dig opens, by itself: a bite only changes one of them. Null: open to the sky.
+    static readonly ConditionalWeakTable<DigView, ((int, int) Cell, Spot? Roof)[]> Opened = [];
 
     public static void Install(ModContext c)
     {
@@ -68,8 +75,13 @@ static class Indoors
         map.World = world;
         var (digs, caves) = (work.PublishedDigs, work.PublishedCaves);
         if (ReferenceEquals(digs, map.Digs) && ReferenceEquals(caves, map.Caves)) return;
+        if (!ReferenceEquals(caves, map.Caves)) Survey(map, caves);
         (map.Digs, map.Caves) = (digs, caves);
+        Follow(map, digs, work.BaseHeight);
+    }
 
+    static void Survey(Map map, Cave[] caves)
+    {
         var spots = new Dictionary<(int, int), Spot>();
         var ids = new HashSet<string>();
         foreach (var cave in caves)
@@ -79,9 +91,53 @@ static class Indoors
             foreach (var (cell, spot) in own) spots[cell] = spot;
         }
         foreach (string gone in map.ByCave.Keys.Except(ids).ToArray()) map.ByCave.Remove(gone);
+        (map.Rock, map.Spots, map.Bases) = (spots, new(spots), []);
+    }
 
-        Survey(digs, spots, work.BaseHeight);
-        map.Spots = spots;
+    /// Only the bases that changed are worked out again: with a hundred digs, all of them took longer than a step of the simulation.
+    static void Follow(Map map, DigView[] digs, Func<float, float, float> ground)
+    {
+        var bases = Together([.. digs.Where(d => d.Started)]);
+        var before = new Dictionary<DigView, Base>(ReferenceEqualityComparer.Instance);
+        foreach (var b in map.Bases) before[b.Digs[0]] = b;
+        var now = new Base?[bases.Count];
+        for (int i = 0; i < now.Length; i++)
+            if (before.TryGetValue(bases[i][0], out var same) && same.Digs.SequenceEqual(bases[i], ReferenceEqualityComparer.Instance))
+            {
+                now[i] = same;
+                before.Remove(bases[i][0]);
+            }
+        foreach (var gone in before.Values)
+            foreach (var cell in gone.Cells)
+                if (map.Rock.TryGetValue(cell, out var cave)) map.Spots[cell] = cave;
+                else map.Spots.Remove(cell);
+        for (int i = 0; i < now.Length; i++) now[i] ??= new(bases[i], Survey(bases[i], map.Spots, ground));
+        map.Bases = now!;
+    }
+
+    /// Digs apart by more than a point do not change each other.
+    static List<DigView[]> Together(DigView[] digs)
+    {
+        var found = new List<DigView[]>();
+        var left = Enumerable.Range(0, digs.Length).ToList();
+        while (left.Count > 0)
+        {
+            var group = new List<int> { left[0] };
+            left.RemoveAt(0);
+            for (int n = 0; n < group.Count; n++)
+            {
+                var d = digs[group[n]];
+                left.RemoveAll(i =>
+                {
+                    var o = digs[i];
+                    bool near = o.Column <= d.Column + d.Columns && d.Column <= o.Column + o.Columns && o.Row <= d.Row + d.Rows && d.Row <= o.Row + o.Rows;
+                    if (near) group.Add(i);
+                    return near;
+                });
+            }
+            found.Add([.. group.Order().Select(i => digs[i])]);
+        }
+        return found;
     }
 
     static Dictionary<(int, int), Spot> Survey(Cave cave)
@@ -102,37 +158,43 @@ static class Indoors
         return roofed;
     }
 
-    static void Survey(DigView[] digs, Dictionary<(int, int), Spot> spots, Func<float, float, float> ground)
+    static (int, int)[] Survey(DigView[] digs, Dictionary<(int, int), Spot> spots, Func<float, float, float> ground)
     {
         var roofed = new Dictionary<(int, int), Spot>();
         var open = new HashSet<(int, int)>();
         // Pits and ramps are open to the sky, even where they cross a tunnel.
-        foreach (var d in digs.Where(d => d.Started).OrderBy(d => d.Tunnel is null ? 0 : 1))
-        {
-            var tunnel = d.Tunnel;
-            float covered = tunnel?.RoofStart(ground) ?? 0;
-            for (int row = 0; row < d.Rows; row++)
-                for (int column = 0; column < d.Columns; column++)
+        foreach (var d in digs.OrderBy(d => d.Tunnel is null ? 0 : 1))
+            foreach (var (cell, roof) in Opened.GetValue(d, d => Open(d, ground)))
+                if (roof is not { } spot)
                 {
-                    var cell = (d.Column + column, d.Row + row);
-                    var (x, z) = Position(cell.Item1, cell.Item2);
-                    if (!d.IsOpenAt(new(x, z)) || open.Contains(cell) && tunnel is null) continue;
-                    if (tunnel is null)
-                    {
-                        open.Add(cell);
-                        continue;
-                    }
-                    float floor = tunnel.FloorAt(x, z), ceiling = MathF.Max(tunnel.Ceiling(x, z), floor + 30), above = ground(x, z);
-                    bool roof = above >= ceiling || tunnel.Plan.ToShape(x, z).X >= covered && above > floor + 40;
-                    if (roof && !open.Contains(cell))
-                    {
-                        if (!roofed.TryGetValue(cell, out var other) || other.Ceiling < ceiling) roofed[cell] = new(floor, ceiling, 0);
-                    }
-                    else if (!roof && !roofed.ContainsKey(cell)) open.Add(cell);
+                    if (!roofed.ContainsKey(cell)) open.Add(cell);
                 }
-        }
+                else if (!open.Contains(cell) && (!roofed.TryGetValue(cell, out var other) || other.Ceiling < spot.Ceiling)) roofed[cell] = spot;
         foreach (var cell in open) spots.Remove(cell);
         Measure(roofed, open, spots);
+        return [.. roofed.Keys, .. open];
+    }
+
+    static ((int, int), Spot?)[] Open(DigView d, Func<float, float, float> ground)
+    {
+        var cells = new List<((int, int), Spot?)>();
+        var tunnel = d.Tunnel;
+        float covered = tunnel?.RoofStart(ground) ?? 0;
+        for (int row = 0; row < d.Rows; row++)
+            for (int column = 0; column < d.Columns; column++)
+            {
+                var cell = (d.Column + column, d.Row + row);
+                var (x, z) = Position(cell.Item1, cell.Item2);
+                if (!d.IsOpenAt(new(x, z))) continue;
+                Spot? roof = null;
+                if (tunnel is not null)
+                {
+                    float floor = tunnel.FloorAt(x, z), ceiling = MathF.Max(tunnel.Ceiling(x, z), floor + 30), above = ground(x, z);
+                    if (above >= ceiling || tunnel.Plan.ToShape(x, z).X >= covered && above > floor + 40) roof = new(floor, ceiling, 0);
+                }
+                cells.Add((cell, roof));
+            }
+        return [.. cells];
     }
 
     static (float X, float Z) Position(int column, int row)
@@ -165,7 +227,7 @@ static class Indoors
             next.Enqueue(cell, depth);
         }
 
-        static IEnumerable<(int, int)> Around((int C, int R) p) => [(p.C + 1, p.R), (p.C - 1, p.R), (p.C, p.R + 1), (p.C, p.R - 1)];
+        static (int, int)[] Around((int C, int R) p) => [(p.C + 1, p.R), (p.C - 1, p.R), (p.C, p.R + 1), (p.C, p.R - 1)];
     }
 
     #endregion

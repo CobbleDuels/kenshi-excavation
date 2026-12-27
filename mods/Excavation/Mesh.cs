@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Meitou.Data.Ogre;
 
@@ -117,13 +118,16 @@ public sealed class Mesh
     {
         var fresh = new Mesh();
         var polygon = new List<Vertex>(4);
+        // Every corner is shared by about six triangles, and "inside" is most of the work.
+        var known = new Dictionary<Vector3, float>(_vertices.Count / 5);
+        float At(Vector3 p) => known.TryGetValue(p, out float f) ? f : known[p] = inside(p);
         for (int i = 0; i < _vertices.Count; i += 3)
         {
             polygon.Clear();
             for (int k = 0; k < 3; k++)
             {
                 Vertex a = _vertices[i + k], b = _vertices[i + (k + 1) % 3];
-                float fa = inside(a.P), fb = inside(b.P);
+                float fa = At(a.P), fb = At(b.P);
                 if (fa >= 0) polygon.Add(a);
                 if (fa >= 0 != fb >= 0) polygon.Add(Vertex.Between(a, b, Boundary(a.P, b.P, fa, fb)));
             }
@@ -152,74 +156,90 @@ public sealed class Mesh
     {
         int perPoint = paint is null ? 44 : 48;
         // Each corner once, on a few cores: the rock repeats every point about six times.
-        var painted = new Dictionary<(Vector3, Vector3), uint>();
+        int[] which = [];
+        uint[] colours = [];
         if (paint is not null)
         {
-            var points = _vertices.Select(v => (v.P, v.Normal)).Distinct().ToArray();
-            var colours = new uint[points.Length];
-            Parallel.For(0, points.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 3, 1, 4) }, i =>
+            var points = new List<(Vector3 P, Vector3 Normal)>(_vertices.Count / 4);
+            var seen = new Dictionary<(Vector3, Vector3), int>(_vertices.Count / 4);
+            which = new int[_vertices.Count];
+            for (int i = 0; i < which.Length; i++)
+            {
+                var point = (_vertices[i].P, _vertices[i].Normal);
+                if (!seen.TryGetValue(point, out which[i]))
+                {
+                    seen[point] = which[i] = points.Count;
+                    points.Add(point);
+                }
+            }
+            colours = new uint[points.Count];
+            Parallel.For(0, points.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 3, 1, 4) }, i =>
             {
                 var c = Vector4.Clamp(paint(points[i].P, Vector3.Normalize(points[i].Normal)), Vector4.Zero, Vector4.One) * 255;
                 colours[i] = (uint)c.X | (uint)c.Y << 8 | (uint)c.Z << 16 | (uint)c.W << 24;
             });
-            for (int i = 0; i < points.Length; i++) painted[points[i]] = colours[i];
         }
         Vector3 min = new(float.MaxValue), max = new(float.MinValue);
         foreach (var p in _vertices) (min, max) = (Vector3.Min(min, p.P), Vector3.Max(max, p.P));
 
-        byte[] vertices = Bytes(w =>
+        byte[] layout = Bytes(d =>
         {
-            foreach (var p in _vertices)
-            {
-                Vector(w, p.P);
-                Vector(w, Vector3.Normalize(p.Normal));
-                Vector(w, Vector3.Normalize(p.Tangent));
-                w.Write(p.Uv.X); w.Write(p.Uv.Y);
-                if (paint is not null) w.Write(painted[(p.P, p.Normal)]);
-            }
+            Element(d, 2, 1, 0); // position
+            Element(d, 2, 4, 12); // normal
+            Element(d, 2, 9, 24); // tangent
+            Element(d, 1, 7, 36); // texture
+            if (paint is not null) Element(d, 11, 5, 44); // colour
         });
-        byte[] geometry = Bytes(w =>
+        // Every chunk starts with its size, header included. Known from the start, all of it is written once, in place.
+        const int head = 6;
+        int count = _vertices.Count, points1 = head + count * perPoint, buffer = head + 4 + points1, geometry = head + 4 + head + layout.Length + buffer;
+        int sub = head + material.Length + 1 + 1 + 4 + 1 + 4 * count + geometry + head + 2, bounds = head + 28, mesh = head + 1 + sub + bounds;
+        const string version = "[MeshSerializer_v1.8]";
+        var content = new byte[2 + version.Length + 1 + mesh];
+        var stream = new MemoryStream(content);
+        var w = new BinaryWriter(stream);
+        w.Write((ushort)0x1000);
+        Text(w, version);
+        Head(0x3000, mesh);
+        w.Write(false); // no skeleton
+        Head(0x4000, sub);
+        Text(w, material);
+        w.Write(false); // own vertices
+        w.Write(count);
+        w.Write(true); // 32-bit indices
+        var indices = MemoryMarshal.Cast<byte, int>(Room(4 * count));
+        for (int i = 0; i < count; i++) indices[i] = i;
+        Head(0x5000, geometry);
+        w.Write(count);
+        Chunk(w, 0x5100, layout);
+        Head(0x5200, buffer);
+        w.Write((ushort)0); w.Write((ushort)perPoint);
+        Head(0x5210, points1);
+        var numbers = MemoryMarshal.Cast<byte, float>(Room(count * perPoint));
+        for (int i = 0; i < count; i++)
         {
-            w.Write(_vertices.Count);
-            Chunk(w, 0x5100, Bytes(d =>
-            {
-                Element(d, 2, 1, 0); // position
-                Element(d, 2, 4, 12); // normal
-                Element(d, 2, 9, 24); // tangent
-                Element(d, 1, 7, 36); // texture
-                if (paint is not null) Element(d, 11, 5, 44); // colour
-            }));
-            Chunk(w, 0x5200, Bytes(b =>
-            {
-                b.Write((ushort)0); b.Write((ushort)perPoint);
-                Chunk(b, 0x5210, vertices);
-            }));
-        });
-        byte[] mesh = Bytes(w =>
+            var p = _vertices[i];
+            var to = numbers.Slice(i * perPoint / 4, perPoint / 4);
+            p.P.CopyTo(to);
+            Vector3.Normalize(p.Normal).CopyTo(to[3..]);
+            Vector3.Normalize(p.Tangent).CopyTo(to[6..]);
+            p.Uv.CopyTo(to[9..]);
+            if (paint is not null) MemoryMarshal.Cast<float, uint>(to)[11] = colours[which[i]];
+        }
+        Chunk(w, 0x4010, [4, 0]); // triangle list
+        Head(0x9000, bounds);
+        Vector(w, min); Vector(w, max);
+        w.Write(MathF.Max(min.Length(), max.Length()));
+        return content;
+
+        void Head(ushort id, int size) { w.Write(id); w.Write(size); }
+
+        Span<byte> Room(int size)
         {
-            w.Write(false); // no skeleton
-            Chunk(w, 0x4000, Bytes(s =>
-            {
-                Text(s, material);
-                s.Write(false); // own vertices
-                s.Write(_vertices.Count);
-                s.Write(true); // 32-bit indices
-                for (int i = 0; i < _vertices.Count; i++) s.Write(i);
-                Chunk(s, 0x5000, geometry);
-                Chunk(s, 0x4010, [4, 0]); // triangle list
-            }));
-            Chunk(w, 0x9000, Bytes(b =>
-            {
-                Vector(b, min); Vector(b, max);
-                b.Write(MathF.Max(min.Length(), max.Length()));
-            }));
-        });
-        return Bytes(w =>
-        {
-            w.Write((ushort)0x1000);
-            Text(w, "[MeshSerializer_v1.8]");
-            Chunk(w, 0x3000, mesh);
-        });
+            int at = (int)stream.Position;
+            stream.Position += size;
+            return content.AsSpan(at, size);
+        }
 
         static void Element(BinaryWriter w, ushort kind, ushort use, ushort spot)
         {
