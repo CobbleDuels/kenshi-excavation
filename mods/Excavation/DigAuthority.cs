@@ -20,8 +20,9 @@ public sealed partial class DigWork
 
     internal static bool MayOrder(World world, PlayerSeat seat, CharacterId id) =>
         world.Characters.TryResolveNext(id, out int slot) && world.Characters.Next[slot].Alive
-        && world.Characters.Cold(slot) is { IsPlayer: true, Medical: not { Incapacitated: true } }
-        && seat.MayOrder(world.Characters, id);
+        && world.Characters.Cold(slot) is { IsPlayer: true, Medical: not { Incapacitated: true } } cold
+        && seat.Faction.Exists && cold.Faction == seat.Faction.Index
+        && (seat.Id == 0 || seat.Faction.Roles.MayControl(cold.SquadId, seat.MemberKey)); // as the game's PlayerSeat.MayOrder
 
     internal static bool CanOrder(World world, OrderDig order) =>
         Seat(world, order) is { } seat && order.Who.All(id => MayOrder(world, seat, id));

@@ -17,8 +17,8 @@ static class TownGround
     /// Build mode says why before anything is ordered.
     public static void Install(ModContext c, Func<DigLayouts?> layout, Func<DigActivity?> activity)
     {
-        Hooks.Patch(c, typeof(ConstructionSystem), "Place", prefix: new(typeof(TownGround), nameof(Allow)));
-        Hooks.Patch(c, typeof(ConstructionSystem), "RelocateSite", prefix: new(typeof(TownGround), nameof(AllowMove)));
+        Hooks.Part(c, "ConstructionSystem.Place", () => Hooks.Patch(c, typeof(ConstructionSystem), "Place", prefix: new(typeof(TownGround), nameof(Allow))));
+        Hooks.Part(c, "ConstructionSystem.RelocateSite", () => Hooks.Patch(c, typeof(ConstructionSystem), "RelocateSite", prefix: new(typeof(TownGround), nameof(AllowMove))));
         c.AddPlacementRule(new()
         {
             Refuse = ask =>

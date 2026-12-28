@@ -95,6 +95,14 @@ static partial class TownLife
 {
     const float TurretReach = 26;
 
+    /// Somebody of the player's is at the turret already.
+    static bool Taken(World world, string turret, CharacterId but)
+    {
+        foreach (int s in world.Characters.Slots(ColdColumn.Player))
+            if (s != but.Slot && world.Characters.Next[s].Alive && world.Characters.Cold(s)?.Gunning == turret) return true;
+        return false;
+    }
+
     /// The best shots go to the turrets of the town while it is attacked, and stay there as long as nobody is upon them. The game lets only its own
     /// towns and the player's characters man a turret, so they are held at it and given its gun the way a gunner of a vehicle is.
     static bool AtTurret(World world, Cave cave, Colony colony, int number, CharacterId id, CharacterCold cold, Vector3 at, bool wanted)
@@ -104,7 +112,7 @@ static partial class TownLife
         if (wanted && colony.Turrets.Length > 0 && CanWalk(cold) && cold.SlaveOwner < 0 && arms.Contains(number))
         {
             int post = arms.Where(cave.Growth.Folk.ContainsKey).OrderByDescending(a => cave.Growth.Folk[a].Of(Vocation.Archer)).ThenBy(a => a).TakeWhile(a => a != number).Count();
-            if (post < colony.Turrets.Length && world.Buildings.Find(colony.Turrets[post]) is { Complete: true, Destroyed: false } site && world.Machines.Find(site.Id) is not { Broken: true } && !Pressed(world, cave, at)) turret = site;
+            if (post < colony.Turrets.Length && world.Buildings.Find(colony.Turrets[post]) is { Complete: true, Destroyed: false } site && world.Machines.Find(site.Id) is not { Broken: true } && !Pressed(world, cave, at) && !Taken(world, site.Id, id)) turret = site;
         }
         if (turret is null)
         {

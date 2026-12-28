@@ -11,7 +11,8 @@ static class Route
 {
     const int Part = 150; // pieces of ground: a few ledges on top of a tunnel are around 50, the upper half of a mountain around 500
 
-    internal static NavWorld? Of(IWalkability ground) => ((ground as NavAdapter)?.Navmesh ?? ground as NavmeshWalkability)?.World;
+    internal static NavWorld? Of(IWalkability ground) =>
+        Hooks.Run("the paths of a world", NavigationSync.Paths, () => ((ground as NavAdapter)?.Navmesh ?? ground as NavmeshWalkability)?.World);
 
     /// Would the dig, with what is already planned, leave part of the land without a way to it?
     internal static bool Cuts(NavWorld world, Dig dig, IEnumerable<DigView> digs) => CutOff(world, dig, [.. digs.Where(o => !o.Finished)]) > Part;

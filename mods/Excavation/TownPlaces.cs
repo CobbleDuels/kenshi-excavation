@@ -162,7 +162,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IKept, 
             if (MathF.Abs(at.X) > half || MathF.Abs(at.Y) > half) continue;
             if (data.Sites.Any(o => Vector2.Distance(new(o.Position.X, o.Position.Z), at) < o.Town.Radius + FromTown)) continue;
             if (work.IsSettled(Scatterer.SquareOf(at)) || work.Caves.Any(c => c.Kind == CaveKind.Town && Vector2.Distance(c.Mouth, at) < Between)) continue;
-            s.Candidate = Scatterer.Look(at, new CaveGround(terrain._host.Base, TerrainPatches.Empty), s.Seed, data);
+            s.Candidate = Scatterer.Look(at, CaveGround.Of(terrain, TerrainPatches.Empty), s.Seed, data);
         }
 
         // Most of the ground a colossal hall asks for is only looked at, which is cheap.

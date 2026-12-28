@@ -78,7 +78,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             Rest(world, commands);
             return;
         }
-        TownLife.CheckVendors(world, Caves, mod);
+        Hooks.Run("vendors of towns", () => TownLife.CheckVendors(world, Caves, mod));
         if (_uncut is { } before)
         {
             Land(world, before);
@@ -94,8 +94,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         Migrate(world);
         RestoreJobs(world);
         (_pace, _hunger, _wear, _stone) = (settings.Speed, settings.Hunger, settings.Wear, settings.Stone);
-        bool changed = FinishWalls(world) | UpdateHalls(world);
-        ExpireOffers(world);
+        bool changed = Hooks.Run("breaches", false, () => FinishWalls(world)) | Hooks.Run("buildings in the rock", false, () => UpdateHalls(world));
+        Hooks.Run("handing over a base", () => ExpireOffers(world));
         int plans = 0, walls = 0;
         foreach (var command in commands)
         {
@@ -142,7 +142,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             _readDigs = false;
         }
         PublishFloors(world);
-        _vehicles.Follow(world, _digs, Caves, _floors.Values);
+        Hooks.Run("vehicles in digs", () => _vehicles.Follow(world, _digs, Caves, _floors.Values));
         if (_loadNotice is { } notice && world.Players.Seat(0) is { Faction.Exists: true } host)
         {
             Notice(world, host.Faction.Index, notice);
@@ -242,10 +242,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             else _targets.Remove(id);
             if (!HasPickaxe(cold)) Warn(world, cold, id, "has no pickaxe to dig with");
             else if (Starving(cold)) Warn(world, cold, id, "is too hungry to dig");
-            else if (cold.OrderQueue.Front is { Row: TaskType.Rest })
+            else if (cold.OrderQueue.Front is { Row: TaskType.Rest } rest)
             {
                 // End floor rest without erasing the orders queued behind it.
-                cold.OrderQueue.PopFront();
+                Hooks.Run("orders behind a rest", () => cold.OrderQueue.PopFront());
+                if (ReferenceEquals(cold.OrderQueue.Front, rest)) cold.OrderQueue.Clear(); // better without those than without the dig
                 if (cold.Running is { Row: TaskType.Rest, Source: TaskSource.Order })
                     TaskStart.End(world, slot, TaskEnd.Stopped);
             }
@@ -258,9 +259,17 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     void ApplyTerrain(World world, IReadOnlyList<SimCommand> changes)
     {
         var before = world.Terrain.Patches;
-        world.Terrain.Take(changes);
+        Cut(world, changes);
         PublishFloors(world);
         Land(world, before);
+    }
+
+    /// Changes the terrain now. Where the game does not let a mod do that, it does so itself on its next tick: false.
+    static bool Cut(World world, IReadOnlyList<SimCommand> changes)
+    {
+        if (Hooks.Run("cuts in the same tick", false, () => { world.Terrain.Take(changes); return true; })) return true;
+        foreach (var change in changes) world.Defer(change with { Tick = world.Tick + 1 });
+        return false;
     }
 
     /// Whoever stood on the ground as it was goes down with it.
@@ -274,8 +283,21 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 var p = world.Characters.Next[i].Position;
                 if (world.Characters.Next[i].Alive && world.CarrierSpaces.OpenAt(p, 2)?.Carrier.Owner == _floorOwner) kept.Add((i, p));
             }
-        world.Terrain.MoveStanding(world.Characters, before);
+        if (!Hooks.Run("standing on ground that is cut", false, () => { world.Terrain.MoveStanding(world.Characters, before); return true; })) Lower(world, before);
         foreach (var (slot, at) in kept) world.Characters.Next[slot].Position = at;
+    }
+
+    /// What the game's WorldTerrain.MoveStanding does, for a game without it.
+    static void Lower(World world, TerrainPatches before)
+    {
+        if (world.Terrain.Ground is not { } ground) return;
+        for (int s = 0; s < world.Characters.HighWater; s++)
+        {
+            ref var n = ref world.Characters.Next[s];
+            if (!n.Alive) continue;
+            float was = ground(n.Position.X, n.Position.Z, before);
+            if (MathF.Abs(n.Position.Y - was) <= WorldTerrain.StandSlack) n.Position.Y += ground(n.Position.X, n.Position.Z, world.Terrain.Patches) - was;
+        }
     }
 
     bool IsOpen(World world, Vector2 p, Dig except) => _digs.Exists(o => o != except && Share(world, o.Owner, except.Owner) && o.IsOpenAt(p));
@@ -484,17 +506,24 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     public void SlowWorld(World world)
     {
         if (Kept.Asleep) return;
-        HoldGates(world);
+        Hooks.Run("gates", () => HoldGates(world));
         Migrate(world);
+        LiveInCaves(world);
+        DigOn(world);
+    }
+
+    /// New caves, and what goes on in all of them. Each part stops alone when the game lacks something it needs: the digs go on without it.
+    void LiveInCaves(World world)
+    {
         var population = world.SystemOf<Meitou.Simulation.Population.PopulationSystem>();
         _data ??= population?.Data;
         var guests = world.SystemOf<CaveGuests>();
         if (_cleaning is { } faction)
         {
             _cleaning = null;
-            Clean(world, faction);
+            Hooks.Run("closing the caves", () => Clean(world, faction));
         }
-        if (!_cavesDisabled && _data is { } data && _scatterer.Find(world, data, _cells, _redone, Settled(world), WaitsForTown) is { } cell)
+        if (!_cavesDisabled && _data is { } data && Hooks.Run("new caves", null, () => _scatterer.Find(world, data, _cells, _redone, Settled(world), WaitsForTown)) is { } cell)
         {
             _cells.Add(cell.Cell);
             if (cell.Cave is { } fresh && !Occupied(world, fresh) && world.Terrain.Patches.Count < WorldTerrain.MaxPatches
@@ -509,33 +538,47 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (world.Tick % 60 == 0) UpdateReady(world);
         (int Faction, Vector3 At)[]? townPlayers = null;
         void NoticeFaction(int faction, string line) => Notice(world, faction, line);
-        foreach (var c in Caves)
+        Cave c = null!; // the one the parts below are for: made once a tick, not for each cave
+        Action colony = () => TownLife.UpdateColony(world, c, population!, this, mod, NoticeFaction, ref townPlayers);
+        Action defence = () => TownLife.UpdateDefence(world, c, population!, this, mod, NoticeFaction, ref townPlayers);
+        Action town = () => TownLife.Update(world, c, population!, this, mod, NoticeFaction, ref townPlayers);
+        Action residents = () => Residents.Update(world, c, mod);
+        Func<bool> settle = () => Residents.Settle(world, c, mod);
+        Func<bool?> passage = () => c.Passage.Check(world, c);
+        Action life = () => CaveLife.Update(world, c, _data!, mod, settings.Retake, NoticeFaction);
+        Action guest = () => guests!.Update(world, c, population!);
+        foreach (var cave in Caves)
         {
-            if (c.Colony is not null && population is not null) TownLife.UpdateColony(world, c, population, this, mod, NoticeFaction, ref townPlayers);
-            if (population is not null && (c.Colony is not null || c.Growth.Shield.Count > 0 || c.Growth.Defence.Coming is not null)) TownLife.UpdateDefence(world, c, population, this, mod, NoticeFaction, ref townPlayers);
+            c = cave;
+            if (c.Colony is not null && population is not null) Hooks.Run("towns", colony);
+            if (population is not null && (c.Colony is not null || c.Growth.Shield.Count > 0 || c.Growth.Defence.Coming is not null)) Hooks.Run("towns", defence);
             if (c.Kind == CaveKind.Town)
             {
                 if (!c.IsTown && world.Tick % 60 == 0) InheritRooms(c);
-                if (population is not null) TownLife.Update(world, c, population, this, mod, NoticeFaction, ref townPlayers);
+                if (population is not null) Hooks.Run("towns", town);
                 continue;
             }
             if (!c.Accessible)
             {
-                if (c.Populated) Residents.Update(world, c, mod);
-                if (c.Passage.Check(world, c) is { } passes)
+                if (c.Populated) Hooks.Run("residents of caves", residents);
+                if (Hooks.Run("the way into caves", null, passage) is { } passes)
                 {
                     c.Claim(world);
                     c.Accessible = passes || c.Owner >= 0 || !CloseCave(world, c); // someone lives in it: it is their gate that is in the way
                 }
             }
-            else if (!c.Populated) c.Populated = Residents.Settle(world, c, mod);
+            else if (!c.Populated) c.Populated = Hooks.Run("new residents", false, settle);
             else
             {
-                Residents.Update(world, c, mod);
-                if (_data is not null) CaveLife.Update(world, c, _data, mod, settings.Retake, (faction, line) => Notice(world, faction, line));
+                Hooks.Run("residents of caves", residents);
+                if (_data is not null) Hooks.Run("life of caves", life);
             }
-            if (c.Populated && population is not null) guests?.Update(world, c, population);
+            if (c.Populated && population is not null && guests is not null) Hooks.Run("guests of caves", guest);
         }
+    }
+
+    void DigOn(World world)
+    {
         DoRepairs(world);
         SealBreaches(world);
         if (_oldStairs.Count > 0) CloseOldStairs(world);
@@ -624,11 +667,17 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             if (terrain is not null) QueueCut(world, terrain, terrain.Id);
         }
         foreach (var dig in _digs) dig.Why = dig.Finished || !dig.Ordered || dig.People > 0 ? Stall.None : WhyStopped(dig, sent, teams);
-        WorkTowns(world, workers);
-        ShowCrafts(world);
-        LookForRoom(world);
+        DigTowns(world, workers);
         if (!digging.SetEquals(_digging)) _digging = digging;
         _workers = workers;
+    }
+
+    /// The digs of the towns themselves, and the work of their people. All that is of towns has one name: it goes off together.
+    void DigTowns(World world, Dictionary<CharacterId, DigSound.Worker> workers)
+    {
+        Hooks.Run("towns", () => WorkTowns(world, workers));
+        Hooks.Run("towns", () => ShowCrafts(world));
+        Hooks.Run("towns", () => LookForRoom(world));
     }
 
     /// What keeps somebody with the job of digging from it.

@@ -26,8 +26,8 @@ static class Stones
     public static void Install(ModContext c, Func<DigView[]> digs)
     {
         _prefix = c.Id + "/";
-        (_digs, _data, _install) = (digs, c.Data, () => c.Terrain._host.Install);
-        Hooks.Patch(c, typeof(ZoneGeometryGatherer), "AddFoliageObstacle", prefix: new(typeof(Stones), nameof(Stays)));
+        (_digs, _data, _install) = (digs, c.Data, () => Halls.Install);
+        Hooks.Part(c, "ZoneGeometryGatherer.AddFoliageObstacle", () => Hooks.Patch(c, typeof(ZoneGeometryGatherer), "AddFoliageObstacle", prefix: new(typeof(Stones), nameof(Stays))));
     }
 
     /// The engine sets rocks on the ground as it is now, so one that stands over a cave would end up inside it, unseen and in everybody's way.
@@ -123,7 +123,7 @@ static class Stones
     {
         const float step = 9;
         Vector2 a = plan.ToMap(new(plan.Shape.Start, -plan.Shape.Reach)), b = plan.ToMap(new(plan.Shape.End, plan.Shape.Reach));
-        var near = Rocks(Vector2.Min(a, b), Vector2.Max(a, b));
+        var near = RocksAt(Vector2.Min(a, b), Vector2.Max(a, b));
         if (near.Count == 0) return false;
 
         int free = 0, closed = 0;
@@ -154,7 +154,7 @@ static class Stones
             low = Vector2.Min(low, Vector2.Min(s.A, s.B) - wide);
             high = Vector2.Max(high, Vector2.Max(s.A, s.B) + wide);
         }
-        var near = Rocks(low, high);
+        var near = RocksAt(low, high);
         if (near.Count == 0) return false;
 
         int columns = (int)((high.X - low.X) / step) + 3, rows = (int)((high.Y - low.Y) / step) + 3;
@@ -231,6 +231,9 @@ static class Stones
     }
 
     readonly record struct Rock(Vector2 Min, Vector2 Max, float Top, Vector3[] Faces);
+
+    /// None when the game does not tell any more.
+    static List<Rock> RocksAt(Vector2 low, Vector2 high) => Hooks.Run<List<Rock>>("the map's huge rocks", [], () => Rocks(low, high));
 
     static List<Rock> Rocks(Vector2 low, Vector2 high)
     {

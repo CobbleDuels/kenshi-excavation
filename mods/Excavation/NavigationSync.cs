@@ -16,7 +16,7 @@ static class NavigationSync
     static volatile NavSystem? _nav;
 
     /// The paths of the game in progress; null before there are any.
-    internal static NavWorld? Paths => _nav?.Walkability.World;
+    internal static NavWorld? Paths => _nav is null ? null : Hooks.Run("the game's paths", null, static () => _nav?.Walkability.World);
 
     internal static bool BuildingReady(string id, Vector3 at) => _nav is { } nav && nav.Runtime.Contains(id)
         && nav.BuildStep(WorldLayout.ZoneOf(at.X, at.Z)) == NavBuildStep.None;
@@ -25,9 +25,9 @@ static class NavigationSync
     {
         _context = context;
         _prefix = context.Id + "/";
-        Hooks.Patch(context, typeof(NavSystem), nameof(NavSystem.FollowTerrain),
+        Hooks.Part(context, "NavSystem.FollowTerrain", () => Hooks.Patch(context, typeof(NavSystem), nameof(NavSystem.FollowTerrain),
             prefix: new HarmonyMethod(typeof(NavigationSync), nameof(Before)),
-            postfix: new HarmonyMethod(typeof(NavigationSync), nameof(Check)));
+            postfix: new HarmonyMethod(typeof(NavigationSync), nameof(Check))));
     }
 
     static void Before(NavSystem __instance)

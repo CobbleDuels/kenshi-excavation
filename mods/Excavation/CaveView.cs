@@ -31,10 +31,10 @@ static class CaveView
     internal const string Prefix = "excavation|", OpenSky = "-outside.mesh", OutsideStone = "-stone-outside.mesh";
 
     static readonly TerrainEditLayer Layer = new(); // the terrain patches, minus the tunnels
-    static readonly FieldInfo? Edits = AccessTools.Field(typeof(TerrainHeightmap), "<Edits>k__BackingField");
+    static readonly FieldInfo? Edits = Hooks.Find(() => AccessTools.Field(typeof(TerrainHeightmap), "<Edits>k__BackingField"));
     static bool _drawCavities;
     internal static readonly string Root = Path.Combine(Path.GetTempPath(), "excavation-mod"), Folder = Path.Combine(Root, Environment.ProcessId.ToString()); // one per running game
-    static readonly FieldInfo? Host = Hooks.UniqueField(typeof(CameraSync), typeof(GameHost));
+    static readonly FieldInfo? Host = Hooks.Find(() => Hooks.UniqueField(typeof(CameraSync), typeof(GameHost)));
     const int LoadingFrames = 600; // at most
     static readonly Vector2[] Sides = [new(5, 0), new(-5, 0), new(0, 5), new(0, -5)];
 
@@ -58,7 +58,7 @@ static class CaveView
 
     public static Mood MoodOf(Cave c) => c.Town?.Identity is { } identity ? Mood.For(identity.Ambience) : Moods.GetOrAdd((c.Id, c.Mouth), _ => Mood.At(c.Mouth.X, c.Mouth.Y, () =>
     {
-        var areas = WeatherAreas.Load(_c.Terrain._host.Install!);
+        var areas = WeatherAreas.Load(Halls.Install!);
         return Meitou.Data.Gameplay.BiomeMap.Create(Meitou.Data.Gameplay.BiomeGroupData.LoadAll(_c.Data), areas);
     }));
     static readonly ConcurrentDictionary<(string, Vector2), Mood> Moods = []; // another save can have a cave of the same name elsewhere
@@ -130,48 +130,51 @@ static class CaveView
                 try { Directory.Delete(stale, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // left for next time
         Directory.CreateDirectory(Folder);
 
-        if (Edits?.FieldType != typeof(TerrainEditLayer)
-            || AccessTools.Field(typeof(TerrainStreamer), "_terrain")?.FieldType != typeof(TerrainRenderer)
-            || AccessTools.Field(typeof(TerrainStreamer), "_map")?.FieldType != typeof(TerrainHeightmap)
-            || AccessTools.Field(typeof(ModTerrain), "_host")?.FieldType != typeof(ModTerrainHost))
+        if (Hooks.Find<object>(() => HasFields()) is not true)
             Hooks.Disable(c, "cavity rendering", "a required terrain field is unavailable.");
-        else _drawCavities = Hooks.Patch(c, typeof(TerrainStreamer), "FollowPatches", prefix: new(typeof(CaveView), nameof(SwapLayer)));
+        else _drawCavities = Hooks.Part(c, "TerrainStreamer.FollowPatches", () => Hooks.Patch(c, typeof(TerrainStreamer), "FollowPatches", prefix: new(typeof(CaveView), nameof(SwapLayer))));
         if (!_drawCavities) return;
         c.AddPlacementRule(new() { Waive = FurnishRock });
-        Halls.Install(c);
-        Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorMasks", postfix: new(typeof(CaveView), nameof(CutHoles)));
-        Hooks.Patch(c, typeof(InteriorMaskRenderer), "HoldsEye", prefix: new(typeof(CaveView), nameof(EyeInside)));
+        Hooks.Part(c, "halls around buildings", () => Halls.InstallRules(c));
+        Hooks.Part(c, "WorldObjectRenderer.InteriorMasks", () => Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorMasks", postfix: new(typeof(CaveView), nameof(CutHoles))));
+        Hooks.Part(c, "InteriorMaskRenderer.HoldsEye", () => Hooks.Patch(c, typeof(InteriorMaskRenderer), "HoldsEye", prefix: new(typeof(CaveView), nameof(EyeInside))));
         Overlaps.Install(c);
-        Hooks.Patch(c, typeof(MaterialResolver), "Candidates", postfix: new(typeof(CaveView), nameof(ApplyTexture)));
+        Hooks.Part(c, "MaterialResolver.Candidates", () => Hooks.Patch(c, typeof(MaterialResolver), "Candidates", postfix: new(typeof(CaveView), nameof(ApplyTexture))));
         // Indoor light from the game itself, with no lamps beyond those the characters carry.
-        Hooks.Patch(c, typeof(WorldObjectRenderer), "IndoorFurniture", postfix: new(typeof(CaveView), nameof(RockInside)));
-        Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorAt", postfix: new(typeof(CaveView), nameof(CharacterInside)),
-            parameters: [typeof(Vector3), typeof(WorldObjectRenderer.InteriorMemo).MakeByRefType()]);
-        Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorUnder", postfix: new(typeof(CaveView), nameof(HallSound)));
-        Hooks.Patch(c, typeof(WorldObjectRenderer), "AppearWeight", postfix: new(typeof(CaveView), nameof(NoFade)));
-        Hooks.Patch(c, typeof(CharacterRenderer), "CollectLamps", postfix: new(typeof(CaveView), nameof(LightLanterns)));
-        Hooks.Patch(c, typeof(WorldLamps), "ConsiderCandidate", prefix: new(typeof(CaveView), nameof(LightLamp)));
-        Hooks.Patch(c, typeof(WorldLamps), nameof(WorldLamps.EmissiveDark), postfix: new(typeof(CaveView), nameof(GlowLamp)));
-        Hooks.Patch(c, "IkGround.Sample", () => AccessTools.GetDeclaredMethods(typeof(IkGround))
-            .SingleOrDefault(m => m.Name == nameof(IkGround.Sample) && m.GetParameters().Length == 8), postfix: new(typeof(CaveView), nameof(FeetOnFloor)));
-        Hooks.Patch(c, "PlayerInterface constructor", () => AccessTools.GetDeclaredConstructors(typeof(PlayerInterface), searchForStatic: false)
-            .SingleOrDefault(), prefix: new(typeof(CaveView), nameof(PlayerGround)));
-        Hooks.Patch(c, typeof(GameHost), "ActiveGround", postfix: new(typeof(CaveView), nameof(GameGround)));
-        Hooks.Patch(c, typeof(WorldPicking), nameof(WorldPicking.GroundHit), prefix: new(typeof(CaveView), nameof(ClickGround)));
-        Hooks.Patch(c, typeof(CameraRig), nameof(CameraRig.GroundAt), postfix: new(typeof(CaveView), nameof(CameraGround)),
-            parameters: [typeof(float), typeof(float), typeof(float)]);
+        Hooks.Part(c, "WorldObjectRenderer.IndoorFurniture", () => Hooks.Patch(c, typeof(WorldObjectRenderer), "IndoorFurniture", postfix: new(typeof(CaveView), nameof(RockInside))));
+        Hooks.Part(c, "WorldObjectRenderer.InteriorAt", () => Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorAt", postfix: new(typeof(CaveView), nameof(CharacterInside)),
+            parameters: [typeof(Vector3), typeof(WorldObjectRenderer.InteriorMemo).MakeByRefType()]));
+        Hooks.Part(c, "WorldObjectRenderer.InteriorUnder", () => Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorUnder", postfix: new(typeof(CaveView), nameof(HallSound))));
+        _dry = Hooks.Part(c, "dry buildings in towns", DryRooms.Check);
+        Hooks.Part(c, "WorldObjectRenderer.AppearWeight", () => Hooks.Patch(c, typeof(WorldObjectRenderer), "AppearWeight", postfix: new(typeof(CaveView), nameof(NoFade))));
+        Hooks.Part(c, "CharacterRenderer.CollectLamps", () => Hooks.Patch(c, typeof(CharacterRenderer), "CollectLamps", postfix: new(typeof(CaveView), nameof(LightLanterns))));
+        Hooks.Part(c, "WorldLamps.ConsiderCandidate", () => Hooks.Patch(c, typeof(WorldLamps), "ConsiderCandidate", prefix: new(typeof(CaveView), nameof(LightLamp))));
+        Hooks.Part(c, "WorldLamps.EmissiveDark", () => Hooks.Patch(c, typeof(WorldLamps), nameof(WorldLamps.EmissiveDark), postfix: new(typeof(CaveView), nameof(GlowLamp))));
+        Hooks.Part(c, "IkGround.Sample", () => Hooks.Patch(c, "IkGround.Sample", () => AccessTools.GetDeclaredMethods(typeof(IkGround))
+            .SingleOrDefault(m => m.Name == nameof(IkGround.Sample) && m.GetParameters().Length == 8), postfix: new(typeof(CaveView), nameof(FeetOnFloor))));
+        Hooks.Part(c, "PlayerInterface constructor", () => Hooks.Patch(c, "PlayerInterface constructor", () => AccessTools.GetDeclaredConstructors(typeof(PlayerInterface), searchForStatic: false)
+            .SingleOrDefault(), prefix: new(typeof(CaveView), nameof(PlayerGround))));
+        Hooks.Part(c, "GameHost.ActiveGround", () => Hooks.Patch(c, typeof(GameHost), "ActiveGround", postfix: new(typeof(CaveView), nameof(GameGround))));
+        Hooks.Part(c, "WorldPicking.GroundHit", () => Hooks.Patch(c, typeof(WorldPicking), nameof(WorldPicking.GroundHit), prefix: new(typeof(CaveView), nameof(ClickGround))));
+        Hooks.Part(c, "CameraRig.GroundAt", () => Hooks.Patch(c, typeof(CameraRig), nameof(CameraRig.GroundAt), postfix: new(typeof(CaveView), nameof(CameraGround)),
+            parameters: [typeof(float), typeof(float), typeof(float)]));
         if (Host is null) Hooks.Disable(c, "CameraSync.SendView", "game host field unavailable.");
-        else Hooks.Patch(c, typeof(CameraSync), "SendView", prefix: new(typeof(CaveView), nameof(StopAtRock)));
-        Hooks.Patch(c, typeof(StrategyCamera), "ZoomBy", prefix: new(typeof(CaveView), nameof(ZoomInside)));
-        Hooks.Patch(c, typeof(StrategyCamera), "Pan", prefix: new(typeof(CaveView), nameof(BeforePan)),
-            postfix: new(typeof(CaveView), nameof(StayInsideWalls)));
-        Hooks.Patch(c, typeof(FreeCamera), "KeepAboveGround", prefix: new(typeof(CaveView), nameof(FlyInside)));
+        else Hooks.Part(c, "CameraSync.SendView", () => Hooks.Patch(c, typeof(CameraSync), "SendView", prefix: new(typeof(CaveView), nameof(StopAtRock))));
+        Hooks.Part(c, "StrategyCamera.ZoomBy", () => Hooks.Patch(c, typeof(StrategyCamera), "ZoomBy", prefix: new(typeof(CaveView), nameof(ZoomInside))));
+        Hooks.Part(c, "StrategyCamera.Pan", () => Hooks.Patch(c, typeof(StrategyCamera), "Pan", prefix: new(typeof(CaveView), nameof(BeforePan)),
+            postfix: new(typeof(CaveView), nameof(StayInsideWalls))));
+        Hooks.Part(c, "FreeCamera.KeepAboveGround", () => Hooks.Patch(c, typeof(FreeCamera), "KeepAboveGround", prefix: new(typeof(CaveView), nameof(FlyInside))));
         // Plants sit on the drawn terrain, not at the bottom of the trench.
-        Hooks.Patch(c, typeof(FoliageWorld), nameof(FoliageWorld.LoadGrouped), prefix: new(typeof(CaveView), nameof(PlantOnTop)),
-            postfix: new(typeof(CaveView), nameof(ClearRocks)));
+        Hooks.Part(c, "FoliageWorld.LoadGrouped", () => Hooks.Patch(c, typeof(FoliageWorld), nameof(FoliageWorld.LoadGrouped), prefix: new(typeof(CaveView), nameof(PlantOnTop)),
+            postfix: new(typeof(CaveView), nameof(ClearRocks))));
         foreach (string m in (string[])["FollowTerrain", "StartLayouts"])
-            Hooks.Patch(c, typeof(FoliageRenderer), m, transpiler: new(typeof(CaveView), nameof(ReadLayer)));
+            Hooks.Part(c, $"FoliageRenderer.{m}", () => Hooks.Patch(c, typeof(FoliageRenderer), m, transpiler: new(typeof(CaveView), nameof(ReadLayer))));
     }
+
+    static bool HasFields() => Edits?.FieldType == typeof(TerrainEditLayer)
+        && AccessTools.Field(typeof(TerrainStreamer), "_terrain")?.FieldType == typeof(TerrainRenderer)
+        && AccessTools.Field(typeof(TerrainStreamer), "_map")?.FieldType == typeof(TerrainHeightmap)
+        && AccessTools.Field(typeof(ModTerrain), "_host")?.FieldType == typeof(ModTerrainHost);
 
     static bool IsOpen(int game)
     {
@@ -749,7 +752,7 @@ static class CaveView
 
     static void PlantOnTop(FoliageWorld __instance) => __instance.Terrain = Layer;
 
-    static void ClearRocks(ref GroupedFoliageZone __result) => __result = Stones.Weed(Stones.Clear(__result, _digs, _c.Terrain._host.Install!), Fused.Floors(TerrainEditLayer.Shared.Current, _c.Id));
+    static void ClearRocks(ref GroupedFoliageZone __result) => __result = Stones.Weed(Stones.Clear(__result, _digs, Halls.Install!), Fused.Floors(TerrainEditLayer.Shared.Current, _c.Id));
 
     #endregion
 
@@ -772,6 +775,12 @@ static class CaveView
         if (now == _seen) return;
         _seen = now;
         var patches = game.Current;
+        if (!_drawCavities) // given up: the trenches show as they are, open to the sky
+        {
+            Layer.Publish(patches);
+            Layer.PublishMaps(game.Maps);
+            return;
+        }
         // After loading, the soil comes before the digs. It waits for them, or the rocks would be laid out with nothing dug yet.
         foreach (var early in patches.All)
             if (early.Id.StartsWith(_c.Id + "/", StringComparison.Ordinal) && char.IsAsciiDigit(early.Id[_c.Id.Length + 1])
@@ -799,7 +808,7 @@ static class CaveView
     {
         if (_terrain is { } t) return t.HeightAt(x, z);
         if (!_drawCavities) return _c.Terrain.HeightAt(x, z);
-        _map ??= TerrainHeightmap.Open(TerrainHeightmap.PathOf(_c.Terrain._host.Install!), Layer);
+        _map ??= TerrainHeightmap.Open(TerrainHeightmap.PathOf(Halls.Install!), Layer);
         return _map.HeightAt(x, z);
     }
 
@@ -815,7 +824,7 @@ static class CaveView
         var leaf = (Math.Clamp((int)u, 0, side - 1), Math.Clamp((int)v, 0, side - 1));
         if (_colourTile is not { } cached || cached.Tile != leaf)
         {
-            string file = TerrainMaps.OverlayTile(_c.Terrain._host.Install!, "colour", leaf.Item1, leaf.Item2);
+            string file = TerrainMaps.OverlayTile(Halls.Install!, "colour", leaf.Item1, leaf.Item2);
             _colourTile = (leaf, File.Exists(file) ? TextureLoader.LoadImage(File.ReadAllBytes(file)) : null);
         }
         if (_colourTile.Value.Image is not { } map) return null;
@@ -834,7 +843,7 @@ static class CaveView
     {
         if (entry is null) return null;
         if (Averages.TryGetValue(entry, out var finished)) return finished;
-        string? file = Meitou.Data.Physics.CollisionPaths.Resolve(_c.Terrain._host.Install!, entry);
+        string? file = Meitou.Data.Physics.CollisionPaths.Resolve(Halls.Install!, entry);
         if (file is null || !File.Exists(file)) return Averages[entry] = null;
         var smallest = TextureLoader.LoadFile(file).Levels[^1];
         var sum = Vector3.Zero;
@@ -918,7 +927,18 @@ static class CaveView
 
     public static void Draw(DigView[] digs, Cave[] caves)
     {
-        if (!_drawCavities) return;
+        if (_drawCavities && !Hooks.Run("the rock of caves", false, () => { Render(digs, caves); return true; })) GiveUp();
+    }
+
+    /// Without the rock nothing else of it may stay: the hidden trench would be a hole nobody sees.
+    static void GiveUp()
+    {
+        _drawCavities = false;
+        (_holes, _tunnels, _undrawn, _indoorTowns, _seen) = ([], [], [], [], default);
+    }
+
+    static void Render(DigView[] digs, Cave[] caves)
+    {
         Fused.Draw(_c);
         (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(Shows).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
             .. digs.SelectMany(FloorLink.Carved).Select(p => (p.Id, (ICavity)p.Piece)),
@@ -954,7 +974,7 @@ static class CaveView
                 if (finished.IsCompletedSuccessfully) (d.Next, d.Wait) = (finished.Result, LoadingFrames);
                 else _c.Log($"could not build the rock of {id}: {finished.Exception?.InnerException?.Message}"); // the previous one stays until something changes there
             }
-            if (d.Next is { } fresh && (--d.Wait <= 0 || d.Wait < LoadingFrames - 3 && IsLoaded(fresh)))
+            if (d.Next is { } fresh && (--d.Wait <= 0 || d.Wait < LoadingFrames - 3 && Hooks.Run("waiting for the rock to load", false, () => IsLoaded(fresh))))
             {
                 Discard(d.Current);
                 (d.Current, d.Next) = (fresh, null);
@@ -1206,28 +1226,51 @@ static class CaveView
         return Touching[(a, b, near)] = sim;
     }
 
-    // Building material sets are shared with surface copies. Keep their textures and cache a dry variant for the town.
-    static readonly ConditionalWeakTable<ObjectMaterialSet, ObjectMaterialSet> DrySets = new();
-    static readonly ConditionalWeakTable<ObjectMaterialSet, ObjectMaterialSet> OriginalSets = new();
-    static readonly Func<ObjectPartMaterial, object> CopyPart = AccessTools.Method(typeof(object), "MemberwiseClone")
-        .CreateDelegate<Func<ObjectPartMaterial, object>>();
-    static readonly Action<ObjectPartMaterial, bool> SetDust = AccessTools.PropertySetter(typeof(ObjectPartMaterial), nameof(ObjectPartMaterial.Dust))
-        .CreateDelegate<Action<ObjectPartMaterial, bool>>();
-    static readonly Action<ObjectPartMaterial, bool> SetGroundBlend = AccessTools.PropertySetter(typeof(ObjectPartMaterial), nameof(ObjectPartMaterial.GroundBlend))
-        .CreateDelegate<Action<ObjectPartMaterial, bool>>();
+    static bool _dry;
 
-    static ObjectMaterialSet DryMaterials(ObjectMaterialSet original)
+    /// Building material sets are shared with surface copies. Keep their textures and cache a dry variant for the town.
+    static class DryRooms
     {
-        var parts = original.Parts.Select(part =>
+        /// Fails when the game no longer has what this needs.
+        internal static void Check()
         {
-            var dry = (ObjectPartMaterial)CopyPart(part);
-            SetDust(dry, false);
-            SetGroundBlend(dry, false);
-            return dry;
-        }).ToArray();
-        var set = new ObjectMaterialSet(parts);
-        OriginalSets.Add(set, original);
-        return set;
+            RuntimeHelpers.PrepareMethod(((Delegate)DryMaterials).Method.MethodHandle);
+            RuntimeHelpers.PrepareMethod(((Delegate)Follow).Method.MethodHandle);
+        }
+
+        static readonly ConditionalWeakTable<ObjectMaterialSet, ObjectMaterialSet> DrySets = new();
+        static readonly ConditionalWeakTable<ObjectMaterialSet, ObjectMaterialSet> OriginalSets = new();
+        static readonly Func<ObjectPartMaterial, object> CopyPart = AccessTools.Method(typeof(object), "MemberwiseClone")
+            .CreateDelegate<Func<ObjectPartMaterial, object>>();
+        static readonly Action<ObjectPartMaterial, bool> SetDust = AccessTools.PropertySetter(typeof(ObjectPartMaterial), nameof(ObjectPartMaterial.Dust))
+            .CreateDelegate<Action<ObjectPartMaterial, bool>>();
+        static readonly Action<ObjectPartMaterial, bool> SetGroundBlend = AccessTools.PropertySetter(typeof(ObjectPartMaterial), nameof(ObjectPartMaterial.GroundBlend))
+            .CreateDelegate<Action<ObjectPartMaterial, bool>>();
+
+        static ObjectMaterialSet DryMaterials(ObjectMaterialSet original)
+        {
+            var parts = original.Parts.Select(part =>
+            {
+                var dry = (ObjectPartMaterial)CopyPart(part);
+                SetDust(dry, false);
+                SetGroundBlend(dry, false);
+                return dry;
+            }).ToArray();
+            var set = new ObjectMaterialSet(parts);
+            OriginalSets.Add(set, original);
+            return set;
+        }
+
+        internal static void Follow(ObjectStreamer.Instance inst)
+        {
+            if (inst.Materials is not { } materials) return;
+            bool dry = OriginalSets.TryGetValue(materials, out var original);
+            if (InTownRock(inst))
+            {
+                if (!dry) inst.Materials = DrySets.GetValue(materials, DryMaterials);
+            }
+            else if (dry) inst.Materials = original;
+        }
     }
 
     /// The game fades in what it loads; replaced rock has to be whole in the same frame.
@@ -1235,13 +1278,7 @@ static class CaveView
     {
         _loose = __instance.Moving;
         if (inst.Placed.MeshPath.StartsWith(Folder, StringComparison.Ordinal)) __result = 1;
-        if (inst.Placed.Kind is not (PlacedKind.BuildingPart or PlacedKind.BuildingDistant) || inst.Materials is not { } materials) return;
-        bool dry = OriginalSets.TryGetValue(materials, out var original);
-        if (InTownRock(inst))
-        {
-            if (!dry) inst.Materials = DrySets.GetValue(materials, DryMaterials);
-        }
-        else if (dry) inst.Materials = original;
+        if (_dry && inst.Placed.Kind is PlacedKind.BuildingPart or PlacedKind.BuildingDistant) DryRooms.Follow(inst);
     }
 
     static Rendered Make(string id, ICavity cavity, ICavity[] neighbors, ICavity[] group, TerrainPatches ground)
@@ -1389,7 +1426,7 @@ static class CaveView
         if (cavity is Tunnel { Plan.Shape.IsStairs: true } stairs) Save(Levels.Treads(stairs), cliff, true);
         if (cavity is Cave cave)
         {
-            foreach (var (mesh, material, inside) in Decorations.From(cave, Height, _c.Terrain._host.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius), Fused.Taken(cave), mood!, Decorations.Of(cave), glows))
+            foreach (var (mesh, material, inside) in Decorations.From(cave, Height, Halls.Install!.DataDirectory, cliff, (m, radius) => neighbors.Any(v => v is Tunnel && v.Field(m) > -radius), Fused.Taken(cave), mood!, Decorations.Of(cave), glows))
                 Save(mesh, material.StartsWith(Prefix, StringComparison.Ordinal) ? material : Prefix + material, inside);
             if (Springs.Of(cave, mood!) is { } spring && !neighbors.Any(v => v is Tunnel && v.Field(spring.Foot + new Vector3(0, 8, 0)) > -spring.Reach))
                 foreach (var (water, at) in Springs.Water(spring))
@@ -1544,7 +1581,7 @@ static class CaveView
 
     static BiomeTerrain? BiomeAt(float x, float z)
     {
-        _biomes ??= FoliageBiomeMap.Open(_c.Terrain._host.Install!);
+        _biomes ??= FoliageBiomeMap.Open(Halls.Install!);
         _textures ??= BiomeTerrain.ByIndex(_c.Data);
         return _textures.GetValueOrDefault(_biomes.At(x, z));
     }

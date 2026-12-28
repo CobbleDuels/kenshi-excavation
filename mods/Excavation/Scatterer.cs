@@ -146,7 +146,7 @@ sealed class Scatterer(ModTerrain terrain)
     Candidate? Try(World world, PopulationData data, Pending s, IReadOnlyList<Cave> caves)
     {
         var p = Corner(s.Cell % Sides, s.Cell / Sides) + new Vector2(Margin) + new Vector2(s.Dice.NextSingle(), s.Dice.NextSingle()) * (Cell - 2 * Margin);
-        var ground = new CaveGround(terrain._host.Patched, world.Terrain.Patches);
+        var ground = CaveGround.Of(terrain, world.Terrain.Patches);
         if (ground.HeightAt(p.X, p.Y) < 125 || Vector2.Distance(p, s.At) < Margin) return null;
         if (data.Sites.Any(o => Vector2.Distance(new(o.Position.X, o.Position.Z), p) < o.Town.Radius + FromTown)) return null;
         // The last tries accept a small cave, which fits almost any relief.

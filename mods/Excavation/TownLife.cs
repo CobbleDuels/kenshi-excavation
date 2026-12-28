@@ -909,11 +909,18 @@ static partial class TownLife
                 yield return (id, cold, table.Next[slot].Position);
     }
 
+    /// The slots of everybody of a player, in order.
+    internal static IEnumerable<int> PlayersIn(CharacterTable table)
+    {
+        for (int i = 0; i < table.HighWater; i++)
+            if (table.Cold(i) is { IsPlayer: true }) yield return i;
+    }
+
     static (int Faction, Vector3 At)[] Players(World world)
     {
         var table = world.Characters;
         var spots = new List<(int, Vector3)>();
-        foreach (int i in table.Slots(ColdColumn.Player))
+        foreach (int i in PlayersIn(table))
             if (table.Next[i].Alive && table.Cold(i) is { IsPlayer: true, DiedTick: < 0 } cold)
                 spots.Add((cold.Faction, table.Next[i].Position));
         return [.. spots];

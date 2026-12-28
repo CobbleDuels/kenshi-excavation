@@ -56,7 +56,10 @@ public static class DigMode
 
     static ModKeyAction _key = null!;
     static ModHudHost.ModDock? _dock;
-    static readonly FieldInfo? Canvas = Hooks.UniqueField(typeof(ModKitCanvasAdapter), typeof(KitCanvas));
+    static readonly FieldInfo? Canvas = Hooks.Find(() => Hooks.UniqueField(typeof(ModKitCanvasAdapter), typeof(KitCanvas)));
+    static bool _knowsBuild; // the game's building mode is where the mod expects it
+    /// Whether the panel has its place in the Meitou interface. Otherwise the classic one shows there too.
+    internal static bool Docked { get; private set; }
 
     public static void Install(ModContext c)
     {
@@ -65,16 +68,19 @@ public static class DigMode
         {
             if (ui.Button("dig", r, Words.Of($"Dig [{KeyName}]"), Active, tooltip: Words.Of(ButtonTooltip))) Toggle();
         });
-        c.AddUi(new ClassicPanel(c)); // the button above and the panel below only show in the Meitou interface
         if (Canvas is null) Hooks.Disable(c, "Dig panel", "HUD canvas field unavailable.");
-        else
-        {
+        else if (Docked = Hooks.Part(c, "ModHudHost.DrawDocks", () => Hooks.Patch(c, typeof(ModHudHost), nameof(ModHudHost.DrawDocks), prefix: new(typeof(DigMode), nameof(ShowPanel)))))
             c.MeitouUi.AddHudDock(Panel, new MeitouDockOptions("Digging", Width, Height, HudAnchor.BottomCenter, 0, -172), Draw);
-            Hooks.Patch(c, typeof(ModHudHost), nameof(ModHudHost.DrawDocks), prefix: new(typeof(DigMode), nameof(ShowPanel)));
-        }
-        Hooks.Patch(c, typeof(Meitou.Game.Building.BuildMode), "BuildClick", prefix: new(typeof(DigMode), nameof(OnBuildClick)));
-        Hooks.Patch(c, typeof(PlayerInterface), nameof(PlayerInterface.UiKey), prefix: new(typeof(DigMode), nameof(OnKey)));
-        Hooks.Patch(c, typeof(PlayerInterface), nameof(PlayerInterface.UiScroll), prefix: new(typeof(DigMode), nameof(OnWheel)));
+        c.AddUi(new ClassicPanel(c)); // the button and the panel above only show in the Meitou interface
+        _knowsBuild = Hooks.Part(c, "BuildMode.BuildClick", () => Hooks.Patch(c, typeof(Meitou.Game.Building.BuildMode), "BuildClick", prefix: new(typeof(DigMode), nameof(OnBuildClick))));
+        // The game also asks what a click on the world selects. That comes later and selects too, so it is only for when the click itself is out of reach.
+        if (!_knowsBuild) c.AddWorldObjects(pick =>
+        {
+            if (Active && !OverFriend && pick.Purpose == UiPickPurpose.Select) Clicked = true;
+            return null;
+        });
+        Hooks.Part(c, "PlayerInterface.UiKey", () => Hooks.Patch(c, typeof(PlayerInterface), nameof(PlayerInterface.UiKey), prefix: new(typeof(DigMode), nameof(OnKey))));
+        Hooks.Part(c, "PlayerInterface.UiScroll", () => Hooks.Patch(c, typeof(PlayerInterface), nameof(PlayerInterface.UiScroll), prefix: new(typeof(DigMode), nameof(OnWheel))));
     }
 
     public static string KeyName => _key.Keys is [var k, ..] ? k.ToString() : "-";
@@ -118,9 +124,11 @@ public static class DigMode
         return false;
     }
 
+    static bool Builds(PlayerInterface player) => player.Build.Active;
+
     static bool OnKey(PlayerInterface __instance, Key key, bool ctrl, ref bool __result)
     {
-        if (!Active || ctrl || !__instance.UiVisible || __instance.UiEditing || __instance.ModalOpen || __instance.Build.Active) return true;
+        if (!Active || ctrl || !__instance.UiVisible || __instance.UiEditing || __instance.ModalOpen || _knowsBuild && Builds(__instance)) return true;
         if (key >= Key.D1 && key < Key.D1 + Shape.All.Length) Choose(key - Key.D1);
         else if (key == Key.Tab) Tool = (Tool)(((int)Tool + 1) % WayCount);
         else if (key == Key.Z) Undo = true;
@@ -141,7 +149,7 @@ public static class DigMode
 
     static bool OnWheel(PlayerInterface __instance, float steps, ref bool __result)
     {
-        if (!Active || !__instance.UiVisible || __instance.UiEditing || __instance.ModalOpen || __instance.Build.Active || steps == 0) return true;
+        if (!Active || !__instance.UiVisible || __instance.UiEditing || __instance.ModalOpen || _knowsBuild && Builds(__instance) || steps == 0) return true;
         var held = __instance.HeldModifiers;
         if (held.HasFlag(KeyModifiers.Alt) && CanChangeLevel) ChangeLevel(Math.Sign(steps));
         else if (held.HasFlag(KeyModifiers.Shift)) Resize(steps > 0 ? ScaleStep : -ScaleStep);

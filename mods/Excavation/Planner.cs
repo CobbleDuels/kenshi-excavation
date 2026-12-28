@@ -20,7 +20,8 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
     internal static bool InWorld(Vector2 p) => MathF.Abs(p.X) < WorldLayout.WorldSize / 2 - Step
         && MathF.Abs(p.Y) < WorldLayout.WorldSize / 2 - Step;
 
-    float Ground(Vector2 p) => visible is null ? terrain.HeightAt(p.X, p.Y) : terrain._host.Patched.HeightAt(p.X, p.Y, visible);
+    CaveGround? _ground;
+    float Ground(Vector2 p) => visible is null ? terrain.HeightAt(p.X, p.Y) : (_ground ??= CaveGround.Of(terrain, visible)).HeightAt(p.X, p.Y);
 
     ushort[] Read(int column, int row, int columns, int rows)
     {

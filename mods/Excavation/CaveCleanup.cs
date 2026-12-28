@@ -45,7 +45,8 @@ public sealed partial class DigWork
             ref var person = ref world.Characters.Next[i];
             if (person.Alive && world.Characters.Cold(i) is { IsPlayer: true } cold && AtRisk(person.Position) is { } cave)
             {
-                Notice(world, faction, $"Move {cold.Name} away from {cave} before closing the caves.");
+                Notice(world, faction, TownLife.Obeys(world, cold) ? $"Move {cold.Name} away from {cave} before closing the caves."
+                    : $"{cold.Name} lives in {cave} and takes no orders from you. The mod they belong to has to move them before the caves can close.");
                 return;
             }
         }

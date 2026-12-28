@@ -154,7 +154,7 @@ sealed class BareHandsSource : ISnapshotSource
         _seen = world.Tick;
         var table = world.Characters;
         var who = new List<CharacterId>();
-        foreach (int i in table.Slots(ColdColumn.Player))
+        foreach (int i in TownLife.PlayersIn(table))
             if (table.Next[i].Alive && table.Cold(i) is { IsPlayer: true } cold && Pickaxe.CarriedBy(cold) is null) who.Add(table.IdOf(i));
         if (!who.SequenceEqual(_now.Who)) _now = new([.. who]);
         return _now;

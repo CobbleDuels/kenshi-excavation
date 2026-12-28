@@ -41,12 +41,7 @@ sealed class DigSound(ModStreams streams)
             Stop();
             return;
         }
-        if (_stone is null && frame._host.Sound.Audio is { Player: var player })
-        {
-            var library = player._library;
-            string bank = Path.Combine(player._bankDirectory, "SFX_General_Bank.bnk");
-            _stone = Task.Run(() => ReadStone(bank, library));
-        }
+        if (_stone is null) Hooks.Run("the game's own pickaxe strikes", () => Load(frame)); // without them, those made here
 
         _clock += frame.Seconds;
         for (int i = _voices.Count - 1; i >= 0; i--)
@@ -107,6 +102,14 @@ sealed class DigSound(ModStreams streams)
                 Play(MakeResident(resident.Animal), eye, resident.Position + Vector3.UnitY * HandHeight, db - 22, ResidentReach);
             _nextResident = _clock + (resident is null ? 0.75 : 5 + Random.Shared.NextDouble() * 4);
         }
+    }
+
+    void Load(ModFrame frame)
+    {
+        if (frame._host.Sound.Audio is not { Player: var player }) return;
+        var library = player._library;
+        string bank = Path.Combine(player._bankDirectory, "SFX_General_Bank.bnk");
+        _stone = Task.Run(() => ReadStone(bank, library));
     }
 
     static float? SwingPhase(CharacterSnapshot character)

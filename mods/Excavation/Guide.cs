@@ -24,8 +24,8 @@ public static class Guide
     static long _flash;
     static string? _action;
     static TutorialPanel? _panel;
-    static readonly FieldInfo? Player = Hooks.UniqueField(typeof(TutorialPanel), typeof(PlayerInterface));
-    static readonly FieldInfo? TutorialList = Hooks.UniqueField(typeof(TutorialPanel), typeof(TutorialManager));
+    static readonly FieldInfo? Player = Hooks.Find(() => Hooks.UniqueField(typeof(TutorialPanel), typeof(PlayerInterface)));
+    static readonly FieldInfo? TutorialList = Hooks.Find(() => Hooks.UniqueField(typeof(TutorialPanel), typeof(TutorialManager)));
 
     static string FilePath => DataFolder.Folder(FileName);
 
@@ -39,7 +39,7 @@ public static class Guide
         try { _state = Enum.TryParse(File.ReadAllText(FilePath), out State e) ? e : State.Listed; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _state = State.Waiting; }
         if (TutorialList is null) Hooks.Disable(c, "the digging guide's tutorial list entry", "tutorial manager field unavailable.");
-        if (Hooks.Patch(c, typeof(TutorialPanel), nameof(TutorialPanel.AddTutorialPanel), postfix: new(typeof(Guide), nameof(Draw))))
+        if (Hooks.Part(c, "TutorialPanel.AddTutorialPanel", () => Hooks.Patch(c, typeof(TutorialPanel), nameof(TutorialPanel.AddTutorialPanel), postfix: new(typeof(Guide), nameof(Draw)))))
             c.AddUi(new Actions());
     }
 
@@ -103,6 +103,9 @@ public static class Guide
 
     #region Hooks into the tutorial panel
 
+    /// How many lines the game shows; null when its list is off.
+    static int? Listed(TutorialPanel panel) => TutorialList!.GetValue(panel) is TutorialManager { Enabled: true } list ? list.Active.Count : null;
+
     static void Draw(TutorialPanel __instance, List<UiControl> controls)
     {
         var player = (PlayerInterface)Player!.GetValue(__instance)!;
@@ -110,10 +113,10 @@ public static class Guide
         _panel = __instance;
         if (__instance.TutorialShown is not null) _open = false;
 
-        if (_state == State.Listed && TutorialList?.GetValue(__instance) is TutorialManager { Enabled: true } list)
+        if (_state == State.Listed && TutorialList is not null && Listed(__instance) is { } above)
         {
             float tallness = MathF.Round(TutorialPanel.TutorialLineHeight * player.UiScale), wide = MathF.Round(player.Width * TutorialPanel.TutorialListWidth);
-            float y = player.Height * TutorialPanel.TutorialListHeight - (list.Active.Count + 1) * tallness;
+            float y = player.Height * TutorialPanel.TutorialListHeight - (above + 1) * tallness;
             var line = __instance.TutorialLine(new(0, Words.Of(Title), wide, tallness, y, player.UiScale, __instance.TutorialLineLayout, player.UiResources.Layers, Loc.Language));
             foreach (var control in line)
                 controls.Add(control with

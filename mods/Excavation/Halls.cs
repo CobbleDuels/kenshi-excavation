@@ -371,6 +371,12 @@ static class Halls
     }
 
     static ModContext _c = null!;
+    static readonly Lazy<Meitou.Content.GameInstall?> Found = new(Meitou.Content.GameInstall.Locate);
+
+    /// The folder of the game, null until it is known. When the game no longer tells, it is looked for the way the game does.
+    internal static Meitou.Content.GameInstall? Install =>
+        Hooks.Run("the game's own folder", ((Meitou.Content.GameInstall?)null, false), static () => (_c?.Terrain._host.Install, true)) is (var folder, true) ? folder : Found.Value;
+
     static Lazy<BuildingFootprints>? _footprints;
     static Lazy<Meitou.Simulation.Navigation.NavDoorGeometry>? _doors;
 
@@ -386,7 +392,7 @@ static class Halls
     {
         get
         {
-            if (_c?.Terrain._host.Install is null) return null;
+            if (Install is null) return null;
             lock (TownAssetsGate) return _townAssets ??= Task.Run(() =>
             {
                 foreach (string record in TownPlan.Records)
@@ -404,8 +410,8 @@ static class Halls
         _c = c;
         _townAssets = null;
         TownLots.Clear();
-        _footprints = new(() => new(c.Terrain._host.Install!, c.Data, null));
-        _doors = new(() => new(c.Terrain._host.Install!, c.Data));
+        _footprints = new(() => new(Install!, c.Data, null));
+        _doors = new(() => new(Install!, c.Data));
     }
 
     /// The size of a building that may need a hall; null for the rest.
@@ -416,7 +422,7 @@ static class Halls
 
     internal static BuildingFootprint? TownSizeOf(string record)
     {
-        if (_c?.Terrain._host.Install is null || _c.Data.Find(record) is not { Type: Meitou.Data.Fcs.FcsRecordType.Building }) return null;
+        if (Install is null || _c.Data.Find(record) is not { Type: Meitou.Data.Fcs.FcsRecordType.Building }) return null;
         try { return Measure(record); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Meitou.Data.Ogre.OgreFormatException)
         {
@@ -426,7 +432,7 @@ static class Halls
 
     internal static Meitou.Simulation.Locks.DoorSpot[] TownDoors(string record)
     {
-        if (_c?.Terrain._host.Install is null) return [];
+        if (Install is null) return [];
         try { return Doors(record).ToArray(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Meitou.Data.Ogre.OgreFormatException)
         {
@@ -466,12 +472,12 @@ static class Halls
     static long _until, _rest;
     static Func<int, bool> _share = _ => true;
 
-    internal static void Install(ModContext c)
+    internal static void InstallRules(ModContext c)
     {
-        Hooks.Patch(c, typeof(BuildMode), "PlaceGhost", prefix: new(typeof(Halls), nameof(BeforeGhost)));
-        Hooks.Patch(c, typeof(BuildMode), "GhostTilt", prefix: new(typeof(Halls), nameof(BeforeTilt)));
-        Hooks.Patch(c, typeof(Meitou.Game.DevTools.Agents.AgentOrders), "ControlBuildQuery", prefix: new(typeof(Halls), nameof(BeforeQuery)));
-        Hooks.Patch(c, typeof(PlacementCheck), nameof(PlacementCheck.Settle), prefix: new(typeof(Halls), nameof(BeforeSettle)));
+        Hooks.Part(c, "BuildMode.PlaceGhost", () => Hooks.Patch(c, typeof(BuildMode), "PlaceGhost", prefix: new(typeof(Halls), nameof(BeforeGhost))));
+        Hooks.Part(c, "BuildMode.GhostTilt", () => Hooks.Patch(c, typeof(BuildMode), "GhostTilt", prefix: new(typeof(Halls), nameof(BeforeTilt))));
+        Hooks.Part(c, "AgentOrders.ControlBuildQuery", () => Hooks.Patch(c, typeof(Meitou.Game.DevTools.Agents.AgentOrders), "ControlBuildQuery", prefix: new(typeof(Halls), nameof(BeforeQuery))));
+        Hooks.Part(c, "PlacementCheck.Settle", () => Hooks.Patch(c, typeof(PlacementCheck), nameof(PlacementCheck.Settle), prefix: new(typeof(Halls), nameof(BeforeSettle))));
         c.AddPlacementRule(new() { Waive = Explain, Refuse = ask => Ask(ask).Reason ?? Set(ask.Building, ask.Position, ask.Yaw, ask.Parent is not null || ask.WallPiece) });
     }
 

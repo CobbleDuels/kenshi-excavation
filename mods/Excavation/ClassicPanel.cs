@@ -43,7 +43,7 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
             float s = Unit(context.Frame);
             return Button("dig-mode", new(96 * s, 26 * s, 6 * s, Bottom: 4 * s), $"Dig [{DigMode.KeyName}]", DigMode.Toggle, DigMode.ButtonTooltip, DigMode.Active);
         });
-        registration.Contribute(UiSlots.Overlay, Panel, mode: UiMode.Faithful);
+        registration.Contribute(UiSlots.Overlay, Panel, mode: DigMode.Docked ? UiMode.Faithful : null);
     }
 
     /// One unit of the panel in pixels: it grows with the text.

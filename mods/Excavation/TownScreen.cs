@@ -67,12 +67,15 @@ sealed class TownScreen(ModContext c) : IUiExtension
     /// The town whose leader is closest to one of the player's people.
     static Council? Nearest(WorldSnapshot snapshot) => snapshot.Extra<Councils>()?.All.MinBy(t => Closest(snapshot, t.Npc)?.Far ?? float.MaxValue);
 
+    /// Of the viewer's clan, and taking orders: not the people another mod keeps in it.
+    static bool Mine(WorldSnapshot snapshot, CharacterSnapshot who) => who.IsPlayer && who.Faction == snapshot.Viewer.Faction && !snapshot.IndependentSquads.Any(s => s.Members.Contains(who.Id));
+
     static (CharacterId Id, float Far)? Closest(WorldSnapshot snapshot, CharacterId leader)
     {
         if (At(snapshot, leader) is not { } there) return null;
         (CharacterId, float)? best = null;
         foreach (var who in snapshot.Characters)
-            if (who.IsPlayer && who.Faction == snapshot.Viewer.Faction && Vector3.Distance(who.Position, there) is var far && !(best?.Item2 <= far)) best = (who.Id, far);
+            if (Mine(snapshot, who) && Vector3.Distance(who.Position, there) is var far && !(best?.Item2 <= far)) best = (who.Id, far);
         return best;
     }
 
@@ -509,7 +512,7 @@ sealed class TownScreen(ModContext c) : IUiExtension
 
     static (CharacterId Id, float Far)? Anybody(WorldSnapshot snapshot)
     {
-        foreach (var who in snapshot.Characters) if (who.IsPlayer && who.Faction == snapshot.Viewer.Faction) return (who.Id, 0);
+        foreach (var who in snapshot.Characters) if (Mine(snapshot, who)) return (who.Id, 0);
         return null;
     }
 

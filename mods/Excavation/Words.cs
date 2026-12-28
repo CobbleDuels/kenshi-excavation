@@ -36,11 +36,11 @@ static partial class Words
             // Settings, keys and jobs go through the game's own lookup.
             c.AddTranslations(c.Language, Portuguese.Everything.Where(t => !t.English.Contains('{')).Select(t => KeyValuePair.Create(t.English, t.Shown)));
         c.AddUi(new Source());
-        Hooks.Patch(c, typeof(SpeechBubbles), "Place", prefix: new(typeof(Words), nameof(OnSpeech)));
-        Hooks.Patch(c, typeof(DialogueLog), "LogMessage", prefix: new(typeof(Words), nameof(OnLog)));
-        Hooks.Patch(c, typeof(DialogueWindow), "BindDialogueScreen", postfix: new(typeof(Words), nameof(OnConversation)));
-        Hooks.Patch(c, typeof(DialogueWindow), "Choices", postfix: new(typeof(Words), nameof(OnChoices)));
-        Hooks.Patch(c, typeof(StealthView), "AddTaskBar", prefix: new(typeof(Words), nameof(OnTaskBar)));
+        Hooks.Part(c, "SpeechBubbles.Place", () => Hooks.Patch(c, typeof(SpeechBubbles), "Place", prefix: new(typeof(Words), nameof(OnSpeech))));
+        Hooks.Part(c, "DialogueLog.LogMessage", () => Hooks.Patch(c, typeof(DialogueLog), "LogMessage", prefix: new(typeof(Words), nameof(OnLog))));
+        Hooks.Part(c, "DialogueWindow.BindDialogueScreen", () => Hooks.Patch(c, typeof(DialogueWindow), "BindDialogueScreen", postfix: new(typeof(Words), nameof(OnConversation))));
+        Hooks.Part(c, "DialogueWindow.Choices", () => Hooks.Patch(c, typeof(DialogueWindow), "Choices", postfix: new(typeof(Words), nameof(OnChoices))));
+        Hooks.Part(c, "StealthView.AddTaskBar", () => Hooks.Patch(c, typeof(StealthView), "AddTaskBar", prefix: new(typeof(Words), nameof(OnTaskBar))));
     }
 
     /// Takes the texts of that language, if there are any.

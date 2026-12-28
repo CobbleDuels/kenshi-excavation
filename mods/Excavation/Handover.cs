@@ -51,10 +51,10 @@ static class Handover
         c.RegisterCommand("answer-base", AnswerCodec, (world, order) => Enum.IsDefined(order.Answer) && DigWork.Seat(world, order) is not null);
         c.RegisterSnapshotExtra("base-offers", OffersCodec);
         c.AddSystem("base-offers", _ => new BaseOffersSource(), SystemAnchor.AfterPart(StandardParts.Combat));
-        _guarded = Hooks.Patch(c, typeof(CommandGate), nameof(CommandGate.Admit), prefix: new(typeof(Handover), nameof(OnlyAdmins)),
-            parameters: [typeof(World), typeof(SimCommand), typeof(bool), typeof(SimCommand).MakeByRefType()]);
-        Hooks.Patch(c, typeof(PropertyTransfers), nameof(PropertyTransfers.Give), postfix: new(typeof(Handover), nameof(OutpostGiven)));
-        Hooks.Patch(c, typeof(PropertyTransfers), nameof(PropertyTransfers.TransferAll), postfix: new(typeof(Handover), nameof(ClanJoined)));
+        _guarded = Hooks.Part(c, "CommandGate.Admit", () => Hooks.Patch(c, typeof(CommandGate), nameof(CommandGate.Admit), prefix: new(typeof(Handover), nameof(OnlyAdmins)),
+            parameters: [typeof(World), typeof(SimCommand), typeof(bool), typeof(SimCommand).MakeByRefType()]));
+        Hooks.Part(c, "PropertyTransfers.Give", () => Hooks.Patch(c, typeof(PropertyTransfers), nameof(PropertyTransfers.Give), postfix: new(typeof(Handover), nameof(OutpostGiven))));
+        Hooks.Part(c, "PropertyTransfers.TransferAll", () => Hooks.Patch(c, typeof(PropertyTransfers), nameof(PropertyTransfers.TransferAll), postfix: new(typeof(Handover), nameof(ClanJoined))));
     }
 
     internal static bool Valid(GiveBase order) => Net.ValidId(order.Dig) && order.To >= 0 && (!order.Admin || order.Seat == 0 || _guarded);

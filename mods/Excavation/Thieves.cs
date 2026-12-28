@@ -59,7 +59,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IKept, IS
             if (!Advance(world, _heists[i])) _heists.RemoveAt(i);
         if (world.Tick % Look != 3 || world.SystemOf<DigWork>() is not { } work || world.SystemOf<PopulationSystem>() is not { Data: var data }) return;
         var players = new List<int>();
-        foreach (int i in world.Characters.Slots(ColdColumn.Player))
+        foreach (int i in TownLife.PlayersIn(world.Characters))
             if (world.Characters.Next[i].Alive && world.Characters.Cold(i) is { IsPlayer: true, DiedTick: < 0 }) players.Add(i);
         if (players.Count > 0)
             foreach (var cave in work.Caves)

@@ -63,8 +63,8 @@ public sealed partial class DigWork : IWorldReady
                 if (patch.Id.StartsWith(prefix, StringComparison.Ordinal) && world.Buildings.Find(patch.Id[prefix.Length..]) is not null)
                     _cuts.Add(new SetTerrainPatch(patch) { Tick = world.Tick + 1 });
         // Right away: the rock is drawn from the ground of the first tick. The people loaded on top of the caves only go down in that tick.
-        _uncut = world.Terrain.Patches;
-        world.Terrain.Take(_cuts);
+        var before = world.Terrain.Patches;
+        if (Cut(world, _cuts)) _uncut = before;
         PublishFloors(world);
         _cuts.Clear();
         _checkTerrain = false;

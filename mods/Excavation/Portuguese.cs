@@ -464,6 +464,7 @@ static class Portuguese
         ("The upper excavation is gone", "A escavação de cima não existe mais"),
         // Closing the caves.
         ("Closing the natural caves. If the game is paused, let it run for a moment.", "Fechando as cavernas naturais. Se o jogo estiver pausado, deixe rodar um instante."),
+        ("{name} lives in {name.2} and takes no orders from you. The mod they belong to has to move them before the caves can close.", "{name} mora em {name.2} e não recebe suas ordens. O mod a que pertence precisa tirar essa pessoa de lá antes de fechar as cavernas."),
         ("Move {name} away from {name.2} before closing the caves.", "Tire {name} de perto de {name.2} antes de fechar as cavernas."), ("Drive the vehicles out of the caves before closing them.", "Tire os veículos das cavernas antes de fechá-las."),
         ("Move or dismantle {name} at {name.2} before closing the caves.", "Mova ou desmonte {name} em {name.2} antes de fechar as cavernas."),
         ("Cave residents are loading. Try closing the caves again in a moment.", "Os moradores das cavernas estão carregando. Tente fechar de novo daqui a pouco."),

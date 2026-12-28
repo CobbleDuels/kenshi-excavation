@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using HarmonyLib;
 using Meitou.Data.World;
 using Meitou.Modding;
 using Meitou.Simulation;
@@ -40,9 +41,10 @@ static class Indoors
 
     public static void Install(ModContext c)
     {
-        Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Update), prefix: new(typeof(Indoors), nameof(Refresh)), postfix: new(typeof(Indoors), nameof(Darken)));
-        Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Sees), prefix: new(typeof(Indoors), nameof(ShortSight)), postfix: new(typeof(Indoors), nameof(RockHides)));
-        Hooks.Patch(c, typeof(CombatSystem), nameof(CombatSystem.OtherFloor), postfix: new(typeof(Indoors), nameof(RockBetween)));
+        Hooks.Part(c, "SightMap.Update", () => Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Update), prefix: new(typeof(Indoors), nameof(Refresh))));
+        Hooks.Part(c, "darkness in caves", () => Hooks.Patch(c, "darkness in caves", () => AccessTools.Method(typeof(SightMap), nameof(SightMap.Update)), postfix: new(typeof(Indoors), nameof(Darken))));
+        Hooks.Part(c, "SightMap.Sees", () => Hooks.Patch(c, typeof(SightMap), nameof(SightMap.Sees), prefix: new(typeof(Indoors), nameof(ShortSight)), postfix: new(typeof(Indoors), nameof(RockHides))));
+        Hooks.Part(c, "CombatSystem.OtherFloor", () => Hooks.Patch(c, typeof(CombatSystem), nameof(CombatSystem.OtherFloor), postfix: new(typeof(Indoors), nameof(RockBetween))));
     }
 
     /// One in a cave and the other on the rock over it, or in the room above: they are as far apart as on two floors of a house. Out in the open

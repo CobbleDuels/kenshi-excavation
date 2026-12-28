@@ -253,8 +253,8 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
         _mod = c.Id;
         c.AddSystem("ore", _ => new Ore(), SystemAnchor.AfterPart(StandardParts.Combat));
         c.RegisterSnapshotExtra("ore", Net.OreCodec);
-        Hooks.Patch(c, typeof(FoliageResourceNodes), nameof(FoliageResourceNodes.Near), postfix: new(typeof(Ore), nameof(AddOurs)));
-        Hooks.Patch(c, typeof(ProductionSystem), "ProduceStep", prefix: new(typeof(Ore), nameof(Before)), postfix: new(typeof(Ore), nameof(After)));
+        Hooks.Part(c, "FoliageResourceNodes.Near", () => Hooks.Patch(c, typeof(FoliageResourceNodes), nameof(FoliageResourceNodes.Near), postfix: new(typeof(Ore), nameof(AddOurs))));
+        Hooks.Part(c, "ProductionSystem.ProduceStep", () => Hooks.Patch(c, typeof(ProductionSystem), "ProduceStep", prefix: new(typeof(Ore), nameof(Before)), postfix: new(typeof(Ore), nameof(After))));
         c.AddFrame(frame =>
         {
             if (frame.TitleOpen || frame.Snapshot.Extra<OreRocks>() is not { } ore) return;
@@ -268,7 +268,8 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
                 if (look.File.Length > 0) c.Meshes.Draw("ore-" + rock.Cave, [new ModMesh(look.File, Place(rock))]);
             }
         });
-        _install = () => c.Terrain._host.Install?.DataDirectory; // not known yet while mods start
+        Func<string?> find = () => c.Terrain._host.Install?.DataDirectory; // not known yet while mods start
+        _install = () => Hooks.Run("ore rocks", null, find);
     }
 
     static string Local(string path) => path.Replace('\\', '/').Replace("./data/", "");

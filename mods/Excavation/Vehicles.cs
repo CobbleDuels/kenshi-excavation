@@ -87,7 +87,7 @@ sealed class Vehicles(string mod, Func<float, float, float> baseHeight)
         {
             _system = system;
             if (!s_patched && s_context is { } context && type.Assembly.GetType("VehicleFramework.Vehicles.GoalFit") is { } fit)
-                s_patched = Hooks.Patch(context, fit, "Find", prefix: new HarmonyMethod(typeof(Vehicles), nameof(StopInside)));
+                s_patched = Hooks.Part(context, "Find", () => Hooks.Patch(context, fit, "Find", prefix: new HarmonyMethod(typeof(Vehicles), nameof(StopInside))));
         }
         else Console.Error.WriteLine("excavation  this version of VehicleFramework is not known: vehicles can fall through caves and floors");
     }

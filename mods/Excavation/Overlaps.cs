@@ -18,7 +18,7 @@ static class Overlaps
     static int _frame;
 
     public static void Install(ModContext c) =>
-        Hooks.Patch(c, typeof(InteriorMaskRenderer), nameof(InteriorMaskRenderer.KeepMasksHoldingEye), postfix: new(typeof(Overlaps), nameof(Part)));
+        Hooks.Part(c, "InteriorMaskRenderer.KeepMasksHoldingEye", () => Hooks.Patch(c, typeof(InteriorMaskRenderer), nameof(InteriorMaskRenderer.KeepMasksHoldingEye), postfix: new(typeof(Overlaps), nameof(Part))));
 
     static void Part(InteriorMaskRenderer __instance, Vector3 eye)
     {

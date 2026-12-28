@@ -108,6 +108,18 @@ static partial class TownLife
         static int Carried(ItemInstance[] bag, Good good) => bag.Where(i => i.Record == TownEconomy.ItemOf(good)).Sum(i => i.Quantity);
     }
 
+    /// Somebody the player gives orders to. Other mods (Fiefdom) have people of the player's faction who run themselves.
+    internal static bool Obeys(World world, CharacterCold cold) => cold.IsPlayer && world.Squads.Find(cold.SquadId) is not { Independent: true };
+
+    /// How many of a clan take orders.
+    static int Led(World world, int faction)
+    {
+        int led = 0;
+        for (int s = 0; s < world.Characters.HighWater; s++)
+            if (world.Characters.Next[s].Alive && world.Characters.Cold(s) is { DiedTick: < 0, Medical: not { Dead: true } } cold && cold.Faction == faction && Obeys(world, cold)) led++;
+        return led;
+    }
+
     internal static bool IsIn(Cave cave, Vector3 at) => cave.Holds(at) || cave.Colony is { } own && Array.Exists(own.Digs, d => d.IsOpenAt(Map(at)) && MathF.Abs(at.Y - d.FloorAt(Map(at))) < 40);
 
     internal static bool HasPickaxe(World world, Cave cave, string mod, int number) =>
@@ -180,7 +192,7 @@ static partial class TownLife
                 Depart(world, cave, mod, order.A);
                 break;
             case ColonyDo.Settle when IsIn(cave, at):
-                if (SquadManagement.FactionHeads(world, clan) - town.Moving.Count <= 1) Say("The last one of yours cannot stay behind");
+                if (Led(world, clan.Index) - town.Moving.Count <= 1) Say("The last one of yours cannot stay behind");
                 else if (cave.Growth.Folk.Count + town.Moving.Count >= Math.Min(MostPeople, town.Beds)) Say("There is no free bed for one more");
                 else if (!town.Moving.ContainsValue(order.By) && world.Characters.Cold(by)!.Race is { } race
                     && Come(world, cave, population, mod, Settlers.Faction(population.Data, town.Number), cave.Growth.LastFolk + 1, race.StringId, at) is not null) town.Moving[++cave.Growth.LastFolk] = order.By;

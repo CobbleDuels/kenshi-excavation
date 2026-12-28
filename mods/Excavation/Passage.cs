@@ -1,7 +1,6 @@
 using System.Numerics;
 using Meitou.Data.World;
 using Meitou.Simulation;
-using Meitou.Simulation.Navigation;
 
 namespace Excavation;
 
@@ -63,14 +62,14 @@ public sealed class Passage
     /// Every zone of the cave and of the ground in front of it: at the edge of what is loaded, every path looks cut.
     static bool IsLoaded(IWalkability ground, Cave c)
     {
-        if (((ground as NavAdapter)?.Navmesh ?? ground as NavmeshWalkability) is not { } mesh) return false;
+        if (Route.Of(ground) is not { } paths) return false;
         Vector2 center = new(c.Origin.X, c.Origin.Z), far = c.Mouth - c.Forward * 1300;
         var from = Vector2.Min(center - new Vector2(c.Reach), far);
         var to = Vector2.Max(center + new Vector2(c.Reach), far);
         ZoneCoordinate a = WorldLayout.ZoneOf(from.X, from.Y), b = WorldLayout.ZoneOf(to.X, to.Y);
         for (int x = Math.Min(a.X, b.X); x <= Math.Max(a.X, b.X); x++)
             for (int z = Math.Min(a.Y, b.Y); z <= Math.Max(a.Y, b.Y); z++)
-                if (!mesh.World.Contains(new(x, z))) return false;
+                if (!paths.Contains(new(x, z))) return false;
         return true;
     }
 }

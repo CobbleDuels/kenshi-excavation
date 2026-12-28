@@ -52,7 +52,7 @@ sealed class ColonyDesk(string mod, DigSettings settings) : ISnapshotSource
         var table = world.Characters;
         for (int s = 0; s < table.HighWater; s++)
         {
-            if (!table.Next[s].Alive || table.Cold(s) is not { IsPlayer: true, Medical: not { Incapacitated: true } } cold || cold.Inventory is not { } bag) continue;
+            if (!table.Next[s].Alive || table.Cold(s) is not { IsPlayer: true, Medical: not { Incapacitated: true } } cold || cold.Inventory is not { } bag || !TownLife.Obeys(world, cold)) continue;
             var spot = table.Next[s].Position;
             foreach (var cave in digs.Caves)
                 if (cave.Colony is { } own && own.Founder == cold.Faction && !at.ContainsKey((cold.Faction, cave.Id)) && TownLife.IsIn(cave, spot)) at[(cold.Faction, cave.Id)] = table.IdOf(s);
