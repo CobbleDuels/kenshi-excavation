@@ -137,6 +137,7 @@ static class CaveView
         c.AddPlacementRule(new() { Waive = FurnishRock });
         Hooks.Part(c, "halls around buildings", () => Halls.InstallRules(c));
         Hooks.Part(c, "WorldObjectRenderer.InteriorMasks", () => Hooks.Patch(c, typeof(WorldObjectRenderer), "InteriorMasks", postfix: new(typeof(CaveView), nameof(CutHoles))));
+        Hooks.Part(c, "CollisionPaths.Resolve", () => Hooks.Patch(c, typeof(Meitou.Data.Physics.CollisionPaths), "Resolve", postfix: new(typeof(CaveView), nameof(OwnFile))));
         Hooks.Part(c, "InteriorMaskRenderer.HoldsEye", () => Hooks.Patch(c, typeof(InteriorMaskRenderer), "HoldsEye", prefix: new(typeof(CaveView), nameof(EyeInside))));
         Overlaps.Install(c);
         Hooks.Part(c, "MaterialResolver.Candidates", () => Hooks.Patch(c, typeof(MaterialResolver), "Candidates", postfix: new(typeof(CaveView), nameof(ApplyTexture))));
@@ -201,6 +202,13 @@ static class CaveView
         foreach (var (hole, insideMask, behind) in _holes)
             if (Vector3.Distance(hole.Node.Translation, eye) < range + 1000) into.Add(behind.Inside(eye) > 0 ? insideMask : hole);
         into.AddRange(Fused.Near(eye, range));
+    }
+
+    /// The game takes the path of a mask as one inside its own folder and drops the slash it starts with. On Linux and Android that slash is what makes
+    /// it a full path: the mask was not found there, and no hole was cut in the mountain.
+    static void OwnFile(string? recordPath, ref string? __result)
+    {
+        if (__result is null && recordPath?.StartsWith(Folder, StringComparison.Ordinal) == true && File.Exists(recordPath)) __result = recordPath;
     }
 
     internal static bool IsCave(InteriorVolume volume) => Array.Exists(_holes, h => ReferenceEquals(h.Hole, volume) || ReferenceEquals(h.InsideMask, volume));

@@ -92,11 +92,22 @@ static class Hooks
         foreach (int table in (int[])[0x01000000, 0x0A000000])
             for (int token = table + 1; ; token++)
                 try { module.ResolveMember(token); }
-                catch (ArgumentOutOfRangeException) { break; } // past the last one
+                catch (ArgumentOutOfRangeException)
+                {
+                    if (table == 0x0A000000 && IsNamed(module, token)) return false; // a field that is gone gives the same error as the end of the list
+                    break;
+                }
                 catch (Exception e) when (IsGone(e) || e is FileNotFoundException) { return false; }
                 catch (Exception e) when (e is ArgumentException or BadImageFormatException) { } // needs the type arguments of where it is used
         return true;
     });
+
+    /// Whether the mod names a member with that number, there or gone.
+    static bool IsNamed(Module module, int token)
+    {
+        try { return module.ResolveSignature(token) is not null; }
+        catch (ArgumentException) { return false; }
+    }
 
     /// Whether the game has all the mod names. Then nothing below has to watch over the patches, and they cost what they always did.
     internal static bool Complete => s_complete.Value;
