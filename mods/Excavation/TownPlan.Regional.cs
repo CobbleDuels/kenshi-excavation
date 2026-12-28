@@ -120,6 +120,9 @@ sealed partial record TownPlan
                 if (lots.Count == before) break;
             }
             if (lots.Count != slots.Length) continue;
+            // More homes on the square of the larger towns, wherever one fits beside what stands there.
+            if (size != TownSize.Hamlet)
+                foreach (int work in MoreHomes(palette ?? Fallback(TownUse.Home, 1), size == TownSize.City ? 4 : 2)) yield return work;
             var guard = Pick(region.Guards, Pick(region.Residents, Residents.TownGuards));
             string[] names = ["Hollow", "Passage", "Well", "Bend", "Lantern", "Burrow", "Gate", "Steps", "Hearth", "Crossing", "Vault", "Court"];
             string[] namesOf = ["Hidden", "Low", "Quiet", "Deep", "Lost", "Still", "Sunken", "Twisted"];
@@ -152,9 +155,57 @@ sealed partial record TownPlan
             cave.Town = plan with { Lamps = [.. lamps] };
             yield break;
 
+            IEnumerable<int> MoreHomes(TownRegion.BuildingChoice[] choices, int most)
+            {
+                var street = Street(square);
+                foreach (string record in choices.Where(b => !b.Bar && !b.Shop).Concat(Fallback(TownUse.Home, 1)).Select(b => b.Record).Distinct())
+                {
+                    var assets = Halls.TownLot(record);
+                    while (!assets.IsCompleted) yield return Generator.TownWorkPerTick;
+                    if (!assets.IsCompletedSuccessfully || assets.Result.Size is not { Hull.Length: >= 3 } dimensions || assets.Result.Doors.Length == 0) continue;
+                    var door = assets.Result.Doors[0];
+                    var outward = new Vector2(door.Outward.X, door.Outward.Z);
+                    if (door.HalfWidth <= 0 || outward.LengthSquared() < 0.5f || MathF.Abs(door.Foot) > 12) continue;
+                    foreach (int bank in new[] { hand, -hand })
+                        foreach (var (along, frontage) in HomeSpots)
+                        {
+                            if (lots.Count >= slots.Length + most) yield break;
+                            var facing = -bank * side;
+                            var spin = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Heading(facing) - Heading(outward));
+                            var turnedDoor = Turn(new(door.Centre.X, door.Centre.Z), spin);
+                            var local = dimensions.Hull.Select(edge => Turn(edge, spin)).Select(p => new Vector2(Vector2.Dot(p, axis), Vector2.Dot(p, side))).ToArray();
+                            Vector2 min = local.Aggregate(Vector2.Min), max = local.Aggregate(Vector2.Max);
+                            var from = street + axis * along;
+                            var pos = from + axis * -Vector2.Dot(turnedDoor, axis) + side * (bank * (frontage - (bank > 0 ? min.Y : -max.Y)));
+                            var lot = new Lot(record, new(pos.X, square.FloorA, pos.Y), spin, pos + turnedDoor, facing, from - facing * frontage, min, max, dimensions.YMax, axis);
+                            if (lots.Any(l => MathF.Abs(l.Position.Y - lot.Position.Y) < 1 && Meet(l, lot, Way))) continue;
+                            bool free = true;
+                            foreach (bool clear in LotRows(cave, lot))
+                            {
+                                yield return 1;
+                                if (!clear) { free = false; break; }
+                            }
+                            if (!free) continue;
+                            lots.Add(lot);
+                            posts.Add(new(TownUse.Home, Pick(region.Residents, Residents.TownFolk)));
+                        }
+                }
+            }
+
+            bool Meet(Lot a, Lot b, float way)
+            {
+                var apart = new Vector2(b.Position.X - a.Position.X, b.Position.Z - a.Position.Z);
+                var d = new Vector2(Vector2.Dot(apart, axis), Vector2.Dot(apart, side));
+                return a.Min.X - way < b.Max.X + d.X && a.Max.X + way > b.Min.X + d.X && a.Min.Y - way < b.Max.Y + d.Y && a.Max.Y + way > b.Min.Y + d.Y;
+            }
+
             string Pick(string[] pool, string otherwise) => pool.Length == 0 ? otherwise : pool[dice.Next(pool.Length)];
         }
     }
+
+    /// Along the square and away from the middle of its street: close to the buildings that stand there first.
+    static readonly (float Along, float Frontage)[] HomeSpots = [.. new[] { 73f, 49f }.SelectMany(front => Enumerable.Range(0, 9)
+        .SelectMany(i => new[] { (90f + 10 * i, front), (-90f - 10 * i, front) }))];
 
     internal static TownPlan RegionalPlan(Cave cave, TownIdentity identity, Lot[] lots, Vector2[] lamps)
     {

@@ -7,9 +7,9 @@ namespace Excavation;
 static class TownFurnishing
 {
     const string Torch = "5437-new_furniture_otto.mod", Fire = "16848-nodes_otto1.mod";
-    const string Stall = "5248-TwoStorey.mod", Bench = "3461-otto.mod", Table = "3471-otto.mod", Bed = "16845-nodes_otto1.mod";
-    const string Boxes = "5193-TwoStorey.mod", Barrels = "896-gamedata.base", Rack = "50520-Newwworld.mod";
-    const string Workbench = "2262-gamedata.base";
+    internal const string Stall = "5248-TwoStorey.mod", Bench = "3461-otto.mod", Table = "3471-otto.mod", Bed = "16845-nodes_otto1.mod";
+    internal const string Boxes = "5193-TwoStorey.mod", Barrels = "896-gamedata.base", Rack = "50520-Newwworld.mod";
+    internal const string Workbench = "2262-gamedata.base";
 
     internal static IEnumerable<string> Records => [Torch, Fire, Stall, Bench, Table, Bed, Boxes, Barrels, Rack, Workbench, Residents.Cage];
 

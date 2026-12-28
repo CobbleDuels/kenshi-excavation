@@ -113,7 +113,7 @@ sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots
     }
 
     internal const float ChamberWidth = 80, SquareWidth = 220, SquareEnd = 211, SquareHeight = 138;
-    internal static IEnumerable<string> Records => new[] { Saloon, Tallhouse, Houses[0][1], Houses[1][1] };
+    internal static IEnumerable<string> Records => new[] { Saloon, Tallhouse, Houses[0][1], Houses[1][1] }.Union(ColossalHall.Records);
 
     internal static Segment Form(int index, Vector2 center, Vector2 axis, int seed)
     {
@@ -150,7 +150,13 @@ sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots
             || !Place(Houses[cave.IndoorTown ? 1 : 0][1], Street(rooms[1]), rooms[1].FloorA, hand, 51)
             || !Place(Houses[1][1], Street(rooms[2]), rooms[2].FloorA, hand, 51)) return null;
         foreach (var plot in cave.Colossal?.Plots ?? [])
-            if (!Place(Houses[1][1], Street(plot), plot.FloorA, hand, 51)) return null;
+        {
+            var houses = cave.Colossal!.HousesOn(plot);
+            if (houses.Length == 0 && !Place(Houses[1][1], Street(plot), plot.FloorA, hand, 51)) return null;
+            // A mod may have taken one of these houses out of the game.
+            foreach (var (record, bank) in houses)
+                if (!Place(record, Street(plot), plot.FloorA, bank, 51) && !Place(Houses[1][1], Street(plot), plot.FloorA, bank, 51)) return null;
+        }
 
         var patrol = rooms.Select(Street).ToArray();
         var circuit = patrol.Concat(patrol.Skip(1).SkipLast(1).Reverse()).ToArray();
@@ -212,7 +218,7 @@ sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots
         }
     }
 
-    internal static Vector2 Street(Segment room) => room.WidthA == SquareWidth || room.WidthA < 100
+    internal static Vector2 Street(Segment room) => room.WidthA == SquareWidth || room.WidthA < 100 || room.WidthA == room.WidthB
         ? (room.A + room.B) / 2 : room.A + Vector2.Normalize(room.B - room.A) * 12;
 
     internal static IEnumerable<bool> LotRows(Cave cave, Lot lot)

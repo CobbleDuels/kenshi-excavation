@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Numerics;
 using Meitou.Data.Gameplay;
 using Meitou.Data.World;
@@ -29,7 +30,7 @@ public sealed class DigSettings
     [Setting("Cave darkness", Hint = "How dark the corners and the depths of caves get. 0: evenly lit.", Min = 0, Max = 1.4, Step = 0.1)]
     public float Darkness { get; set; } = 1;
 
-    [Setting("Days until a cave changes hands", Hint = "How long a cleared cave usually stays empty before people or animals of the region move in. Rivals take longer to fight over an occupied one. 0: caves never change.", Min = 0, Max = 30, Step = 0.5)]
+    [Setting("Days until a cave changes hands", Hint = "How long a cleared cave usually stays empty before people or animals of the region move in. Rivals take longer to fight over an occupied one. 0: caves never change and towns of players are never attacked.", Min = 0, Max = 30, Step = 0.5)]
     public float Retake { get; set; } = 3;
 
     [Setting("Days between rumours of towns", Hint = "How often travelers and people in bars tell a faction of an underground town it has not found. 0: never.", Min = 0, Max = 15, Step = 0.05)]
@@ -43,6 +44,15 @@ public sealed class DigSettings
 
     [Setting("Guides who lie (%)", Hint = "How many of the guides never saw a town and lead you into a trap in a cave nearby. You can call them out on the way, but some honest ones talk like scoundrels too: ask what they know. 0: all are honest.", Min = 0, Max = 100, Step = 5)]
     public float Liars { get; set; } = 25;
+
+    [Setting("Towns grow", Hint = "The people of underground towns dig new rooms, and their leader asks players for goods and help. Off: towns stay as they are.")]
+    public bool TownGrowth { get; set; } = true;
+
+    [Setting("Hardship of towns", Hint = "How hard it is for a growing town to feed its people. Without food people starve to death, others leave, and in the end the town falls. 0: food never runs out.", Min = 0, Max = 3, Step = 0.5)]
+    public float TownHardship { get; set; } = 1;
+
+    [Setting("Children in towns", Hint = "A few of the residents of towns, above and under the ground, are children. They take the place of somebody who would live there anyway, so there is nobody more in the world. Off: towns that come into the world from now on have none, except those players rule.")]
+    public bool Children { get; set; } = true;
 
     [Setting("Rock closes around buildings", Hint = "A building placed on a slope too steep for it is set into the rock, which changes the land around it. Off: it cannot be placed there. Buildings already set into the rock stay as they are.")]
     public bool Slopes { get; set; } = true;
@@ -80,6 +90,9 @@ public sealed class Excavation : IMod, IModDataPhase
     {
         Pickaxe.StockShops(data);
         TownGuides.AddTalk(data);
+        Collectors.AddTalk(data);
+        Settlers.AddFactions(data);
+        TownGuides.AddOne(data, TownCouncil.Talk, TownCouncil.TalkLine, TownCouncil.TalkLater, "Excavation town leader", "Welcome below. We dig, we trade, we live. What brings you to me?", "Nothing. Go on.");
     }
 
     public void Initialize(ModContext c)
@@ -99,12 +112,16 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("chests", _ => new Chests(c.Id), anchor);
         c.AddSystem("guests", _ => new CaveGuests(c.Id), anchor);
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
+        c.AddSystem("bare-hands", _ => new BareHandsSource(), anchor);
+        c.RegisterSnapshotExtra("bare-hands", BareHandsSource.Codec);
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
         c.AddSystem("breaches", _ => new BreachSource(), anchor);
         Ore.Install(c);
         Rumours.Install(c, _settings);
         TownGuides.Install(c, _settings);
+        TownCouncil.Install(c, _settings);
         c.AddSystem("town-thieves", _ => new Thieves(c.Id, _settings), anchor);
+        c.AddSystem("children", _ => new Children(_settings), anchor);
         c.AddSystem("factions", _ => new FactionNumbers(c.Id), anchor); // after all that keep a faction
         Handover.Install(c);
         DigMode.Install(c);
@@ -114,6 +131,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("shelter", _ => new RockShelter(), anchor);
         Indoors.Install(c);
         c.AddUi(new CaveMap());
+        c.AddUi(new Collectors());
         c.AddUi(new BreachMap());
         CaveView.Install(c);
         TownGround.Install(c, () => _layout, () => _activity);
@@ -190,7 +208,7 @@ public sealed class Excavation : IMod, IModDataPhase
         {
             // Pointing at the floor picks the piece; pointing at the wall snaps another one to it.
             if (ray is { } r)
-                under = OpenDigs.Where(o => !o.IsRamp && Snapping.OnFloor(o, r.Origin, r.Direction) is { } p && o.Plan.Contains(p.X, p.Y)
+                under = (cancel ? OpenDigs : OpenDigs.Concat(TownDigs)).Where(o => !o.IsRamp && Snapping.OnFloor(o, r.Origin, r.Direction) is { } p && o.Plan.Contains(p.X, p.Y)
                     && (cancel || Snapping.Find(o, p, DigMode.Shape, q => q) is not { Distance: < 16 })).MaxBy(o => o.Floor);
             if (at is { } ground) under ??= OpenDigs.FirstOrDefault(o => (o.IsRamp || o.Downward) && o.Covers(new(ground.X, ground.Z), 0));
         }
@@ -299,10 +317,11 @@ public sealed class Excavation : IMod, IModDataPhase
     void PointAtPiece(ModFrame frame, DigView under, int people, bool clicked)
     {
         _pointed = under.Id;
-        bool loose = IsLoose(under);
-        DigMode.Aim = (loose ? $"{under.Name}: nothing connects to it, X removes it"
+        bool loose = IsLoose(under), ours = under.Owner == _faction;
+        DigMode.Aim = (!ours ? people == 0 ? $"{under.Name} of the town: select people and click to help dig it" : $"{under.Name} of the town: click to send {Senders(frame)} to help"
+            : loose ? $"{under.Name}: nothing connects to it, X removes it"
             : people == 0 ? $"{under.Name}: select people and click to dig it, X removes it"
-            : $"{under.Name}: click to send {PeopleCount(people)} here, X removes it", loose);
+            : $"{under.Name}: click to send {Senders(frame)} here, X removes it", loose);
         if (!clicked) return;
         if (loose) frame.Notify($"{under.Name}: nothing connects to it", error: true);
         else Send(frame, under);
@@ -400,7 +419,7 @@ public sealed class Excavation : IMod, IModDataPhase
         }
         if (mine is not null && (under is null || under.Owner == _faction))
         {
-            frame.Ui.Confirm("Give a base", $"You offered a base to {FactionName(frame, mine.To)} ({Handover.Contents(mine.Digs, mine.Buildings)}). They have not answered yet.",
+            Ask(frame.Ui, "Give a base", $"You offered a base to {FactionName(frame, mine.To)} ({Handover.Contents(mine.Digs, mine.Buildings)}). They have not answered yet.",
                 () => _c.Enqueue(new AnswerBase(mine.Id, BaseAnswer.Withdraw) { Tick = 0 }), yes: "Withdraw", cancel: "Close");
             return;
         }
@@ -408,6 +427,16 @@ public sealed class Excavation : IMod, IModDataPhase
         int[] clans = [.. (snapshot.Extra<BaseOffers>()?.Clans ?? []).Where(f => f != under.Owner && (asAdmin || snapshot.Players.Any(p => p.Faction == f && !p.Away)))];
         if (clans.Length == 0) frame.Notify("There is no other clan here to give it to", error: true);
         else Choose(frame.Ui, under, clans, 0, asAdmin);
+    }
+
+    static readonly MethodInfo? Question = Array.Find(typeof(Meitou.Game.PlayerInterface).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic), m => m.Name == "Confirm" && m.GetParameters().Length >= 7);
+
+    /// The game's own question. Found by name: Meitou 0.54 gave it one more parameter, and code compiled for one form does not find the other.
+    static void Ask(Meitou.Game.PlayerInterface ui, string title, string text, Action action, string yes, (string, Action)? middle = null, string cancel = "Cancel", bool large = false)
+    {
+        if (Question is null) return;
+        object?[] all = [title, text, action, yes, middle, cancel, large];
+        Question.Invoke(ui, [.. all, .. Question.GetParameters().Skip(all.Length).Select(p => p.DefaultValue)]);
     }
 
     void Choose(Meitou.Game.PlayerInterface ui, DigView dig, int[] clans, int i, bool asAdmin)
@@ -418,18 +447,27 @@ public sealed class Excavation : IMod, IModDataPhase
             : asAdmin ? $"Take this base from {owner} and give it to {name}? All joined digs go along, with what {owner} built inside."
             : $"Offer this base to {name}? All joined digs go along, with what your faction built inside.";
         (string, Action)? next = clans.Length < 2 ? null : ("Next clan", () => Choose(ui, dig, clans, (i + 1) % clans.Length, asAdmin));
-        ui.Confirm("Give a base", text, () => _c.Enqueue(new GiveBase(dig.Id, to, asAdmin) { Tick = 0 }), yes: asAdmin ? "Give" : "Offer", middle: next, cancel: "Cancel", large: true);
+        Ask(ui, "Give a base", text, () => _c.Enqueue(new GiveBase(dig.Id, to, asAdmin) { Tick = 0 }), yes: asAdmin ? "Give" : "Offer", middle: next, cancel: "Cancel", large: true);
     }
 
     void AnswerOffer(ModFrame frame)
     {
         if (OfferTo(frame.Snapshot) is not { } offer) return;
         void Send(BaseAnswer answer) => _c.Enqueue(new AnswerBase(offer.Id, answer) { Tick = 0 });
-        frame.Ui.Confirm("A base for you", $"{FactionName(frame, offer.From)} offers you a base: {Handover.Contents(offer.Digs, offer.Buildings)}.",
+        Ask(frame.Ui, "A base for you", $"{FactionName(frame, offer.From)} offers you a base: {Handover.Contents(offer.Digs, offer.Buildings)}.",
             () => Send(BaseAnswer.Accept), yes: "Accept", middle: ("Decline", () => Send(BaseAnswer.Decline)), cancel: "Later");
     }
 
     #endregion
+
+    /// Who would go, and how many of them have nothing to dig with.
+    static string Senders(ModFrame frame)
+    {
+        int people = frame.Selected.Count;
+        var bare = frame.Snapshot.Extra<BareHands>()?.Who ?? [];
+        int without = bare.Length == 0 ? 0 : frame.Selected.Count(id => bare.Contains(id));
+        return without == 0 ? PeopleCount(people) : people == 1 ? "1 person (without a pickaxe)" : without == people ? $"{people} people (none with a pickaxe)" : $"{people} people ({without} without a pickaxe)";
+    }
 
     static string PeopleCount(int n) => n == 1 ? "1 person" : $"{n} people";
 
@@ -440,7 +478,7 @@ public sealed class Excavation : IMod, IModDataPhase
     void Send(ModFrame frame, DigView? target)
     {
         int people = frame.Selected.Count;
-        string? blocker = !OpenDigs.Any() ? "Nothing is planned yet: click to place a shape"
+        string? blocker = target is null && !OpenDigs.Any() ? "Nothing is planned yet: click to place a shape"
             : people == 0 ? "Select who is going to dig first" : people > Net.MaxPeople ? "Select fewer diggers" : null;
         if (blocker is not null) frame.Notify(blocker, error: true);
         else _c.Enqueue(new OrderDig([.. frame.Selected], target?.Id) { Tick = 0 });
@@ -455,12 +493,16 @@ public sealed class Excavation : IMod, IModDataPhase
     };
 
     DigView[] Digs => _layout?.Digs ?? [];
+    /// What the people of the towns are digging: players can help.
+    IEnumerable<DigView> TownDigs => Digs.Where(o => o.Owner != _faction && !o.Finished && DigWork.TownOf(o.Planner) is not null);
     IEnumerable<DigView> OpenDigs => Digs.Where(o => o.Owner == _faction && !o.Finished);
     DigProgress Progress(DigView dig) => _activity?.Progress.GetValueOrDefault(dig.Id) ?? default;
 
     /// The open tunnels, what is left of each dig, and the preview.
     void Frame(ModFrame frame)
     {
+        TownScreen.Snapshot = frame.Snapshot;
+        TownScreen.Selected = frame.Selected.Count > 0 ? frame.Selected[0] : CharacterId.None;
         if (frame.TitleOpen || frame.BuildModeActive || frame.PhotoModeActive) DigMode.SetActive(false);
         var snapshot = frame.Snapshot;
         if (frame.TitleOpen || snapshot.Extra<DigLayouts>() is not { } layout)
@@ -537,6 +579,9 @@ public sealed class Excavation : IMod, IModDataPhase
                 : o.Downward ? Hologram.From(o.Plan, o.Floor, o.Below is null ? o.Top : o.Floor + FloorLink.Depth - 4, color, intensity, xray)
                 : Hologram.From(o.Whole, o.Tunnel is { } t ? t.End + 8 : DrawStart(o.Plan), color, intensity, xray)) with { Pulse = progress.People > 0 ? 1 : 0 });
         }
+        if (DigMode.Active)
+            foreach (var o in TownDigs.Where(o => o.Started && Far(o) < 1500))
+                if (figures.Count < Hologram.Slots - 1) figures.Add(Hologram.From(o.Whole, o.Tunnel is { } t ? t.End + 8 : DrawStart(o.Plan), Hologram.Blue, o.Id == _pointed ? 1 : 0.45f, xray));
         if (DigMode.Active)
             foreach (var o in Digs.Where(o => o is { Finished: true, TunnelEnd: not null } && o.Owner == _faction && Far(o) < 1500).OrderBy(Far))
             {

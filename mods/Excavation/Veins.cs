@@ -39,7 +39,8 @@ sealed partial class Ore
 
     void LookForVeins(World world, DigWork work)
     {
-        var rooms = work.Digs.Where(d => d is { Finished: true, Downward: false, IsRamp: false, Building: null, Tunnel: not null } && !d.Plan.Shape.IsStairs).ToArray();
+        var rooms = work.Digs.Where(d => d is { Finished: true, Downward: false, IsRamp: false, Building: null, Tunnel: not null } && !d.Plan.Shape.IsStairs
+            && DigWork.TownOf(d.Planner) is null).ToArray(); // the people of a town furnish theirs, and nobody fights over them
         foreach (var rock in _rocks.Values.Where(r => IsVein(r.Cave)).ToArray())
         {
             Vector2 at = new(rock.At.X, rock.At.Z);

@@ -6,6 +6,8 @@ namespace Excavation;
 // The same payload travels in the save and in the layout snapshot. No asset lookup is needed to read it.
 static class TownLayoutData
 {
+    const int MaxLots = 8;
+
     internal static byte[] Encode(TownPlan plan, TownIdentity identity)
     {
         using var stream = new MemoryStream();
@@ -47,7 +49,7 @@ static class TownLayoutData
         string region = r.ReadString();
         int ambience = r.ReadInt32();
         string faction = r.ReadString(), market = r.ReadString(), style = r.ReadString(), name = r.ReadString(), guard = r.ReadString();
-        int count = Count(r.ReadByte(), 4);
+        int count = Count(r.ReadByte(), MaxLots);
         if (size > TownSize.City || count < 2 || wanted < 2) throw new InvalidDataException("Invalid underground town size");
         var lots = new TownPlan.Lot[count];
         var posts = new TownLotUse[count];

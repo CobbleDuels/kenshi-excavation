@@ -269,6 +269,7 @@ sealed class RumourUi : IUiExtension
         if (!talk.Conversation.PlayerStarted || talk.Npc is null || talk.Player is not { } player) yield break;
         var npc = talk.Conversation.Npc;
         if (talk.Snapshot.Extra<GuideOffers>()?.Offers.Any(o => o.Npc == npc) == true) yield break; // a guide has replies of his own
+        if (CouncilUi.Of(talk.Snapshot, npc) is not null) yield break; // so has the leader of a town
         yield return new("Heard of any towns under the ground?", () =>
         {
             talk.Enqueue(new AskRumour(npc, player.Id) { Tick = talk.Tick });

@@ -21,6 +21,7 @@ public sealed partial class DigWork
         var caveIds = Caves.Select(c => PatchId(c.Id)).ToHashSet(StringComparer.Ordinal);
         // Caves were once named "caverna-": old saves can still hold such patches.
         var patches = world.Terrain.Patches.All.Where(p => caveIds.Contains(p.Id)
+            || _digs.Exists(d => TownOf(d.Planner) is not null && PatchId(d.Id) == p.Id)
             || p.Id.StartsWith(PatchId(CavePrefix), StringComparison.Ordinal)
             || p.Id.StartsWith(PatchId("caverna-"), StringComparison.Ordinal)).ToArray();
         string? AtRisk(Vector3 at, float footprint = 0)
@@ -107,6 +108,8 @@ public sealed partial class DigWork
         RemoveFurniture(world, furniture);
         _cuts.RemoveAll(cut => cut is SetTerrainPatch { Patch: var patch } && caveIds.Contains(patch.Id));
         _cuts.AddRange(patches.Select(p => new RemoveTerrainPatch(p.Id) { Tick = world.Tick + 1 }));
+        _digs.RemoveAll(d => TownOf(d.Planner) is not null);
+        _activityChanged = true;
         Caves = [];
         _cavesDisabled = true;
         Notice(world, faction, "Natural caves closed. Your digs stay. Save this world before disabling Excavation.");

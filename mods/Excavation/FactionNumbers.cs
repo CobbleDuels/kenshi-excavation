@@ -80,6 +80,8 @@ public sealed partial class DigWork
         {
             (cave.Owner, cave.ClearedFaction) = (now(cave.Owner), now(cave.ClearedFaction));
             FactionNumbers.Renumber(cave.Known, now);
+            cave.Growth.Renumber(now);
+            if (cave.Colony is { } own && (own.Founder = now(own.Founder)) < 0) cave.Colony = null; // the clan is no more
         }
     }
 }

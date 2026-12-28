@@ -18,6 +18,7 @@ namespace Excavation;
 sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IKept, IStateHashed, ICrimeObserver
 {
     const int Format = 1, Look = 60, Step = 15;
+    internal const string UnitedCities = "defaultEmpireFactionSID"; // that is its id in the files of the game
     const float Reach = 24, LoseInterest = 700, Watched = 1200;
     const int LargestPurse = 1000, DearestItem = 1500, Bounty = 400;
     const double VisitGap = 6, Hunt = 3;
@@ -195,6 +196,13 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IKept, IS
         if (world.Walkability.FloorNear(to.X, to.Y, cave.FloorAt(to.X, to.Y), 14) is { } floor) world.GiveOrder(who, TaskType.MoveCusOrdered, point: floor);
     }
 
+    /// A price on somebody's head. Drifters and many others keep no such list: then the United Cities do, who pay for anybody.
+    internal static void PriceOn(World world, CrimeSystem crime, CharacterId who, int faction, int cats)
+    {
+        if (crime.AssignBounty(world, who, faction, cats) < 0 && world.SystemOf<PopulationSystem>() is { Data: var data } && data.FactionIndex(UnitedCities) is >= 0 and var law)
+            crime.AssignBounty(world, who, law, cats);
+    }
+
     void Grab(World world, Cave cave, Heist heist, int thief, int victim)
     {
         var table = world.Characters;
@@ -217,7 +225,7 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IKept, IS
         {
             crime.SetPending(world, thief, CrimeCode.Theft, v.Faction, robbed, 90);
             // With a price on his head anybody may bring him down and search him.
-            if (loot is not null) crime.AssignBounty(world, id, t.Faction, Bounty);
+            if (loot is not null) PriceOn(world, crime, id, t.Faction, Bounty);
         }
         if (loot is null)
         {

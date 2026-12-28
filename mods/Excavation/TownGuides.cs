@@ -70,21 +70,22 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
 
     public static void AddTalk(ModDataContext data)
     {
-        AddOne(Talk, TalkLine, TalkLater, "Excavation guide", "Born under the rock, raised on danger. I fear nothing. Is that your dog? Does it bite? So, what do you say?", "Let me think about it.");
-        AddOne(Road, RoadLine, RoadLater, "Excavation guide on the way", "AH! Do not sneak up on me like that! I mean... yes? I was ready for you.", "Nothing. Go on.");
+        AddOne(data, Talk, TalkLine, TalkLater, "Excavation guide", "Born under the rock, raised on danger. I fear nothing. Is that your dog? Does it bite? So, what do you say?", "Let me think about it.");
+        AddOne(data, Road, RoadLine, RoadLater, "Excavation guide on the way", "AH! Do not sneak up on me like that! I mean... yes? I was ready for you.", "Nothing. Go on.");
+    }
 
-        void AddOne(string id, string lineId, string laterId, string name, string says, string reply)
-        {
-            var talk = data.Add(id, FcsRecordType.Dialogue, name);
-            talk.References["lines"] = [new FcsReference(lineId, 0, 0, 0)];
-            var line = data.Add(lineId, FcsRecordType.DialogueLine, name + " line");
-            line.Ints["speaker"] = (int)Talker.Me;
-            line.Strings["text0"] = says;
-            line.References["lines"] = [new FcsReference(laterId, 0, 0, 0)]; // without an answer of its own the game shows the line over his head, not in the window
-            var later = data.Add(laterId, FcsRecordType.DialogueLine, name + " later");
-            later.Ints["speaker"] = (int)Talker.Target;
-            later.Strings["text0"] = reply;
-        }
+    /// A conversation of one line, for the replies of the mod.
+    internal static void AddOne(ModDataContext data, string id, string lineId, string laterId, string name, string says, string reply)
+    {
+        var talk = data.Add(id, FcsRecordType.Dialogue, name);
+        talk.References["lines"] = [new FcsReference(lineId, 0, 0, 0)];
+        var line = data.Add(lineId, FcsRecordType.DialogueLine, name + " line");
+        line.Ints["speaker"] = (int)Talker.Me;
+        line.Strings["text0"] = says;
+        line.References["lines"] = [new FcsReference(laterId, 0, 0, 0)]; // without an answer of its own the game shows the line over his head, not in the window
+        var later = data.Add(laterId, FcsRecordType.DialogueLine, name + " later");
+        later.Ints["speaker"] = (int)Talker.Target;
+        later.Strings["text0"] = reply;
     }
 
     static string Tag(int faction) => $"town-guide/{faction}";
@@ -358,7 +359,7 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
     }
 
     /// The next talk with him opens this conversation.
-    static void Hear(World world, CharacterId him, string talk)
+    internal static void Hear(World world, CharacterId him, string talk)
     {
         if (world.SystemOf<DialogueSystem>() is not { } dialogue || dialogue.InOpenTalk(him) || dialogue._interrupts.GetValueOrDefault(him) == talk) return;
         dialogue._interrupts[him] = talk;

@@ -1,3 +1,4 @@
+using Meitou.Simulation.Network;
 using System.Numerics;
 using Meitou.Data.World;
 using Meitou.Simulation;
@@ -136,4 +137,37 @@ sealed class DigActivitySource : ISnapshotSource
 sealed class DigOptionsSource : ISnapshotSource
 {
     public object? Publish(World world) => world.SystemOf<DigWork>()?.Options(world);
+}
+
+/// People of players who carry no pickaxe, for the text at the cursor.
+sealed record BareHands(CharacterId[] Who);
+
+sealed class BareHandsSource : ISnapshotSource
+{
+    const int Every = 30;
+    BareHands _now = new([]);
+    long _seen = -1;
+
+    public object Publish(World world)
+    {
+        if (_seen >= 0 && world.Tick >= _seen && world.Tick < _seen + Every) return _now;
+        _seen = world.Tick;
+        var table = world.Characters;
+        var who = new List<CharacterId>();
+        foreach (int i in table.Slots(ColdColumn.Player))
+            if (table.Next[i].Alive && table.Cold(i) is { IsPlayer: true } cold && Pickaxe.CarriedBy(cold) is null) who.Add(table.IdOf(i));
+        if (!who.SequenceEqual(_now.Who)) _now = new([.. who]);
+        return _now;
+    }
+
+    internal static readonly ISnapshotExtraCodec<BareHands> Codec = Net.ExtraOf<BareHands>((w, bare) =>
+    {
+        w.Write((ushort)bare.Who.Length);
+        foreach (var id in bare.Who) Net.Character(w, id);
+    }, r =>
+    {
+        var who = new CharacterId[r.ReadUInt16()];
+        for (int i = 0; i < who.Length; i++) who[i] = Net.Character(r);
+        return new(who);
+    });
 }

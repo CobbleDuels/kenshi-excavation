@@ -65,7 +65,7 @@ static class Residents
     ];
 
     internal const string Cage = "1783-gamedata.base", Chest = "3466-otto.mod", AncientCrate = "14394-Newwworld.mod";
-    const string Campfire = "16848-nodes_otto1.mod", Bed = "16845-nodes_otto1.mod", Torch = "5437-new_furniture_otto.mod", LargeTorch = "44905-rebirth.mod",
+    internal const string Campfire = "16848-nodes_otto1.mod", Bed = "16845-nodes_otto1.mod", Torch = "5437-new_furniture_otto.mod", LargeTorch = "44905-rebirth.mod",
         Boxes = "5193-TwoStorey.mod", Throne = "56107-Newwworld.mod", Barrels = "896-gamedata.base";
     static readonly string[] Tents = ["18026-small_changes_otto.mod", "2330-Cannibals.mod", "2614-Cannibals.mod"];
     const string LargeTent = "18028-small_changes_otto.mod";

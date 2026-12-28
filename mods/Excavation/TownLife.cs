@@ -16,7 +16,7 @@ using Meitou.Simulation.Trading;
 namespace Excavation;
 
 /// The underground settlement uses normal NPC templates, shops, combat and recruitment.
-static class TownLife
+static partial class TownLife
 {
     internal const string Bar = "44856-rebirth.mod", Supplies = "44855-rebirth.mod";
     const string Traveller = "62658-Dialogue.mod", Drifters = "51707-rebirth.mod";
@@ -25,6 +25,8 @@ static class TownLife
     const float Ahead = 2500; // a town is put together before anybody is at its mouth
     const float Nearby = 1700, SpawnBuffer = 120, OutsideSight = 1500;
     const double VendorHours = 24;
+    internal static double NewcomerHours = 72; // before others take the place of residents and guards who died
+    const int MaxPosts = 256;
     const int ShopOpens = 7, ShopCloses = 19;
     const float KeeperDepth = 19;
     static readonly string[] ShopPosts = ["shop-0", "shop-1", "shop-2", "shop-3"];
@@ -32,7 +34,7 @@ static class TownLife
         [("equipment", Residents.TownShop, 1), ("supplies", Supplies, 2), ("bar", Bar, 0)];
     static readonly float[] RoadAngles = [0, -0.3f, 0.3f, -0.65f, 0.65f];
 
-    enum Role { Vendor, Recruit, Resident, Guard, Patrol, Folk }
+    enum Role { Vendor, Recruit, Resident, Guard, Patrol, Folk, Digger, Leader }
     readonly record struct Post(string Name, string Template, Role Role, int Count, Vector2 At, int Lot = -1);
     readonly record struct Eye(Vector3 At, float Range);
 
@@ -96,7 +98,7 @@ static class TownLife
         var identity = cave.Town?.Identity;
         float reach = identity is null ? Nearby : 1300 + 400 * identity.Scale;
         if (!cave.Populated) reach += Ahead;
-        bool Near(Vector3 at) => FlatDistance(at, cave.Mouth) <= reach || cave.Holds(at);
+        bool Near(Vector3 at) => FlatDistance(at, cave.Mouth) <= reach || cave.Holds(at) || digs.InRoom(cave, at);
         int first = 0;
         while (first < viewers.Length && !Near(viewers[first].At)) first++;
         if (first == viewers.Length)
@@ -178,9 +180,87 @@ static class TownLife
             if (!cave.Populated) return;
         }
 
-        var posts = Posts(world, cave, town, faction).ToArray();
+        if (digs.TownsGrow) foreach (int lost in TownEconomy.Betrayed(cave, f => Hostile(data, faction, f))) notice(lost, $"{name} does not trust you any more");
+        if (cave.TownPosts.Count > 0) digs.Expand(world, cave, town, faction, viewers.Any(p => cave.Holds(p.At) || digs.InRoom(cave, p.At)));
+        Dig[] rooms = [.. digs.RoomsOf(cave)];
+        Post[] settled = [.. Posts(world, cave, town, faction)]; // whoever lived there before any room
+        var posts = settled.Concat(rooms.Select((room, i) =>
+            new Post(RoomPost + i, town.Identity?.Posts.FirstOrDefault(p => p.Use == TownUse.Home).Template ?? Residents.TownFolk, Role.Digger, DigWork.RoomPeople,
+                room.Plan.ToMap(new(-60, 0)), i))).ToList();
+        var council = digs.TownsGrow ? world.SystemOf<TownCouncil>() : null;
+        if (council is not null && town.Chambers.Length > 0)
+            posts.Add(new(TownCouncil.Leader, town.Identity?.Posts.FirstOrDefault(p => p.Use == TownUse.Home).Template ?? Residents.TownFolk, Role.Leader, 1, TownPlan.Street(town.Chambers[0]) + town.Axis * 20));
+        for (int i = 0; i < rooms.Length; i++) // who works out of a room stands at its door, in the hall
+            if (rooms[i].Finished && TownCouncil.UseOf(cave, rooms[i]) is var use and (RoomUse.Shop or RoomUse.Guards))
+                posts.Add(use == RoomUse.Shop ? new($"stall-{100 + i}", Residents.TownShop, Role.Vendor, 1, rooms[i].Plan.ToMap(new(-60, 45)), 0)
+                    : new($"guards-{i}", town.Identity?.Guard ?? Residents.TownGuards, Role.Guard, 2, rooms[i].Plan.ToMap(new(-60, -45))));
+        if (TownStudies.Knows(cave, Study.SecondWatch)) // a post of its own: the two who are there already are not sent for again
+            for (int i = 0; i < rooms.Length; i++)
+                if (rooms[i].Finished && TownCouncil.UseOf(cave, rooms[i]) == RoomUse.Guards)
+                    posts.Add(new($"watch-{i}", town.Identity?.Guard ?? Residents.TownGuards, Role.Guard, 1, rooms[i].Plan.ToMap(new(-60, 45))));
+        if (Routed(world, cave, mod, posts))
+        {
+            // The guards, the watch and the leader are down: whoever still can runs, and the cave is there for the taking.
+            int victor = viewers.Where(p => Near(p.At) && Hostile(data, faction, p.Faction)).Select(p => p.Faction).DefaultIfEmpty(-1).First();
+            if (victor >= 0)
+            {
+                foreach (int viewer in viewers.Where(p => Near(p.At)).Select(p => p.Faction).Distinct().ToArray()) notice(viewer, $"The guards of {name} are beaten, and its people flee");
+                foreach (var post in posts.Where(p => cave.TownPosts.ContainsKey(p.Name)).ToArray()) Leave(world, cave, mod, post.Name);
+                CaveLife.MakeEmpty(world, cave, data, mod, victor, notice);
+                return;
+            }
+        }
+        if (digs.TownsGrow)
+        {
+            // In the order they would leave: those of the rooms, those between the houses, and last who has a house.
+            var families = posts.Where(p => p.Role == Role.Digger).Reverse().Concat(posts.Where(p => p.Role == Role.Folk).Reverse()).Concat(posts.Where(p => p.Role == Role.Resident).Reverse()).ToList();
+            Array.Clear(cave.Growth.Done);
+            cave.Growth.Ready.Clear();
+            foreach (var room in rooms)
+            {
+                if (!room.Finished) continue;
+                cave.Growth.Done[(int)TownCouncil.UseOf(cave, room)]++;
+                cave.Growth.Ready.Add((room.Id, TownCouncil.UseOf(cave, room)));
+            }
+            TownEconomy.Count(world.GameHours, cave, settled.Sum(p => p.Count) + posts.Count(p => p.Role == Role.Leader), People(cave, posts), families.Count, rooms.Count(r => r.Finished && TownCouncil.UseOf(cave, r) == RoomUse.Home), digs.Hardship);
+            if (TownEconomy.Fell(cave))
+            {
+                foreach (int viewer in viewers.Where(p => Near(p.At)).Select(p => p.Faction).Distinct().ToArray()) notice(viewer, $"{name} has fallen: there was nothing left to eat");
+                CaveLife.MakeEmpty(world, cave, data, mod, -1, notice);
+                return;
+            }
+            foreach (var gone in families.Where(f => Townsfolk.Eats(cave, f.Name)).Take(cave.Growth.Away).ToArray())
+            {
+                posts.Remove(gone);
+                Leave(world, cave, mod, gone.Name);
+            }
+            if (cave.Growth is { Short: <= 0, Told: 1 }) cave.Growth.Told = 0;
+            string? news = null;
+            if (cave.Growth is { Short: > 0, Told: 0 })
+            {
+                cave.Growth.Told = 1;
+                news = $"{name} has nothing left to eat. Without food people will starve to death";
+            }
+            if (cave.Growth.Deaths > cave.Growth.Buried)
+            {
+                int dead = cave.Growth.Deaths - cave.Growth.Buried;
+                Starve(world, cave, population, mod, families);
+                news = $"{name}: {dead} starved to death. There is no food";
+            }
+            if (cave.Growth.Learned is { } learned)
+            {
+                cave.Growth.Learned = null;
+                news ??= $"{name} found out something new: {TownStudies.All[learned].Name}";
+            }
+            if (cave.Growth.Improved is { } better)
+            {
+                cave.Growth.Improved = null;
+                news ??= $"{name} improved a room to level {TownLevels.Of(cave, better)}: {TownCouncil.Called(cave.Growth.Uses.GetValueOrDefault(better))}";
+            }
+            if (news is not null) foreach (int viewer in viewers.Where(p => Near(p.At)).Select(p => p.Faction).Distinct().ToArray()) notice(viewer, news);
+        }
         if (!cave.IndoorTown && cave.TownPosts.Count == 0) Residents.TownCounters(world, cave, town, faction);
-        Adopt(world, cave, mod, posts);
+        Adopt(world, cave, mod, [.. posts]);
 
         // SpawnPlatoon needs a real origin. Prefer places without a town roaming pool.
         int home = data.Sites.Where(s => s.Town.RoamingSquads.Count == 0 && (s.Record.Type is TownType.NestMarker or TownType.Null))
@@ -200,7 +280,14 @@ static class TownLife
             {
                 cave.TownPosts[post.Name] = -1;
                 if (platoon!.State == PlatoonState.Loaded)
-                    KeepPost(world, cave, town, group!, platoon, post);
+                {
+                    // Now and then: who of them is there, and what they know.
+                    if (digs.TownsGrow && post.Role is not (Role.Leader or Role.Recruit) && ((world.Tick / 40 + (uint)post.Name.Length + (uint)post.Lot) % 8 == 0 || !cave.Growth.Folk.Values.Any(o => o.Post == post.Name)))
+                        Townsfolk.Meet(world, cave, post.Name, post.Role is Role.Guard or Role.Patrol, post.Role == Role.Vendor, [.. Members(world, platoon).Select(m => (m.Id, m.Cold))], digs.HasChildren);
+                    if (post.Role == Role.Digger) KeepRoom(world, cave, town, digs, group!, platoon, rooms[post.Lot]);
+                    else KeepPost(world, digs, cave, town, group!, platoon, post);
+                    if (post.Role == Role.Leader && Members(world, platoon).FirstOrDefault() is { Cold: not null } leader) council!.Seen(world, cave, leader.Id);
+                }
                 continue;
             }
 
@@ -210,7 +297,7 @@ static class TownLife
                 {
                     Role.Vendor => world.Settings.Server is null || world.VendorRespawn ? VendorHours : 0,
                     Role.Recruit => world.Settings.Server is null ? ServerScaling.Default.BarRecruitRespawnHours : world.BarRecruitRespawnHours,
-                    _ => 0,
+                    _ => NewcomerHours,
                 };
                 if (hours <= 0) continue;
                 if (missing < 0)
@@ -219,9 +306,10 @@ static class TownLife
                     continue;
                 }
                 if (world.GameHours - missing < hours) continue;
+                if (digs.TownsGrow && cave.Growth.Hungry > 0 && post.Role is (Role.Folk or Role.Resident or Role.Digger)) continue; // nobody moves to where people starve
             }
             if (IndoorSpawn(world, cave, town, post, viewers, eyes ??= Eyes(world)) is not { } at) continue;
-            if (Spawn(world, population, mod, tag, faction, post.Template, post.Role == Role.Vendor ? market : home, at, post.Count) is not { } made) continue;
+            if (Spawn(world, population, mod, tag, faction, post.Template, post.Role == Role.Vendor ? market : home, at, post.Count, post.Role == Role.Digger ? Townsfolk.RaceFor(TownCouncil.UseOf(cave, rooms[post.Lot])) : null) is not { } made) continue;
             if (group is not null)
             {
                 if (platoon is not null) Release(world, platoon, mod);
@@ -230,6 +318,8 @@ static class TownLife
             string behavior = post.Role is Role.Guard or Role.Patrol ? Residents.AttackEnemies : Residents.TownIdle;
             cave.Groups.Add(new(tag, behavior, post.Role == Role.Patrol) { Platoon = made.Id });
             cave.TownPosts[post.Name] = -1;
+            Townsfolk.Forget(cave, post.Name);
+            if (post.Role == Role.Digger) DigWork.Arrive(cave);
         }
 
         if (cave.Groups.Count > 0)
@@ -300,7 +390,7 @@ static class TownLife
             }
             // Those between the houses. In a city only guards and traders have one.
             var folk = identity.Posts.Where(p => p.Use == TownUse.Home).Select(p => p.Template).DefaultIfEmpty(Residents.TownFolk).ToArray();
-            for (int i = 0, n = identity.Size switch { TownSize.Hamlet => 2, TownSize.Town => 3, _ => 5 }; i < n; i++)
+            for (int i = 0, n = identity.Size switch { TownSize.Hamlet => 2, TownSize.Town => 4, _ => 10 }; i < n; i++)
                 yield return new($"home-out-{i}", folk[i % folk.Length], Role.Folk, 2, Stroll(town, i));
             yield break;
         }
@@ -323,7 +413,17 @@ static class TownLife
         {
             var house = town.Lots[lot];
             yield return new($"home-{lot}", Residents.TownFolk, Role.Resident, 2, house.Front + house.Facing * 24, lot);
+            // A second family in the large houses: a group of the game's townsfolk is never more than two or three.
+            if ((house.Max.X - house.Min.X) * (house.Max.Y - house.Min.Y) > 45000)
+                yield return new($"home-{lot}b", Residents.TownFolk, Role.Resident, 2, house.Front + house.Facing * 24 + town.Axis * 30, lot);
         }
+        if (cave.Colossal is not { } hall) yield break;
+        for (int i = 0, n = hall.IsCity ? 8 : 4; i < n; i++)
+            yield return new($"home-out-{i}", Residents.TownFolk, Role.Folk, 2, Stroll(town, i));
+        if (!hall.IsCity) yield break;
+        yield return new("guard-square", Residents.TownGuards, Role.Guard, 3, town.At(-150, 0));
+        for (int i = 0; i < 2; i++)
+            yield return new($"stall-{i}", Residents.TownShop, Role.Vendor, 1, town.At(i == 0 ? 165 : -165, i == 0 ? 34 : -34), 0);
     }
 
     /// Somewhere on the ways through the halls of the town.
@@ -449,7 +549,7 @@ static class TownLife
 
     static void SetHome(World world, Squad squad, TownBuilding? home) => HomeSetter?.Invoke(world, squad, home);
 
-    static void KeepPost(World world, Cave cave, TownPlan town, Group group, Platoon platoon, Post post)
+    static void KeepPost(World world, DigWork digs, Cave cave, TownPlan town, Group group, Platoon platoon, Post post)
     {
         if (world.Squads.Find(platoon.SquadId) is not { } squad) return;
         Vector3? shopGoal = null;
@@ -503,12 +603,60 @@ static class TownLife
                 else if (post.Role == Role.Resident && (hour + id.Slot) % 3 == 0)
                     to = lot.Front + lot.Facing * 54 - town.Axis * 24;
             }
+            // By day everybody is at their work, a few steps from it.
+            if (post.Role is Role.Folk or Role.Resident && Peoples.AtWork(cold.Race?.StringId ?? "", world.Hour, 7, 19) && (hour + id.Slot) % 4 != 0 && Townsfolk.JobOf(world, cave, id) is { } job
+                && (job == Job.Scout ? cave.Mouth + cave.Forward * (cave.Setback + 60) : Townsfolk.Workplace(world, cave, job, id.Slot)) is { } work)
+            {
+                to = work + Vector2.Normalize(town.Center - work + new Vector2(0.01f, 0)) * (24 + id.Slot % 3 * 8);
+                digs.AtWork(world, cave, job, id, cold, at, work);
+            }
             if (post.Role == Role.Guard && id != squad.Leader) to += new Vector2(-cave.Forward.Y, cave.Forward.X) * 23;
             bool indoorVendor = cave.IndoorTown && post.Role == Role.Vendor && !Outdoors(post);
             if ((indoorVendor ? shopGoal : Floor(world, cave, to)) is { } goal
                 && (Vector3.DistanceSquared(at, goal) > (post.Role == Role.Vendor ? 9 * 9 : 16 * 16)
                     || indoorVendor && world.Walkability.InteriorNear(at, 2) != squad.HomeBuilding?.Key))
                 world.GiveOrder(id, TaskType.MoveCusOrdered, point: goal);
+        }
+    }
+
+    const string RoomPost = "room-";
+
+    internal static CharacterCold[] PeopleOfRoom(World world, Cave cave, string mod, int room) =>
+        world.Platoons.FindByTag(mod, Tag(cave, RoomPost + room)) is { State: PlatoonState.Loaded } p ? [.. Members(world, p).Select(m => m.Cold)] : [];
+
+    /// They dig by day until their room is open, and live in it from then on.
+    static void KeepRoom(World world, Cave cave, TownPlan town, DigWork digs, Group group, Platoon platoon, Dig room)
+    {
+        if (world.Squads.Find(platoon.SquadId) is not { } squad) return;
+        var home = room.Finished ? DigWork.Middle(room) : room.Plan.ToMap(new(-60, 0));
+        if (squad.HomeCentre != home || group.Squad != squad.Id)
+        {
+            group.Squad = squad.Id;
+            (squad.HomeCentre, squad.HomeRadius) = (home, room.Finished ? 60 : 85);
+            world.Defer(new SetSquadPackages(squad.Id, [new SquadPackage(0, group.Behavior)]) { Tick = world.Tick + 1 });
+        }
+        if (!room.Finished) digs.Equip(world, cave, [.. Members(world, platoon).Select(m => m.Cold)]);
+        int index = 0;
+        foreach (var (id, cold, at) in Members(world, platoon))
+        {
+            int place = index++;
+            if (!CanWalk(cold)) continue;
+            Vector3? goal;
+            if (!room.Finished && Peoples.AtWork(cold.Race?.StringId ?? "", world.Hour, 6, 21) && DigWork.Armed(cold)) goal = digs.SendToRoom(world, room, id, place);
+            else if (cold.Running?.Row == TaskType.MoveCusOrdered) continue;
+            else if (!room.Finished) goal = Floor(world, cave, home + town.Axis * (place * 22));
+            else if (Peoples.AtWork(cold.Race?.StringId ?? "", world.Hour, 7, 19) && TownCouncil.UseOf(cave, room) is RoomUse.Workshop or RoomUse.Study)
+            {
+                var bench = DigWork.Middle(room, -20, place % 2 == 0 ? 34 : -34); // the people of a workshop work there by day
+                goal = world.Walkability.FloorNear(bench.X, bench.Y, room.Floor, 14);
+            }
+            else if (world.Hour is >= 7 and < 19 && ((int)(world.GameHours * 4) + id.Slot) % 3 != 0) goal = Floor(world, cave, Stroll(town, (int)(world.GameHours * 4) / 6 + id.Slot));
+            else
+            {
+                var spot = DigWork.Middle(room, 14, place % 2 == 0 ? -30 : 30);
+                goal = world.Walkability.FloorNear(spot.X, spot.Y, room.Floor, 14);
+            }
+            if (goal is { } to && Vector3.DistanceSquared(at, to) > 16 * 16) world.GiveOrder(id, TaskType.MoveCusOrdered, point: to);
         }
     }
 
@@ -598,7 +746,12 @@ static class TownLife
             }
             return false;
         }
-        if (party is not null) Release(world, party, mod);
+        if (party is not null)
+        {
+            // Those who came to trade were killed on the way: the next goods do not come either.
+            if (!raid && cave.IsTown && (town.Identity is not { } land || land.Animals.All(c => c.Template != party.TemplateId))) cave.Growth.Lost = Math.Min(cave.Growth.Lost + 1, 3);
+            Release(world, party, mod);
+        }
         if (!cave.IsTown) return false;
         var random = new Random(unchecked(cave.Seed * 31 + waves * 7919 + (raid ? 83737 : 37861)));
         var identity = town.Identity;
@@ -652,17 +805,77 @@ static class TownLife
     static bool Hostile(PopulationData data, int a, int b) => a >= 0 && b >= 0
         && (data.Relations.IsHostile(a, b) || data.Relations.IsHostile(b, a));
 
-    static Platoon? Spawn(World world, PopulationSystem population, string mod, string tag, int faction, string template, int home, Vector3 at, int count)
+    static Platoon? Spawn(World world, PopulationSystem population, string mod, string tag, int faction, string template, int home, Vector3 at, int count, string? race = null)
     {
-        int id = population.SpawnPlatoon(world, faction, template, home, Map(at), 0, 0, maxMembers: count);
+        int id = population.SpawnPlatoon(world, faction, template, home, Map(at), 0, 0, new SpawnOptions { MaxMembers = count, RaceOverrides = race is null ? null : [new(race)] });
         if (world.Platoons.Find(id) is not { } made) return null;
         PopulationSystem.HoldPlatoon(world, id, mod, true);
         made.ModTags[mod] = tag;
         return made;
     }
 
+    /// Those who live there: by name where they have been met, and as many as the place is for where they have not.
+    static int People(Cave cave, List<Post> posts)
+    {
+        var met = new Dictionary<string, int>();
+        foreach (var one in cave.Growth.Folk.Values) met[one.Post] = met.GetValueOrDefault(one.Post) + 1;
+        return posts.Sum(p => met.TryGetValue(p.Name, out int there) ? there : p.Count);
+    }
+
+    /// Those who died while nobody looked are gone with their family. The last one dies there and then, the way the game has people starve.
+    static void Starve(World world, Cave cave, PopulationSystem population, string mod, List<Post> families)
+    {
+        var left = families.Where(f => Townsfolk.Eats(cave, f.Name)).Select(f => cave.Groups.Find(g => g.Tag == Tag(cave, f.Name))).OfType<Group>().Select(g => Find(world, mod, g)).OfType<Platoon>().Where(p => !p.Dead)
+            .OrderBy(p => p.State == PlatoonState.Loaded && world.Squads.Find(p.SquadId) is { } s && s.Members.Count > Members(world, p).Count()).ToList(); // a body stays where it lies
+        for (int dead = cave.Growth.Deaths - cave.Growth.Buried; dead >= 2 && left.Count > 1; dead -= 2)
+        {
+            population.DespawnPlatoon(world, left[0].Id);
+            left.RemoveAt(0);
+        }
+        if ((cave.Growth.Deaths - cave.Growth.Buried) % 2 == 1)
+            foreach (var platoon in left)
+            {
+                if (platoon.State != PlatoonState.Loaded || Members(world, platoon).FirstOrDefault(m => m.Cold.Medical is not null && Townsfolk.Appetite(m.Cold.Race?.StringId ?? "") > 0) is not { Cold.Medical: { } body }) continue;
+                body.Hunger = -0.1f;
+                break;
+            }
+        cave.Growth.Buried = cave.Growth.Deaths;
+    }
+
+    /// They pack up and walk out. Whoever comes back is somebody new.
+    /// Nobody who fights for the town has stood for a few checks. Those who are away count as standing.
+    static bool Routed(World world, Cave cave, string mod, List<Post> posts)
+    {
+        bool any = false;
+        foreach (var post in posts)
+        {
+            if (post.Role is not (Role.Guard or Role.Patrol or Role.Leader)) continue;
+            if (cave.Groups.Find(g => g.Tag == Tag(cave, post.Name)) is not { } group || Find(world, mod, group) is not { } p) continue;
+            any = true;
+            if (p.State != PlatoonState.Loaded || Members(world, p).Any(m => m.Cold.Medical is not { Incapacitated: true })) return (cave.Routed = 0) > 0;
+        }
+        return any && ++cave.Routed >= 4;
+    }
+
+    static void Leave(World world, Cave cave, string mod, string post)
+    {
+        cave.TownPosts.Remove(post);
+        Townsfolk.Forget(cave, post);
+        string tag = Tag(cave, post);
+        if (cave.Groups.Find(g => g.Tag == tag) is not { } group) return;
+        if (Find(world, mod, group) is { } platoon)
+        {
+            if (platoon.State == PlatoonState.Loaded && Roadside(world, cave, 320) is { } road)
+                foreach (var m in Members(world, platoon).ToArray())
+                    if (CanWalk(m.Cold)) world.GiveOrder(m.Id, TaskType.MoveCusOrdered, point: road);
+            Release(world, platoon, mod);
+        }
+        cave.Groups.Remove(group);
+    }
+
     static void Release(World world, Platoon p, string mod)
     {
+        foreach (var m in Members(world, p)) if (m.Cold.CarriedTurret is not null) (m.Cold.CarriedTurret, m.Cold.ModHold) = (null, null);
         PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
         p.ModTags.Remove(mod);
     }
@@ -683,7 +896,7 @@ static class TownLife
     static bool Living(World world, Platoon? p) => p is { Dead: false }
         && (p.State != PlatoonState.Loaded || Members(world, p).Any());
 
-    static bool CanWalk(CharacterCold cold) => !cold.InCombat && !cold.Fleeing && cold.InSomething == HeldState.None
+    internal static bool CanWalk(CharacterCold cold) => !cold.InCombat && !cold.Fleeing && cold.InSomething == HeldState.None
         && cold.CarriedBy.IsNone && cold.Medical is not { Incapacitated: true };
 
     static IEnumerable<(CharacterId Id, CharacterCold Cold, Vector3 At)> Members(World world, Platoon platoon)
@@ -817,7 +1030,7 @@ static class TownLife
     internal static void Read(Cave cave, BinaryReader r)
     {
         int posts = r.ReadInt32();
-        if (posts is < 0 or > 32) throw new InvalidDataException("Invalid underground town post count");
+        if (posts is < 0 or > MaxPosts) throw new InvalidDataException("Invalid underground town post count");
         for (int n = 0; n < posts; n++)
             if (!cave.TownPosts.TryAdd(r.ReadString(), r.ReadDouble()))
                 throw new InvalidDataException("Duplicate underground town post");

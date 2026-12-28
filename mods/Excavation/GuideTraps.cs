@@ -138,7 +138,7 @@ sealed partial class TownGuides
         if (world.SystemOf<CrimeSystem>() is { } crime)
         {
             crime.SetPending(world, body.Id.Slot, CrimeCode.Theft, faction, prey, 90);
-            crime.AssignBounty(world, body.Id, body.Cold.Faction, Bounty);
+            Thieves.PriceOn(world, crime, body.Id, body.Cold.Faction, Bounty);
         }
         Leave(world, faction, guide, arrived: true);
         Pace(world, body, Run);

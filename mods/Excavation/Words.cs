@@ -52,6 +52,9 @@ static partial class Words
         return portuguese;
     }
 
+    /// Of the texts of the windows, those that are also notices: three words that are its own at least. Shorter ones could be a text of the game.
+    internal static bool IsPhrase(string english) => Hole().Replace(english, " ").Split([' ', '\n', ':', ',', '.'], StringSplitOptions.RemoveEmptyEntries).Count(w => w.Any(char.IsLetter)) >= 3;
+
     /// The text as the player reads it.
     internal static string Of(string english) => Find(english, false) ?? english;
 
@@ -163,6 +166,8 @@ static partial class Words
     static void OnConversation(UiBindings __0)
     {
         if (__0.Text.TryGetValue("NpcDialog", out string? line) && Find(line, true) is { } shown) __0.Text["NpcDialog"] = shown;
+        // The leader of a town has a title for a name.
+        foreach (var (key, name) in __0.Text.Where(t => t.Value?.StartsWith("Leader of ", StringComparison.Ordinal) == true).ToArray()) __0.Text[key] = Find(name, true) ?? name;
     }
 
     static void OnChoices(ref IReadOnlyList<string> __result)

@@ -74,14 +74,14 @@ public sealed class Sculpture(Vector3 start, int nx, int ny, int nz, float cell)
             if (!has[a] || !has[b] || !has[c] || !has[d]) return;
             var flat = Vector3.Cross(points[c] - points[a], points[d] - points[b]);
             if (Vector3.Dot(flat, forward) < 0) flat = -flat;
-            var axis = Vector3.Abs(flat);
-            mesh.Quad(P(a), P(b), P(c), P(d));
+            // The texture is projected from the side the rock looks at the most there: single faces that turn away would stand out as splinters.
+            Vector3 na = normal(points[a] + origin, flat), nb = normal(points[b] + origin, flat), nc = normal(points[c] + origin, flat), nd = normal(points[d] + origin, flat);
+            var axis = Vector3.Abs(na + nb + nc + nd);
+            mesh.Quad(P(a, na), P(b, nb), P(c, nc), P(d, nd));
 
-            // The texture is projected from the side the face looks at the most.
-            Mesh.Vertex P(int n)
+            Mesh.Vertex P(int n, Vector3 nrm)
             {
                 var m = points[n] + origin;
-                var nrm = normal(m, flat);
                 var (uv, tangent) = project is not null ? project(m, nrm)
                     : axis.Y >= axis.X && axis.Y >= axis.Z ? (new Vector2(m.X, m.Z), Vector3.UnitX)
                     : axis.X > axis.Z ? (new Vector2(m.Z, -m.Y), Vector3.UnitZ) : (new Vector2(m.X, -m.Y), Vector3.UnitX);

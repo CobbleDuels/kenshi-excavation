@@ -64,6 +64,11 @@ public sealed class Cave : ICavity
     internal byte[]? TownPayload => Town is { Identity: { } identity } plan ? _townPayload ??= TownLayoutData.Encode(plan, identity) : null;
     internal ulong? RegionalTownHash => TownPayload is { } payload ? _townHash ??= TownLayoutData.Hash(payload) : null;
     internal readonly SortedDictionary<string, double> TownPosts = new(StringComparer.Ordinal);
+    internal readonly TownState Growth = new();
+    /// The town players founded here, or null.
+    internal Colony? Colony;
+    /// Where its people work, by trade, for so many pieces of furniture. Made again when that changes.
+    internal (int Count, Dictionary<Job, System.Numerics.Vector2[]> Spots)? Works;
     internal double TownVisit, TownVisitUntil, TownRaid, TownRaidUntil;
     internal int TownVisits, TownRaids, TownPatrolLeg;
     public int Waves;
@@ -73,6 +78,7 @@ public sealed class Cave : ICavity
     internal readonly List<string> Furniture = []; // ids of the residents' furniture placed in it
     internal int? LootWave; // loot of this wave still waits for the first visit
     public readonly Passage Passage = new();
+    internal int Routed; // the same with nobody left who fights for the town
     public int EmptyChecks; // checks in a row with nobody standing
 
     IEnumerable<Segment> WideSegments => Segments.Where(t => t.WidthA >= 60);
@@ -551,10 +557,17 @@ public sealed class Cave : ICavity
             else
             {
                 // The passages and the walls of the hall end a little inside each other; the ground of the hall lies whole under both.
-                mesh = mesh.Clip(p => 3 - hall.Hollow(p + Origin));
+                mesh = mesh.Clip(p => 6 - hall.Hollow(p + Origin));
                 mesh.Append(hall.Walls(Origin).Clip(p => Vector2.DistanceSquared(new Vector2(p.X + Origin.X, p.Z + Origin.Z), hall.Door) > 300 * 300 ? 1
-                    : 3 - Passages(TopView(p.X + Origin.X, p.Z + Origin.Z, passagesOnly: true), p.X + Origin.X, p.Y + Origin.Y, p.Z + Origin.Z)), Matrix4x4.Identity);
+                    : Overlap(p + Origin)), Matrix4x4.Identity);
                 mesh.Append(hall.Floor(Origin), Matrix4x4.Identity);
+
+                // The grids of the two differ, and over the door the sky showed between them: the wall of the hall hangs lower there.
+                float Overlap(Vector3 m)
+                {
+                    var c = TopView(m.X, m.Z, passagesOnly: true);
+                    return 4 + 8 * Mood.Step(0.7f, 1.2f, (m.Y - c.Floor) / MathF.Max(c.Height, 1)) - Passages(c, m.X, m.Y, m.Z);
+                }
             }
         }
         return closed ? mesh : mesh.Clip(p => OpenSkyDepth(p.X + Origin.X, p.Z + Origin.Z));
@@ -695,10 +708,14 @@ public sealed class Cave : ICavity
         if (Kind == CaveKind.Town)
         {
             TownLife.Write(this, w);
+            Growth.Write(w);
             w.Write(IndoorTown);
             w.Write(TownPayload is not null);
             if (TownPayload is { } payload) w.Write(payload);
         }
+        w.Write(Colony is not null);
+        Colony?.Write(w);
+        if (Colony is not null && Kind != CaveKind.Town) Growth.Write(w);
     }
 
     public static Cave Read(BinaryReader r, int version)
@@ -739,8 +756,14 @@ public sealed class Cave : ICavity
         if (version >= 14 && kind == CaveKind.Town)
         {
             TownLife.Read(cave, r);
+            if (version >= 17) cave.Growth.Read(r);
             cave.IndoorTown = version >= 15 && r.ReadBoolean();
             if (version >= 16 && r.ReadBoolean()) TownLayoutData.Read(cave, r);
+        }
+        if (version >= 17 && r.ReadBoolean())
+        {
+            cave.Colony = Colony.Read(r);
+            if (kind != CaveKind.Town) cave.Growth.Read(r);
         }
         return cave;
 
@@ -770,12 +793,13 @@ public sealed class Cave : ICavity
     internal bool LookForGate(World world) => Gated != (Gated = Gates(world).Any());
 
     /// Locked and whole: animals give up, people have to break it down.
-    internal bool Barred(World world) => Gated && Gates(world).Any(site => world.Fixtures.IsShut(site.Id));
+    internal bool Barred(World world) => ShutGate(world) is not null;
+    internal string? ShutGate(World world) => Gated ? Gates(world).FirstOrDefault(site => world.Fixtures.IsShut(site.Id))?.Id : null;
 
     /// The cave belongs to the first faction of players that builds in it, for as long as something of theirs stands there.
     internal void Claim(World world)
     {
-        if (IsTown) return;
+        if (IsTown || Colony is not null) return;
         int heir = -1;
         foreach (var site in world.Buildings.All)
         {

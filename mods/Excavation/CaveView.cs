@@ -913,11 +913,14 @@ static class CaveView
     public static void Flow(float seconds) => _waterClock = (_waterClock + seconds) % 3600;
 
     /// Draws this frame's tunnels and caves.
+    /// A room of a town shows once its passage is well past the wall: the wall of a large hall is too coarse for a shallow one to close behind it.
+    static bool Shows(DigView o) => o.TunnelEnd is { } end && (o.Finished || end - o.Plan.Shape.Start >= 60 || DigWork.TownOf(o.Planner) is null);
+
     public static void Draw(DigView[] digs, Cave[] caves)
     {
         if (!_drawCavities) return;
         Fused.Draw(_c);
-        (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(o => o.Tunnel is not null).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
+        (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(Shows).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
             .. digs.SelectMany(FloorLink.Carved).Select(p => (p.Id, (ICavity)p.Piece)),
             .. Joints.Between(digs).Select(j => (j.Id, (ICavity)j.Piece)),
             .. caves.Where(c => Vector2.Distance(c.Mouth, new(_eye.X, _eye.Z)) < (Drawings.ContainsKey(c.Id) ? SeeUpTo + 600 : SeeUpTo)).OrderBy(c => Vector2.DistanceSquared(c.Mouth, new(_eye.X, _eye.Z))).Select(c => (c.Id, (ICavity)c))];
@@ -1112,6 +1115,8 @@ static class CaveView
         return t with { End = Math.Clamp(t.End, reach.From, reach.To) };
     }
 
+    const float Nearing = 34; // how far from another space the relief of the rock starts to fade: only an end closer than that changes it
+
     /// Where along the tunnel its end can be for the other one to notice.
     static (float From, float To) ReachIn(ICavity near, Tunnel t)
     {
@@ -1133,7 +1138,7 @@ static class CaveView
                 }
             }
         }
-        return first > last ? (t.End, t.End) : (first - 2 * step, last + step + closing);
+        return first > last ? (t.End, t.End) : (first - Nearing - step, last + step + closing);
     }
 
     static readonly Dictionary<(Plan, float), float?> Throats = [];
@@ -1250,6 +1255,43 @@ static class CaveView
         // The terrain shapes the entrance, and the rock does not cross another tunnel.
         var whole = cavity.Rock(neighbors);
         bool gated = cavity is Cave shut && Fused.GateOf(shut) is not null; // the ground in front of it is the gate's
+        // Ledges in the walls and blocks in the roof. Only the picture: walls give way and never close in on people.
+        var hall = (cavity as Cave)?.Colossal;
+        // Uneven ground, with rubble that came down along the walls. Low where people walk: they step on the smooth shape under it.
+        if (cavity is Tunnel { Plan.Shape.IsStairs: false } or Cave { Kind: not CaveKind.Town }) whole.Relief((p, n) => Rubble(p + origin), p =>
+        {
+            var m = p + origin;
+            if (MathF.Abs(m.Y - cavity.FloorAt(m.X, m.Z)) > 5) return 0;
+            float wall = cavity is Cave c ? c.Clearance(m.X, m.Z) : cavity is Tunnel t && t.Plan.ToShape(m.X, m.Z) is var f ? 0.84f * t.Section(f.X).Width - MathF.Abs(f.Y) : 0;
+            return Free(m) * (cavity is Cave ? 1 + 5 * (1 - Mood.Step(4, 46, wall)) : 0.8f + 1.4f * (1 - Mood.Step(2, 16, wall)));
+        });
+        whole.Relief((p, n) => Carved(p + origin, n, hall?.Outline(new(p.X + origin.X, p.Z + origin.Z)) > -80 ? 1.8f : 1) * (cavity is Tunnel low && n.Y < 0 ? Math.Clamp((low.Ceiling(p.X + origin.X, p.Z + origin.Z) - low.FloorAt(p.X + origin.X, p.Z + origin.Z)) / 70, 0.3f, 1) : 1), p =>
+        {
+            var m = p + origin;
+            float much = Mood.Step(6, 26, m.Y - Level(cavity, m.X, m.Z)); // whole where the wall meets the floor
+            return much > 0 ? much * Free(m) : 0;
+        });
+
+        float Free(Vector3 m)
+        {
+            float much = 1;
+            if (much > 0 && cavity is Cave c) much *= Mood.Step(40, 110, Vector2.Distance(new(m.X, m.Z), c.Wall.Point));
+            if (much > 0 && cavity.NearMouth(m)) much *= Mood.Step(15, 60, Height(m.X, m.Z) - m.Y);
+            // The passage and the hall are two surfaces that overlap around the door.
+            if (much > 0 && hall is not null) much *= Mood.Step(310, 430, Vector2.Distance(new(m.X, m.Z), hall.Door));
+            // Also whole where two spaces meet, or there would be gaps between them.
+            foreach (var v in neighbors) if (much > 0) much *= 1 - Mood.Step(-Nearing, -12, v.Field(m));
+            return much;
+        }
+        // What is dug from inside a cave comes out level with its floor, which goes on up to the wall.
+        var host = cavity is Tunnel { Throat: not null } ? neighbors.OfType<Cave>().FirstOrDefault() : null;
+        if (host is not null) whole.Move(p =>
+        {
+            float x = p.X + origin.X, z = p.Z + origin.Z, above = p.Y + origin.Y - cavity.FloorAt(x, z), clearance;
+            if (MathF.Abs(above) > 4 || (clearance = host.Clearance(x, z)) < -70) return p;
+            float there = Level(host, x, z), change = there + (host.Kind == CaveKind.Town ? 0.2f : -0.3f) - cavity.FloorAt(x, z);
+            return MathF.Abs(change) > 8 ? p : p with { Y = p.Y + change * Mood.Step(-70, -10, clearance) * (1 - MathF.Abs(above) / 4) };
+        });
         // The first of the floor goes under the ground it comes out of, except for its edge, which hides the cut from those inside.
         if (cavity is Tunnel { Entrance: not null } ramp) whole.Move(p =>
         {
@@ -1302,20 +1344,28 @@ static class CaveView
 
         // Tunnels share a mesh grid. Where a tunnel meets a cave's coarser grid, each keeps more of its wall inside the other
         // so that the two independently cut surfaces overlap even where a cave triangle strays from its field.
+        // The floor of a tunnel goes on a little under that of the cave, whose edge is uneven.
         float Apart(Vector3 m) => neighbors.Where(v => cavity is not Tunnel || v is not Tunnel)
-            .Select(v => (cavity is Tunnel != v is Tunnel ? 4 : 2) - v.Field(m)).DefaultIfEmpty(float.MaxValue).Min();
+            .Select(v => (cavity is Tunnel != v is Tunnel ? v == host && host is { Kind: not CaveKind.Town } && m.Y < Level(host, m.X, m.Z) + 1.5f ? 20 : 4 : 2) - v.Field(OffTheGround(v, m))).DefaultIfEmpty(float.MaxValue).Min();
+
+        // The ground of a cave counts as its edge too: without this the foot of the walls of what is dug from it would stand on it as a low rim.
+        Vector3 OffTheGround(ICavity other, Vector3 m) => ((cavity as Cave ?? other as Cave) is { Kind: CaveKind.Town } || (cavity as Tunnel ?? other as Tunnel) is { Throat: not null }) && (cavity is Tunnel || m.Y > Level(cavity, m.X, m.Z) + (cavity is Cave { Kind: CaveKind.Town } ? 0.3f : 3))
+            && Level(other, m.X, m.Z) + 8 is var over && m.Y < over ? m with { Y = over } : m;
 
         string name = $"{id}-{Interlocked.Increment(ref _made)}"; // two drawings can share files, but not what the game knows them by
         var meshes = new List<(string File, Vector3? Tint)>();
         // One base, one stone: that of the cave it comes out of, or that of the entrance.
         var holder = cavity is Cave ? cavity : group.FirstOrDefault(v => v is Cave) ?? group.FirstOrDefault(v => v.Entrance is not null) ?? cavity;
         var biome = BiomeAt(holder.Origin.X, holder.Origin.Z);
-        string bare = Material(biome), cliff = bare;
+        string bare = Material(biome), cliff = $"{bare}|coat|{Broken}|0.5";
         var mood = cavity is Cave self ? MoodOf(self) : null;
+        // In the large walls of a town one stone alone repeats itself too plainly: another breaks it up.
+        bool quarry = mood is null || cavity is Cave { Kind: CaveKind.Town } && mood.Covers is Mood.Cover.None or Mood.Cover.Lichen;
         if (mood is not null)
         {
             string coat = mood.Coat.Length > 0 ? mood.Coat : Material(biome, TerrainLayer.Base)[Prefix.Length..];
-            cliff = $"{bare}|coat|{coat}|{(1 + 2.2f * mood.Wet).ToString(CultureInfo.InvariantCulture)}";
+            if (quarry) coat = Broken;
+            cliff = $"{bare}|coat|{coat}|{(0.5f + 2 * mood.Wet).ToString(CultureInfo.InvariantCulture)}";
         }
         var glows = new List<Vector3>();
         var falls = new List<ModMesh>();
@@ -1323,7 +1373,19 @@ static class CaveView
         var colour = ToneAt(mouth.X, mouth.Y);
         var rockTint = CliffTint(biome, colour);
         var exterior = cavity is Cave ? Tones(colour ?? new(0.7f), biome) : default;
-        foreach (var piece in cavity is Cave { Colossal: not null } ? rock.Split(900) : [rock]) Save(piece, cliff, true);
+        // Under people's feet: slabs with gravel between them, where the place has no sand, ash or moss of its own over them.
+        bool paved = mood is null || cavity is Cave { Kind: CaveKind.Town } || mood.Covers is Mood.Cover.None or Mood.Cover.Lichen;
+        string slabs = $"{Slabs}|coat|{bare[Prefix.Length..]}|0.4";
+        foreach (var piece in cavity is Cave { Colossal: not null } ? rock.Split(900) : [rock])
+        {
+            var (flat, rest) = paved ? piece.Ground(SlabTile, origin) : (new(), piece);
+            // Moss and what hangs with it goes on over the roof; elsewhere that is another stone, cracked all over.
+            var (roof, walls) = mood is { Covers: Mood.Cover.Moss } ? (new(), rest) : rest.Overhead();
+            Save(walls, cliff, true);
+            if (!roof.Empty) meshes.Add((Store(roof, $"{Prefix}{Broken}|coat|{bare[Prefix.Length..]}|{(0.4f + (mood?.Wet ?? 0)).ToString(CultureInfo.InvariantCulture)}", paint: (p, n) =>
+                Paint(p + origin, n, true) with { W = Mood.Step(0.34f, 0.7f, -n.Y) * (1 - 0.6f * Mood.Step(0.55f, 0.72f, Mood.Noise((p + origin) / 44))) }), rockTint));
+            if (!flat.Empty) meshes.Add((Store(flat, slabs, paint: (p, n) => Paint(p + origin, n, true, true)), rockTint));
+        }
         if (cavity is Tunnel { Plan.Shape.IsStairs: true } stairs) Save(Levels.Treads(stairs), cliff, true);
         if (cavity is Cave cave)
         {
@@ -1343,7 +1405,7 @@ static class CaveView
         var place = Matrix4x4.CreateTranslation(origin);
         var parts = meshes.GroupBy(m => m.Tint)
             .Select((g, i) => ($"{name}-{i}", g.Key, g.Select(m => new ModMesh(m.File, place)).ToArray()));
-        string? screenFile = screen.Empty ? null : Store(screen, cliff);
+        string? screenFile = screen.Empty ? null : Store(screen, bare);
         return new([.. parts], [.. meshes.Select(m => m.File), .. falls.Select(f => f.Mesh), holeFile, insideFile, .. screenFile is null ? Array.Empty<string>() : [screenFile]], Volume(holeFile), Volume(insideFile),
             screenFile is null ? null : ($"{name}-screen", rockTint, new ModMesh(screenFile, place))) { Glows = [.. glows], Falls = [.. falls] };
 
@@ -1379,7 +1441,7 @@ static class CaveView
         }
 
         /// How much light gets to a point of the rock, and what grew or settled on it.
-        Vector4 Paint(Vector3 p, Vector3 n, bool rock)
+        Vector4 Paint(Vector3 p, Vector3 n, bool rock, bool underfoot = false)
         {
             float light = 1, far = float.MaxValue, natural = 0, open = 0;
             float darkness = cavity is Cave { Kind: CaveKind.Town } ? Darkness * 0.45f : Darkness;
@@ -1408,6 +1470,17 @@ static class CaveView
                 light = Math.Clamp(1 + darkness * (corner * crack * (1 - natural * 0.36f * (1 - day)) - 1), 0.12f, 1);
             }
             var tone = new Vector3(light);
+            if (underfoot)
+            {
+                // The rock comes through where it gets steep, and here and there.
+                float bed = Mood.Step(0.77f, 0.92f, n.Y) * (1 - Mood.Step(1.5f, 6, p.Y - Level(cavity, p.X, p.Z))) * (1 - 0.55f * Mood.Step(0.6f, 0.75f, Mood.Noise(p / 38)));
+                var own = rockTint is { } r ? Vector3.Min(Vector3.One / Vector3.Max(r, new(0.3f)), new Vector3(1.6f)) : Vector3.One;
+                return new(tone * Vector3.Lerp((mood?.Tone ?? Vector3.One) * Layers(p, n, mood?.Wet ?? 0.2f) * 0.9f, (host is { Kind: CaveKind.Town } ? 0.62f : 0.8f) * Vector3.Lerp(Vector3.One, own, 0.6f), bed), bed);
+            }
+            // The foot of the wall is in the same shade, and of the same stone, as the edge of the floor.
+            float foot = 1 - Mood.Step(2, 20, p.Y - Level(cavity, p.X, p.Z));
+            if (rock) tone *= Layers(p, n, mood?.Wet ?? 0.2f) * (1 - 0.35f * foot);
+            if (rock && quarry) return new(tone * (mood?.Tone ?? Vector3.One), 1 - 0.85f * (1 - foot) * Mood.Step(0.44f, 0.6f, 0.65f * Mood.Noise(p / 85) + 0.35f * Mood.Noise(p / 24)));
             if (mood is null) return new(tone, 1);
             float above = p.Y - cavity.FloorAt(p.X, p.Z);
             if (!rock) return new(tone * (0.6f + 0.4f * Mood.Step(-1, 9, above)), 1);
@@ -1429,6 +1502,45 @@ static class CaveView
                 MaskMeshes = [mask], Node = Matrix4x4.CreateTranslation(origin),
             };
     }
+
+    /// The ground of a colossal hall also under and behind its walls, where that of the cave is about its passages.
+    static float Level(ICavity cavity, float x, float z) => (cavity as Cave)?.Colossal is { } hall && hall.Outline(new(x, z)) > -110 ? hall.Ground(new(x, z)) : cavity.FloorAt(x, z);
+
+    /// How far the rock stands out from the smooth shape of the space, in units; "size" makes it coarser in a hall.
+    static float Carved(Vector3 p, Vector3 n, float size)
+    {
+        float roof = Mood.Step(0.3f, 0.8f, -n.Y), carved = 0;
+        if (roof < 1)
+        {
+            // Beds of rock, not quite level: each stands back towards its top, under the edge of the next one.
+            float bed = (p.Y + 34 * size * Mood.Noise(p / (120 * size))) / (25 * size), up = bed - MathF.Floor(bed);
+            float back = Mood.Step(0, 0.7f, up) - Mood.Step(0.72f, 1, up);
+            carved -= (1 - roof) * size * (5 * back * (0.35f + 0.65f * Mood.Noise(p / (42 * size))) + 4.5f * Mood.Noise(p / (21 * size)));
+        }
+        if (roof > 0)
+        {
+            float block = 1 - MathF.Abs(2 * Mood.Noise(p / (34 * size)) - 1);
+            carved += roof * size * (7 * block * block + 2.5f * Mood.Noise(p / (15 * size)));
+        }
+        return carved;
+    }
+
+    /// How high loose stones and hardened earth stand at a point of the ground, in units.
+    static float Rubble(Vector3 p) => 1.1f * Mood.Noise(p / 17) + 0.5f * Mood.Noise(p / 7.3f) - 0.25f;
+
+    /// The colours of the rock: beds of another shade, wide stains, and the dark trails of water coming down the walls.
+    static Vector3 Layers(Vector3 p, Vector3 n, float wet)
+    {
+        float wall = 1 - Mood.Step(0.4f, 0.8f, MathF.Abs(n.Y)), level = p.Y + 30 * Mood.Noise(p / 130);
+        float bed = 0.6f * Mood.Noise(new(0.5f, level / 19, 0.5f)) + 0.4f * Mood.Noise(new(7.5f, level / 7, 3.5f)), stain = Mood.Noise(p / 95);
+        float trail = wall * Mood.Step(0.56f, 0.76f, Mood.Noise(new(p.X / 9, p.Y / 110, p.Z / 9))) * (0.35f + 0.65f * wet);
+        var shade = Vector3.Lerp(new(0.84f, 0.92f, 1), new(1, 0.93f, 0.84f), Mood.Step(0.3f, 0.7f, stain));
+        return (1.18f - 0.34f * Mood.Step(0.4f, 0.8f, -n.Y)) * shade * (1 - 0.3f * wall * Mood.Step(0.4f, 0.68f, bed)) * (1 - 0.42f * trail);
+    }
+
+    const string Broken = "Fractured_Rock_DIF.dds|Fractured_Rock_NML.dds"; // the stone of roofs
+    const string Slabs = Prefix + "NewGround_DIF.dds|NewGround_NML.dds";
+    const float SlabTile = 72; // units one copy of the picture covers: its slabs come out about as long as a stride
 
     static BiomeTerrain? BiomeAt(float x, float z)
     {

@@ -277,7 +277,7 @@ public static class DigMode
             foreach (var strip in Icon(Shape.All[i], new(r.X, r.Y + 4 * s, r.Width, 42 * s)))
                 canvas.Renderer.Rect(strip, chosen ? new(0.45f, 0.75f, 1, 1) : colors.PaperLight with { W = shapeless ? 0.35f : 0.8f });
             canvas.DrawCenteredText(Words.Of(Shape.All[i].Name), new(r.X, r.Y + 47 * s, r.Width, 16 * s), 10.5f * s, chosen ? colors.PaperLight : colors.Main);
-            canvas.Renderer.DrawText((i + 1).ToString(), r.X + 6 * s, r.Y + 4 * s, 10.5f * s, colors.Main with { W = 0.8f });
+            canvas.DrawCenteredText((i + 1).ToString(), new(r.X + 2 * s, r.Y + 2 * s, 14 * s, 16 * s), 10.5f * s, colors.Main with { W = 0.8f });
         }
 
         if (Button("smaller", R(498, 40, 30, 20), "-", disabled: !CanShrink, tooltip: "Smaller [-] or [Shift + wheel]")) Resize(-ScaleStep);

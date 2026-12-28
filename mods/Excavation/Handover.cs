@@ -190,6 +190,7 @@ public sealed partial class DigWork
             return false;
         }
         if (_digs.Find(d => d.Id == order.Dig) is not { } dig) return Refuse("That dig is gone");
+        if (TownOf(dig.Planner) is not null) return Refuse("That room belongs to the people of the town");
         if (dig.Owner != faction && !order.Admin) return Refuse("You can only give away a base of your faction");
         if (world.Players.Of(order.To) is not { } to || !CanReceive(world, to) || to.Index == dig.Owner) return Refuse("There is no such faction to give it to");
         var all = BaseOf(world, dig);
@@ -285,6 +286,7 @@ public sealed partial class DigWork
         foreach (var cave in caves)
         {
             cave.Owner = to;
+            if (cave.Colony is { } own) (own.Founder, own.Turn) = (to, 0);
             cave.Known.TryAdd(to, "?");
         }
         var ids = digs.Select(d => d.Id).Concat(caves.Select(c => c.Id)).ToHashSet(StringComparer.Ordinal);

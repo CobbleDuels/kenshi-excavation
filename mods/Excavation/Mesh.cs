@@ -108,6 +108,51 @@ public sealed class Mesh
         return pieces.Values;
     }
 
+    /// Apart, the triangles people could stand on, with a texture laid flat over them; "origin" keeps it in line with that of the meshes beside.
+    internal (Mesh Flat, Mesh Steep) Ground(float tile, Vector3 origin)
+    {
+        var (ground, rest) = (new Mesh(), new Mesh());
+        Vector2 shift = new(origin.X % tile, origin.Z % tile);
+        for (int i = 0; i < _vertices.Count; i += 3)
+        {
+            bool flat = _vertices[i].Normal.Y > 0.76f && _vertices[i + 1].Normal.Y > 0.76f && _vertices[i + 2].Normal.Y > 0.76f;
+            for (int k = i; k < i + 3; k++)
+                if (flat) ground._vertices.Add(_vertices[k] with { Tangent = Vector3.UnitX, Uv = new((_vertices[k].P.X + shift.X) / tile, -(_vertices[k].P.Z + shift.Y) / tile) });
+                else rest._vertices.Add(_vertices[k]);
+        }
+        return (ground, rest);
+    }
+
+    /// Apart, the triangles that hang overhead. They keep the texture's place, so it goes on into the wall.
+    internal (Mesh Roof, Mesh Walls) Overhead()
+    {
+        var (roof, rest) = (new Mesh(), new Mesh());
+        for (int i = 0; i < _vertices.Count; i += 3)
+            (_vertices[i].Normal.Y < -0.3f && _vertices[i + 1].Normal.Y < -0.3f && _vertices[i + 2].Normal.Y < -0.3f ? roof : rest)._vertices.AddRange([_vertices[i], _vertices[i + 1], _vertices[i + 2]]);
+        return (roof, rest);
+    }
+
+    /// Carves the surface: "depth" says how far a point goes along its normal, and "weight" how much of that counts there.
+    /// The slopes come from the depth itself, so pieces made apart still match.
+    internal void Relief(Func<Vector3, Vector3, float> depth, Func<Vector3, float> weight)
+    {
+        const float step = 2;
+        var facing = new Dictionary<Vector3, Vector3>(_vertices.Count / 5);
+        foreach (var v in _vertices) facing[v.P] = facing.GetValueOrDefault(v.P) + v.Normal;
+        var moved = new Dictionary<Vector3, (Vector3 By, Vector3 Slope)>(facing.Count);
+        foreach (var (p, sum) in facing)
+        {
+            if (sum.LengthSquared() < 1e-6f || weight(p) is not (> 0.01f and var much)) continue;
+            var n = Vector3.Normalize(sum);
+            Vector3 slope = new(depth(p + new Vector3(step, 0, 0), n) - depth(p - new Vector3(step, 0, 0), n), depth(p + new Vector3(0, step, 0), n) - depth(p - new Vector3(0, step, 0), n),
+                depth(p + new Vector3(0, 0, step), n) - depth(p - new Vector3(0, 0, step), n));
+            moved[p] = (n * depth(p, n) * much, slope * much / (2 * step));
+        }
+        for (int i = 0; i < _vertices.Count; i++)
+            if (_vertices[i] is var v && moved.TryGetValue(v.P, out var to))
+                _vertices[i] = v with { P = v.P + to.By, Normal = Vector3.Normalize(v.Normal - (to.Slope - v.Normal * Vector3.Dot(to.Slope, v.Normal))) };
+    }
+
     public void Move(Func<Vector3, Vector3> to)
     {
         for (int i = 0; i < _vertices.Count; i++) _vertices[i] = _vertices[i] with { P = to(_vertices[i].P) };

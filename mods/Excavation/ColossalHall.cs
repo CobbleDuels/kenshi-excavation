@@ -12,7 +12,6 @@ sealed class ColossalHall
     internal const float Bank = 0.62f, Grade = 0.7f;
     /// How far past the plan of the hall its rock can be hollow, and how far above the vault.
     internal const float Bulge = 46, Lumps = 24;
-    internal const int Rooms = 9;
     const float Coarse = 32;
 
     internal sealed record Pillar(Vector2 At, float Radius);
@@ -91,12 +90,50 @@ sealed class ColossalHall
 
     #region Plan of the town
 
-    /// The chambers of the town as terraces of the hall, in the order the rest of the town expects, then two more for houses.
-    internal Segment[] Shelves()
+    /// The terraces of the hall: the square, the two shops and three camps in the order the rest of the town expects, then those of the other houses.
+    internal Segment[] Shelves() =>
+    [
+        Form(0, 196, 245, 42), Form(1, -681, -327, 60), Form(2, 142, -654, 24), Form(3, 327, 798, 42), Form(4, 1093, -562, 60), Form(5, -407, 479, 42),
+        Plot(Lodging.Long, 664, -550, 42), Plot(Lodging.Step, -273, 140, 42), Plot(Lodging.Storm, 918, 265, 42),
+        Plot(Lodging.Shacks, -876, 408, 42), Plot(Lodging.Shacks, 583, 479, 42), Plot(Lodging.Shacks, -624, 470, 42), Plot(Lodging.Shacks, 1239, 94, 42),
+    ];
+
+    Segment Form(int form, float along, float across, float level) =>
+        TownPlan.Form(form, At(along, across), Axis, _seed) with { FloorA = Base + level, FloorB = Base + level };
+
+    /// Which houses a terrace carries. It is kept in the terrace, in the heights a hall has no use for: never renumber them.
+    internal enum Lodging { Shacks, Storm, Step, Long }
+    const float PlotMark = 61, FirstLodging = 62;
+
+    /// Two shacks face each other over a lane; a large house has a terrace to itself, and the longest way from its street points to it.
+    Segment Plot(Lodging what, float along, float across, float level)
     {
-        (float Along, float Across, float Level)[] spots =
-            [(100, 40, 40), (700, 120, 84), (1060, -300, 64), (-420, 330, 24), (370, 690, 88), (-110, -620, 22), (-650, -40, 36), (-790, 340, 60), (610, -570, 100)];
-        return [.. spots.Select((s, i) => TownPlan.Form(i < 7 ? i : 1, At(s.Along, s.Across), Axis, _seed) with { FloorA = Base + s.Level, FloorB = Base + s.Level })];
+        var (width, from, to) = what switch
+        {
+            Lodging.Shacks => (110f, -242f, 242f), Lodging.Storm => (190f, -12f, 262f), Lodging.Step => (196f, 12f, -432f), _ => (290f, -12f, 312f),
+        };
+        return new(At(along, across + from), At(along, across + to), Base + level, Base + level, width, what == Lodging.Shacks ? width : width - 5,
+            FirstLodging + (int)what, PlotMark);
+    }
+
+    static readonly string[] Shacks = ["4092-TwoStorey.mod", "778-gamedata.base"], Storms = ["3384-TwoStorey.mod", "3793-TwoStorey.mod"];
+    const string Longhouse = "4028-TwoStorey.mod", Stephouse = "4063-TwoStorey.mod";
+    internal static IEnumerable<string> Records => [.. Shacks, .. Storms, Longhouse, Stephouse];
+
+    /// The houses of a terrace and the bank of its street each stands on. None for the terraces of older halls, which have one house of the usual kind.
+    internal (string Record, int Bank)[] HousesOn(Segment plot)
+    {
+        if (plot.HeightB != PlotMark) return [];
+        int bank = Vector2.Dot(plot.B - plot.A, _side) > 0 ? 1 : -1;
+        int draw = new Random(unchecked(_seed * 97 + (int)MathF.Round(Vector2.Distance(plot.A, Center)))).Next(4);
+        return (Lodging)(int)(plot.HeightA - FirstLodging) switch
+        {
+            Lodging.Shacks => [(Shacks[draw & 1], bank), (Shacks[draw >> 1], -bank)],
+            Lodging.Storm => [(Storms[draw & 1], bank)],
+            Lodging.Step => [(Stephouse, bank)],
+            Lodging.Long => [(Longhouse, bank)],
+            _ => [],
+        };
     }
 
     /// From the ledge down along the wall to the floor of the hall, always at the same grade.
@@ -128,25 +165,16 @@ sealed class ColossalHall
     }
 
     /// Lanes over the floor of the hall, only where people pass: nothing is built on them and torches stand beside them.
+    /// They leave each terrace by an end of its street, so none runs into a house.
     internal List<Segment> Streets(Segment[] shelves, Vector2 foot)
     {
         var streets = new List<Segment>();
-        Lane(foot, 0); Lane(foot, 5);
-        foreach (var (a, b) in new[] { (0, 1), (1, 2), (0, 3), (0, 4), (0, 6), (3, 7), (0, 8) }) Between(a, b);
+        Pieces(foot, End(2, 1));
+        foreach (var (a, endA, b, endB) in new[] { (5, -1, 11, 1), (4, -1, 6, 1), (9, 1, 11, -1), (0, -1, 7, 1), (2, 1, 6, -1), (8, 1, 12, -1), (8, -1, 10, 1),
+            (0, 1, 10, -1), (3, 1, 10, -1), (5, -1, 7, -1), (1, 1, 7, -1), (4, 1, 12, -1) }) Pieces(End(a, endA), End(b, endB));
         return streets;
 
-        void Lane(Vector2 from, int to) => Pieces(from, Rim(shelves[to], from));
-        void Between(int a, int b)
-        {
-            Vector2 p = TownPlan.Street(shelves[a]), q = TownPlan.Street(shelves[b]);
-            Pieces(Rim(shelves[a], q), Rim(shelves[b], p));
-        }
-        static Vector2 Rim(Segment shelf, Vector2 toward)
-        {
-            var center = TownPlan.Street(shelf);
-            var d = toward - center;
-            return center + d * MathF.Min(1, (shelf.WidthA - 20) / d.Length());
-        }
+        Vector2 End(int shelf, int end) => TownPlan.Street(shelves[shelf]) + Axis * (end * (shelves[shelf].WidthA - 20));
         void Pieces(Vector2 a, Vector2 b)
         {
             int n = Math.Max(1, (int)MathF.Round(Vector2.Distance(a, b) / 120));
@@ -156,7 +184,10 @@ sealed class ColossalHall
     }
 
     /// Where the houses beyond the usual four stand.
-    internal IEnumerable<Segment> Plots => _shelves.Skip(7);
+    internal IEnumerable<Segment> Plots => _shelves.Any(s => s.HeightB == PlotMark) ? _shelves.Where(s => s.HeightB == PlotMark) : _shelves.Skip(7);
+
+    /// Halls made since 1.16.0 hold a city; the older ones have six houses.
+    internal bool IsCity => _shelves.Any(s => s.HeightB == PlotMark);
 
     /// Natural pillars from floor to vault: the first ones as thick and as near the square as the streets let them.
     Pillar[] Stand()

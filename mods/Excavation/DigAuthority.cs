@@ -77,6 +77,8 @@ public sealed partial class DigWork
         if (target is null) return Refuse("Point at a wall to join it");
         if (Vector2.Distance(new(from.Value.X, from.Value.Z), target.Plan.Origin) > Planner.MaxReach)
             return Refuse("Too far from the selected person");
+        if (neighbor is not null && TownOf(neighbor.Planner) is not null || _digs.Any(d => TownOf(d.Planner) is not null && (Meets(target.Plan, d.Plan) || target.Way is { } near && Meets(near.Plan, d.Plan))))
+            return Refuse(IntoTown);
         if (_digs.Any(d => !Share(world, owner, d.Owner) && !Hidden(d.Owner) && (Meets(target.Plan, d.Plan) || target.Way is { } way && Meets(way.Plan, d.Plan)))) return Refuse(Foreign);
         if (target.Dig is not { } fresh) return Refuse(target.Reason ?? "Nothing left to dig here");
         if (Ore.InTheWay(target)) return Refuse(Ore.MineFirst);
@@ -93,7 +95,7 @@ public sealed partial class DigWork
         foreach (var cave in Caves)
         {
             if (!Meets(fresh.Plan, cave) && !(target.Way is { } passage && Meets(passage.Plan, cave))) continue;
-            if (cave.IsTown) return Refuse("This excavation would cut into an underground town");
+            if (cave.IsTown) return Refuse(IntoTown);
             cave.Claim(world);
             if (target.Way is not null && !Hidden(cave.Owner)) return Refuse(CaveInTheWay);
             if (cave.Owner >= 0 && !Share(world, owner, cave.Owner) && !Hidden(cave.Owner))
@@ -113,6 +115,8 @@ public sealed partial class DigWork
         }
         return true;
     }
+
+    const string IntoTown = "This excavation would cut into an underground town";
 
     static Vector3? Builder(World world, PlayerSeat seat, PlanDig command)
     {

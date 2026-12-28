@@ -92,7 +92,7 @@ static class CaveLife
             if (beaten) return;
         }
         if (c.ClearedAt < 0) c.ClearedAt = world.GameHours;
-        if (days <= 0) return;
+        if (days <= 0 || c.Colony is not null) return; // who comes for a town: Defence.cs
         var r = new Random(unchecked(c.Seed * 31 + c.Waves * 7919));
         string[] wanting = rich ? [.. Residents.Coveting(world, data, c, c.Owner).Keys.Order(StringComparer.Ordinal)] : [];
         bool coveted = wanting.Length > 0; // those who know of the ore don't let the cave be: they come in half the time
@@ -314,7 +314,9 @@ sealed class CaveMap : IUiExtension
             if (c.Kind == CaveKind.Town && known == (c.Town?.Identity?.Name ?? CaveLife.TownName))
             {
                 string name = TownPlaces.NameOf(c.Seed);
-                yield return new(c.Mouth, "SmallPlace", Green, name, name == known ? known : Words.Of($"{name}\n{known}"), 0, 0.8f);
+                int rooms = layout.Digs.Count(d => d.Finished && DigWork.TownOf(d.Planner) == c.Id);
+                string about = name == known ? known : Words.Of($"{name}\n{known}");
+                yield return new(c.Mouth, "SmallPlace", Green, name, rooms == 0 ? about : $"{about}\n{Words.Of("Rooms dug")}\t{rooms}", 0, 0.8f);
                 continue;
             }
             var (group, color, row) = survey.Owner == faction ? ("Outpost", Green, survey.Gated ? "Your base" : "Yours") : known switch
