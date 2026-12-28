@@ -34,7 +34,7 @@
 - **Let the mountain hold your walls.** A building on a slope too steep for it is set into the rock, and gates across a cave mouth get the rock closed around them. Servers can turn off the slopes.
 - **Fight for ore.** Some caves end in a rich vein of iron or copper, and digging can uncover one in your own walls. Whoever sees it and gets away brings their faction back for it.
 - **Find underground towns.** Whole houses, shops, residents and guards at the end of a winding cave. One or two in each world are cities of 15 buildings and about 60 people in a single huge hall. Their people dig too: they open new rooms in the rock, move in, and newcomers replace the dead. Send your diggers to help, or bring the town's leader what they ask for: it grows faster, likes you for it and lets you choose what the next room is, a home, a workshop, a shop or a guard room. They are hidden across the map from the start: hear rumours, pay a former resident to guide you, or stumble on one. A guide talks on the way, so listen: some lie and lead you into a trap, and some scoundrels keep their word.
-- **Found a town of your own.** Clear a cave, put up a bed and press `K`. People come to ask for a place; you choose their work, plan the rooms they dig and see them work at the machines you build. Tools and weapons are real: a smith forges them, a caravan sells them or you hand them over. They need beds, food and pickaxes, starve without food, find things out, have children who take after them, and defend the town when raiders come. Some raiders want to be paid instead: pay, haggle or refuse. The bigger the town gets, the more come for it.
+- **Found a town of your own.** Clear a cave, put up a bed and press `U`. People come to ask for a place; you choose their work, plan the rooms they dig and see them work at the machines you build. Tools and weapons are real: a smith forges them, a caravan sells them or you hand them over. They need beds, food and pickaxes, starve without food, find things out, have children who take after them, and defend the town when raiders come. Some raiders want to be paid instead: pay, haggle or refuse. The bigger the town gets, the more come for it.
 - **Mix the peoples.** Skeletons never eat or rest, are mended with iron and can be built in a workshop of their own, limb by limb on a repair bed. A hive with a prince draws more hivers, and shek train your guards.
 - **Deal with the towns of others.** They farm, trade, research and go hungry on their own. Earn their trust and protect one, or take it by force.
 - **Meet people down there.** Prisoners, a lost explorer and caravans hiding from storms.
@@ -57,7 +57,7 @@ The in-game guide "How to dig a base" explains the rest.
 | Key | Action |
 |---|---|
 | `G` | Digging mode on / off |
-| `K` | Window of an underground town |
+| `U` | Window of an underground town |
 | `1` to `5` | Shape |
 | `Tab` | Into rock, down, ramp (and Reinforce on PvP servers) |
 | `Shift` + wheel | Size |

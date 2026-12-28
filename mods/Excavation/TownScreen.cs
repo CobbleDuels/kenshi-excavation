@@ -44,7 +44,7 @@ sealed class TownScreen(ModContext c) : IUiExtension
             else if (Mine(context.Snapshot) is { By: var by } there && by != CharacterId.None) OpenOwn(there.Cave);
             else if (Nearest(context.Snapshot) is { } council) Open(council.Npc);
             else OpenOwn(Mine(context.Snapshot)?.Cave ?? "");
-        }, Key.K);
+        }, Key.U);
         Send = c.Enqueue;
         c.AddUi(new TownScreen(c));
     }
