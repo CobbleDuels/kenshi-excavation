@@ -111,6 +111,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain, job), anchor);
         c.AddSystem("chests", _ => new Chests(c.Id), anchor);
         c.AddSystem("guests", _ => new CaveGuests(c.Id), anchor);
+        c.AddSystem("taken", _ => new TakenCaves(), anchor);
         c.AddSystem("dig-activity", _ => new DigActivitySource(), anchor);
         c.AddSystem("bare-hands", _ => new BareHandsSource(), anchor);
         c.RegisterSnapshotExtra("bare-hands", BareHandsSource.Codec);

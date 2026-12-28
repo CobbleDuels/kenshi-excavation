@@ -133,8 +133,11 @@ static partial class TownLife
             if (!cave.Holds(p.At) && FlatDistance(p.At, cave.Mouth) >= 450) continue;
             if (!cave.IsTown) cave.Known[p.Faction] = "";
             else if (cave.Known.TryAdd(p.Faction, name))
+            {
+                if (cave.Known.Count == 1) WastelandNews.TownFound(world, data, cave);
                 notice(p.Faction, TownPlaces.IsPlaced(cave.Seed) ? $"Found {name}, an underground town. It is marked on the map{(TownCharacter.Hint(cave.Seed) is { Length: > 0 } hint ? "." + hint : "")}"
                     : "Found an underground town. It is marked on the map");
+            }
         }
         if (cave.Populated && viewers.Skip(first).Any(p => cave.Holds(p.At) || FlatDistance(p.At, cave.Mouth) < 450))
             world.SystemOf<Chests>()?.Fill(world, cave, data);

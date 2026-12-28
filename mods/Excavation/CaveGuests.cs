@@ -35,10 +35,13 @@ sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IKept, IStateHa
         if (c.IsTown) return;
         bool turn = world.Tick % Every == (uint)c.Seed % Every;
         if (!turn && _guests.GetValueOrDefault(c.Id, Guest.Spent) != Guest.Pending) return;
-        bool empty = c.Accessible && c.Groups.Count == 0 && c.Owner < 0;
+        bool empty = c.Accessible && c.Groups.Count == 0 && c.Owner < 0 && world.SystemOf<TakenCaves>()?.IsTaken(world, c) != true;
         bool guest = UpdateGuest(world, c, population, empty);
         if (turn) UpdateStorm(world, c, population, empty && !guest);
     }
+
+    /// Somebody hurt or sheltering is in there, or on the way in.
+    internal bool IsIn(World world, Cave c) => world.Platoons.FindByTag(mod, GuestTag(c)) is not null || world.Platoons.FindByTag(mod, StormTag(c)) is not null;
 
     bool UpdateGuest(World world, Cave c, PopulationSystem population, bool empty)
     {

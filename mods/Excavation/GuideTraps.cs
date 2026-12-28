@@ -34,6 +34,7 @@ sealed partial class TownGuides
         var dice = Dice(faction, count * 101 + 11);
         if (dice.NextDouble() * 100 >= settings.Liars) return null;
         var near = work.Caves.Where(c => c.Kind != CaveKind.Town && c.Accessible && c.Populated && c.Owner < 0 && !c.Known.ContainsKey(faction)
+                && world.SystemOf<TakenCaves>()?.IsTaken(world, c) != true
                 && Vector2.Distance(c.Mouth, from) is > ClosestTrap and < FarthestTrap && !_turns.Values.Any(t => t.Guide?.Trap == c.Seed))
             .Select(c => (c.Seed, c.Mouth, Trick: TrickOf(world, data, c, faction, dice.Next(2) == 0))).Where(c => c.Trick != Trick.None)
             .OrderBy(c => Vector2.DistanceSquared(c.Mouth, from)).ThenBy(c => c.Seed).Take(4).ToArray();

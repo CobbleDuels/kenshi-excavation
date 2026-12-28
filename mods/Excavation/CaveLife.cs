@@ -57,7 +57,7 @@ static class CaveLife
                     notify(clan, $"{data.Db.Find(data.FactionId(faction) ?? "")?.Name} got away and will tell the others about the {ore.NameIn(c.Id)}");
         });
 
-        SettleFight(world, c, data, mod, Witnesses);
+        if (SettleFight(world, c, data, mod, Witnesses) && rich) WastelandNews.OreWon(world, data, c, ore!.NameIn(c.Id));
         bool beaten = true;
         foreach (var g in c.Groups)
             if (!IsBeaten(world, c, g, mod, inside))
@@ -103,6 +103,11 @@ static class CaveLife
             if (beaten) return;
         }
         if (c.ClearedAt < 0) c.ClearedAt = world.GameHours;
+        if (world.SystemOf<TakenCaves>()?.IsTaken(world, c) == true)
+        {
+            c.ClearedAt = world.GameHours; // people of another mod are in there: who would move in waits, and counts from when they leave
+            return;
+        }
         if (days <= 0 || c.Colony is not null) return; // who comes for a town: Defence.cs
         var r = new Random(unchecked(c.Seed * 31 + c.Waves * 7919));
         string[] wanting = rich ? [.. Residents.Coveting(world, data, c, c.Owner).Keys.Order(StringComparer.Ordinal)] : [];
@@ -202,12 +207,12 @@ static class CaveLife
     }
 
     /// Two owners: the faction with nobody standing while the other still has someone loses.
-    static void SettleFight(World world, Cave c, PopulationData data, string mod, Action<string> notify)
+    static bool SettleFight(World world, Cave c, PopulationData data, string mod, Action<string> notify)
     {
         var sides = c.Groups.Select(g => (Group: g, Platoon: Platoon(world, g, mod))).Where(x => x.Platoon is not null).GroupBy(x => x.Platoon!.Faction).ToList();
-        if (sides.Count < 2 || !c.Groups.TrueForAll(g => Platoon(world, g, mod) is null or { State: PlatoonState.Loaded })) return;
+        if (sides.Count < 2 || !c.Groups.TrueForAll(g => Platoon(world, g, mod) is null or { State: PlatoonState.Loaded })) return false;
         var fallen = sides.Where(l => l.All(x => IsStanding(world, x.Platoon!) == 0)).ToList();
-        if (fallen.Count == 0 || fallen.Count == sides.Count) return;
+        if (fallen.Count == 0 || fallen.Count == sides.Count) return false;
         var owner = sides.First(l => !fallen.Contains(l)).First().Platoon!;
         foreach (var side in fallen)
         {
@@ -218,6 +223,7 @@ static class CaveLife
                 c.Groups.Remove(g);
             }
         }
+        return true;
     }
 
     public static int IsStanding(World world, Platoon p) => world.Squads.Find(p.SquadId)?.Members.Count(id =>
@@ -252,6 +258,12 @@ static class CaveLife
         }
         notify(faction, c.Owner == faction ? $"Your cave is safe again: {who} beaten" : $"Cave cleared: {who} beaten");
 
+        if (c.Owner != faction)
+        {
+            if (world.SystemOf<Ore>() is { } ore && ore.HasOre(c.Id)) WastelandNews.OreWon(world, data, c, ore.NameIn(c.Id));
+            else WastelandNews.CaveCleared(world, data, c);
+        }
+
         // One cave less to rob caravans: the closest town hears about it.
         if (NearestTown(world, data, c.Mouth) is not { } town) return;
         int holder = data.FactionOfSite(town.Index);
@@ -265,7 +277,7 @@ static class CaveLife
     }
 
     /// The closest inhabited town.
-    static TownSite? NearestTown(World world, PopulationData data, Vector2 from)
+    internal static TownSite? NearestTown(World world, PopulationData data, Vector2 from)
     {
         (TownSite? Site, float Far) best = (null, TownRange);
         foreach (var s in data.Sites)
