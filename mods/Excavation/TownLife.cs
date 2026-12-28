@@ -809,7 +809,8 @@ static partial class TownLife
         (int Faction, string Model)[] RegionalCrews(TownCrew[] choices, bool hostile) => [.. choices
             .Select(c => (Faction: data.FactionIndex(c.Faction), Model: c.Template))
             .Where(c => c.Faction >= 0 && c.Faction != owner && !data.IsPlayerFaction(world, c.Faction)
-                && (!raid || !data.Relations.IsTacticalAlly(c.Faction, owner)) && (!hostile || Hostile(data, c.Faction, owner)))];
+                && (!raid || !data.Relations.IsTacticalAlly(c.Faction, owner)) && (!hostile || Hostile(data, c.Faction, owner))
+                && !Residents.LedByUnique(data, c.Model))]; // a town made before that was looked at may have one on its list
     }
 
     static bool Hostile(PopulationData data, int a, int b) => a >= 0 && b >= 0

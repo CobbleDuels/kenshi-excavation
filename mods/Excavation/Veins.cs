@@ -141,7 +141,7 @@ sealed partial class Ore
             if (!work.Digs.Any(d => d.Owner == owner && d.IsOpenAt(at) && MathF.Abs(d.FloorAt(at) - n.Position.Y) < 15)) continue;
             var id = world.Characters.IdOf(s);
             if (world.Platoons.All.FirstOrDefault(p => p.SquadId >= 0 && world.Squads.Find(p.SquadId)?.Members.Contains(id) == true) is not { Campaign: null, HoldOwner: null } platoon
-                || platoon.ModTags.ContainsKey(_mod) || Residents.Name(data, platoon.TemplateId, platoon.Faction).Animal) continue;
+                || platoon.ModTags.ContainsKey(_mod) || Residents.LedByUnique(data, platoon.TemplateId) || Residents.Name(data, platoon.TemplateId, platoon.Faction).Animal) continue;
             string tag = $"{Fled}{rock.Cave}/{platoon.Id}";
             platoon.ModTags[_mod] = tag;
             _fleeing[tag] = new(rock.Cave, "", 0);
@@ -165,7 +165,8 @@ sealed partial class Ore
             return;
         }
         if (!home || rock.Left <= 0 || work.Retake <= 0 || now < raid.Next) return;
-        var ready = Coveting(vein).Where(f => f.Value.From <= now && data.FactionIndex(f.Key) is >= 0 and var i && data.Relations.IsHostile(i, room.Owner)).ToArray();
+        var ready = Coveting(vein).Where(f => f.Value.From <= now && data.FactionIndex(f.Key) is >= 0 and var i && data.Relations.IsHostile(i, room.Owner)
+            && !Residents.LedByUnique(data, f.Value.Squad)).ToArray();
         if (ready.Length == 0) return;
         var r = new Random(unchecked((int)Rng.StableHash(vein) * 31 + raid.Count * 7919));
         var (faction, told) = ready[r.Next(ready.Length)];

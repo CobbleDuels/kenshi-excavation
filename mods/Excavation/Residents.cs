@@ -118,8 +118,12 @@ static class Residents
     {
         if (world.SystemOf<Ore>()?.Coveting(cave.Id) is not { Count: > 0 } all) return [];
         var residents = cave.Groups.Select(g => world.Platoons.Find(g.Platoon)?.Faction ?? -1).ToArray();
-        return all.Where(f => f.Value.From <= world.GameHours && data.FactionIndex(f.Key) is >= 0 and var i && !residents.Contains(i) && (owner < 0 || !data.Relations.IsTacticalAlly(i, owner))).ToDictionary(f => f.Key, f => f.Value.Squad);
+        return all.Where(f => f.Value.From <= world.GameHours && data.FactionIndex(f.Key) is >= 0 and var i && !residents.Contains(i) && (owner < 0 || !data.Relations.IsTacticalAlly(i, owner)) && !LedByUnique(data, f.Value.Squad)).ToDictionary(f => f.Key, f => f.Value.Squad);
     }
+
+    /// A squad with a leader there is only one of, like the named outlaws of other mods: in a cave, he would be missing from his own band.
+    internal static bool LedByUnique(PopulationData data, string squad) => data.Db.Find(squad) is { } record
+        && record.GetReferences("leader").Any(l => Meitou.Simulation.Factions.UniqueCharacters.IsUnique(data.Db.Find(l.TargetStringId)));
 
     /// The place where a faction heard of the ore.
     public static Vector2? CameFrom(World world, PopulationData data, Cave cave, string faction) =>
@@ -612,6 +616,7 @@ static class Residents
             string faction = crew.GetReferences("faction").Select(f => f.TargetStringId).LastOrDefault() ?? owner ?? Savages;
             int index = data.FactionIndex(faction);
             if (index < 0 || faction == FactionData.PlayerId || world is not null && data.IsPlayerFaction(world, index)) return;
+            if (LedByUnique(data, model)) return;
             var template = SquadTemplate.From(crew);
             var role = RoleOf(data, faction);
             if (template.IsTrader || template.Vendors.Count > 0 || role == FundamentalType.Trader || PassingSquads.Contains(model)
