@@ -39,7 +39,13 @@ static class TownGround
         return false;
     }
 
-    static bool AllowMove(World world, MoveBuilding move, int faction) => Free(world, move.Position, faction);
+    /// By what they are, not by their names: Meitou 0.56 passes the parts of the move where it passed the move itself, and says whether an admin does it.
+    static bool AllowMove(object[] __args)
+    {
+        if (__args.OfType<World>().FirstOrDefault() is not { } world || __args[^1] is true) return true;
+        Vector3? to = __args.OfType<MoveBuilding>().FirstOrDefault()?.Position ?? __args.OfType<Vector3>().Cast<Vector3?>().FirstOrDefault();
+        return to is not { } at || Free(world, at, __args.OfType<int>().LastOrDefault());
+    }
 
     static bool Free(World world, Vector3 at, int faction)
     {

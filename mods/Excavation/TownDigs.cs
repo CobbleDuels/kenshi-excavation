@@ -269,8 +269,8 @@ public sealed partial class DigWork
         {
             if (construction.Data(record) is not { } plan) continue;
             var at = Middle(room, along, across);
-            cave.Furniture.Add(construction.NewSite(world, new(record, new(at.X, room.Floor, at.Y), Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin)),
-                plan, true, faction, assignTown: false, townBuilt: true).Id);
+            cave.Furniture.Add(Sites.Add(construction, world, new(record, new(at.X, room.Floor, at.Y), Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin)),
+                plan, faction).Id);
         }
     }
 

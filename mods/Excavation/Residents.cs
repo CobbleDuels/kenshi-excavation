@@ -279,7 +279,7 @@ static class Residents
 
             void BuildSite(BuildingBuildData plan, PlannedBuilding place)
             {
-                var site = digs.NewSite(world, place, plan, true, owner, assignTown: false, townBuilt: true);
+                var site = Sites.Add(digs, world, place, plan, owner);
                 cave.Furniture.Add(site.Id);
             }
         }
@@ -472,8 +472,7 @@ static class Residents
         {
             if (cave.Clearance(spot.X, spot.Y) < clearance || digs.Data(piece) is not { } plan) return;
             var place = new Vector3(spot.X, cave.FloorAt(spot.X, spot.Y), spot.Y);
-            var site = digs.NewSite(world, new PlannedBuilding(piece, place, Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin)), plan, true, data.FactionIndex(faction),
-                assignTown: false, townBuilt: true);
+            var site = Sites.Add(digs, world, new PlannedBuilding(piece, place, Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin)), plan, data.FactionIndex(faction));
             cave.Furniture.Add(site.Id);
         }
     }
@@ -558,7 +557,7 @@ static class Residents
             if (cave.Clearance(point.X, point.Y) < 18 || existing.Any(p => Vector3.DistanceSquared(p, at) < 30 * 30)) continue;
             var facing = town.Lots[i].Facing;
             var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(facing.X, facing.Y));
-            var site = construction.NewSite(world, new(Counter, at, rotation), data, true, owner, assignTown: false, townBuilt: true);
+            var site = Sites.Add(construction, world, new(Counter, at, rotation), data, owner);
             cave.Furniture.Add(site.Id);
         }
     }

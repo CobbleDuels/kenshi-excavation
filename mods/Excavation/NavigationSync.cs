@@ -19,7 +19,10 @@ static class NavigationSync
     internal static NavWorld? Paths => _nav is null ? null : Hooks.Run("the game's paths", null, static () => _nav?.Walkability.World);
 
     internal static bool BuildingReady(string id, Vector3 at) => _nav is { } nav && nav.Runtime.Contains(id)
-        && nav.BuildStep(WorldLayout.ZoneOf(at.X, at.Z)) == NavBuildStep.None;
+        && Idle(nav, WorldLayout.ZoneOf(at.X, at.Z));
+
+    /// Whether the game has no work left on the paths of that zone. When it does not tell, whether there are any: who asks looks for a floor before using it.
+    static bool Idle(NavSystem nav, ZoneCoordinate zone) => Hooks.Either("NavSystem.BuildStep", () => nav.BuildStep(zone) == NavBuildStep.None, () => nav.Walkability.World.Contains(zone));
 
     internal static void Install(ModContext context)
     {
@@ -82,7 +85,7 @@ static class NavigationSync
             foreach (var (zone, samples) in _samples.ToArray())
             {
                 // Let the engine finish its ordinary terrain rebuild first.
-                if (nav.BuildStep(zone) != NavBuildStep.None) continue;
+                if (!Idle(nav, zone)) continue;
                 _samples.Remove(zone);
                 if (!nav.Walkability.World.Contains(zone)) continue;
                 if (!samples.Any(sample => Stale(nav, current, sample))) continue;

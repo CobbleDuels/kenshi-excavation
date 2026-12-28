@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Meitou.Data.Gameplay;
 using Meitou.Data.Gameplay.Ai;
@@ -454,8 +456,7 @@ static partial class TownLife
                     || !CounterFits(world, house, floor, point, side, lot.Facing)) continue;
 
                 var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(lot.Facing.X, lot.Facing.Y));
-                var made = construction.NewSite(world, new(Residents.Counter, floor, rotation, Parent: house.Id), plan,
-                    true, faction, assignTown: false, townBuilt: true);
+                var made = Sites.Add(construction, world, new(Residents.Counter, floor, rotation, Parent: house.Id), plan, faction);
                 cave.Furniture.Add(made.Id);
                 return made;
             }
@@ -547,6 +548,12 @@ static partial class TownLife
         return (_, squad, home) => set(squad, home);
     }
 
+    static readonly ConditionalWeakTable<PopulationData, ConcurrentDictionary<string, bool>> Keepers = [];
+
+    /// Whether squads of that template have something to sell.
+    static bool KeepsShop(World world, string template) => world.SystemOf<PopulationSystem>()?.Data is { } data
+        && Keepers.GetValue(data, _ => []).GetOrAdd(template, id => data.Db.Find(id) is { } record && SquadFactory.IsTemplate(record) && SquadTemplate.From(record).HasShop);
+
     static void SetHome(World world, Squad squad, TownBuilding? home) => HomeSetter?.Invoke(world, squad, home);
 
     static void KeepPost(World world, DigWork digs, Cave cave, TownPlan town, Group group, Platoon platoon, Post post)
@@ -557,7 +564,7 @@ static partial class TownLife
         {
             shopGoal = ShopFloor(world, house, post.At);
             // The game stocks a keeper with a home only from that home's stock containers, and ours has none: the shop has to be made first.
-            bool stocked = squad.Shop is not null || world.SystemOf<TradeSystem>()?.TemplateOf(squad.TemplateId) is null;
+            bool stocked = squad.Shop is not null || !KeepsShop(world, squad.TemplateId);
             if (!stocked && squad.HomeBuilding is not null) SetHome(world, squad, null);
             // The cave saves the lot's construction ID, even when the population loader cannot resolve a mod-built home in the origin town.
             if (stocked && squad.HomeBuilding?.Key != house.Id)

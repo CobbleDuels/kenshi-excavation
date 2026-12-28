@@ -1,5 +1,4 @@
 using Meitou.Simulation;
-using Meitou.Simulation.Bodies;
 using Meitou.Simulation.Items;
 using Meitou.Simulation.Population;
 
@@ -9,7 +8,6 @@ namespace Excavation;
 sealed class Wardrobe : ITickSystem
 {
     const string Shirt = "1168-gamedata.base", Trousers = "551-gamedata.base"; // Cloth Shirt, Halfpants (ragged)
-    CharacterAssembly? _assembly;
 
     readonly List<CharacterId> _small = [];
     bool _begun;
@@ -43,7 +41,7 @@ sealed class Wardrobe : ITickSystem
         if (!legs && !chest) return;
         if (legs) Wear(Trousers);
         if (chest) Wear(Shirt);
-        (_assembly ??= new(data)).RefreshEquipment(cold);
+        Armory.Hands(data, cold);
 
         void Wear(string record)
         {

@@ -79,6 +79,20 @@ static class Hooks
         }
     }
 
+    static readonly ConcurrentDictionary<string, bool> s_own = new();
+
+    /// Asks the game, and once the game no longer has that, does it the mod's own way. Nothing is lost then, so only the log says it.
+    public static T Either<T>(string name, Func<T> game, Func<T> own)
+    {
+        if (s_own.IsEmpty || !s_own.ContainsKey(name))
+            try { return game(); }
+            catch (Exception e) when (IsGone(e))
+            {
+                if (s_own.TryAdd(name, true)) Console.Error.WriteLine($"mod       excavation: {name} done by the mod itself: {Reason(e)}");
+            }
+        return own();
+    }
+
     static void Stop(string name, Exception e)
     {
         if (!s_stopped.TryAdd(name, true)) return;

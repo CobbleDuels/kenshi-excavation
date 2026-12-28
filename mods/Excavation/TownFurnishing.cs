@@ -18,7 +18,7 @@ static class TownFurnishing
         foreach (var piece in Pieces(cave, town))
         {
             if (construction.Data(piece.Record) is not { } data) continue;
-            var site = construction.NewSite(world, piece, data, true, owner, assignTown: false, townBuilt: true);
+            var site = Sites.Add(construction, world, piece, data, owner);
             cave.Furniture.Add(site.Id);
         }
     }
