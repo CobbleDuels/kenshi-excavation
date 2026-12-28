@@ -373,7 +373,13 @@ static class Residents
             if (large && !beast)
                 for (int i = 0; i < rooms.Length; i++)
                     if (i != largest) MoveIn(crew, i, r.Next(2, 5), style, i % 2 == 0);
-            if (incoming.FromOutside is not null || cave.Groups.Count == before) return; // with the player around, nothing appears out of nowhere
+            if (cave.Groups.Count == before) return;
+            if (incoming.FromOutside is not null) // with the player around, nothing appears out of nowhere
+            {
+                if (!beast && incoming.Owner < 0) cave.Bringing = cave.Waves + 1;
+                return;
+            }
+            cave.Bringing = null;
             if (!beast && !cave.Furnished)
             {
                 SetUpCamp(crew.Faction, largest, r.Next(2, 4), false);

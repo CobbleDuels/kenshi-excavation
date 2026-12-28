@@ -59,6 +59,10 @@ static class Spoils
         return cave.Waves > 0 ? worth / 2 : worth;
     }
 
+    /// Worth less than this, what is in there is only what somebody did not want. A barrel has one kind of thing: it is empty or not.
+    internal static int Leftovers(Cave cave, BuildSite site, MachineData store, IEnumerable<BuildSite> furniture) =>
+        store.StorageLimit.Count > 0 ? 0 : (IsChest(site) ? Worth(cave, site, furniture) : Supplies) / 4;
+
     /// Always the same for the same one and the same residents.
     internal static void Fill(World world, Cave cave, BuildSite site, MachineData store, Inventory inside, IEnumerable<BuildSite> furniture, int owner, PopulationData data)
     {

@@ -8,6 +8,7 @@ using Meitou.Simulation.Items;
 using Meitou.Simulation.Locks;
 using Meitou.Simulation.Population;
 using Meitou.Simulation.Production;
+using Meitou.Simulation.Trading;
 
 namespace Excavation;
 
@@ -44,9 +45,20 @@ sealed class Chests(string mod) : ITickSystem, IModSaveData, IKept, IWorldReady,
         }
     }
 
-    /// New people moved in while nobody was near: what was emptied has something again. What somebody left in there stays.
-    internal void Restock(World world, Cave cave) =>
-        _filled.RemoveWhere(id => cave.Furniture.Contains(id) && world.Machines.Find(id)?.Storage is not { Items.Count: > 0 });
+    /// New people moved in and nobody is near: what was emptied, or nearly, has something again. What was left in there stays.
+    internal void Restock(World world, Cave cave)
+    {
+        var market = world.SystemOf<TradeSystem>()?.Market(world);
+        var furniture = Residents.FurnitureIn(world, cave);
+        foreach (var site in furniture)
+        {
+            if (!_filled.Contains(site.Id)) continue;
+            var inside = world.Machines.Find(site.Id)?.Storage;
+            if (inside is not { Items.Count: > 0 }
+                || market is not null && Open(world, site) is { } store && inside.Items.Sum(i => (long)market.BaseValue(i) * i.Quantity) < Spoils.Leftovers(cave, site, store.Data, furniture))
+                _filled.Remove(site.Id);
+        }
+    }
 
     public void GoodsTaken(World world, in GoodsTaken take)
     {

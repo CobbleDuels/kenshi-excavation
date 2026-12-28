@@ -77,6 +77,7 @@ public sealed class Cave : ICavity
     internal bool LegacyFurniture; // furnished by an older save, before the pieces were recorded one by one
     internal readonly List<string> Furniture = []; // ids of the residents' furniture placed in it
     internal int? LootWave; // loot of this wave still waits for the first visit
+    internal int? Bringing; // this wave walked in with a player around: their things come once nobody is
     public readonly Passage Passage = new();
     internal int Routed; // the same with nobody left who fights for the town
     public int EmptyChecks; // checks in a row with nobody standing
@@ -703,7 +704,7 @@ public sealed class Cave : ICavity
         w.Write(LegacyFurniture);
         w.Write(Furniture.Count);
         foreach (string site in Furniture) w.Write(site);
-        w.Write(LootWave ?? -1);
+        w.Write(LootWave ?? (Bringing is { } wave ? -2 - wave : -1));
         w.Write(Gated);
         if (Kind == CaveKind.Town)
         {
@@ -751,6 +752,7 @@ public sealed class Cave : ICavity
             for (int n = r.ReadInt32(); n > 0; n--) cave.Furniture.Add(r.ReadString());
             int wave = r.ReadInt32();
             if (wave >= 0) cave.LootWave = wave;
+            else if (wave < -1) cave.Bringing = -2 - wave; // older versions read it as none
         }
         cave.Gated = version >= 12 && r.ReadBoolean();
         if (version >= 14 && kind == CaveKind.Town)

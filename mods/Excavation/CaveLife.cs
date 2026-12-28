@@ -78,6 +78,17 @@ static class CaveLife
         }
 
         bool occupied = c.Groups.Count > 0;
+        if (c.Bringing is { } wave)
+        {
+            if (!occupied || c.Owner >= 0) c.Bringing = null;
+            else if (!near && !inside && !beaten && !c.Animal && c.Groups.Select(g => Platoon(world, g, mod)).OfType<Platoon>().ToArray() is var them
+                && them.Select(p => p.Faction).Distinct().Count() == 1 && them.Any(p => p.State == PlatoonState.Unloaded || HasEntered(world, c, p))) // on paper they stop where they were last seen
+            {
+                c.Bringing = null;
+                c.LootWave ??= wave;
+                world.SystemOf<Chests>()?.Restock(world, c);
+            }
+        }
         ore?.Mine(world, c.Id, occupied && !beaten && !c.Animal);
         if (occupied)
         {

@@ -875,6 +875,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 }
             }
             h.Add(c.LootWave ?? -1);
+            h.Add(c.Bringing ?? -1);
             foreach (var (faction, name) in c.Known)
             {
                 h.Add(faction);
