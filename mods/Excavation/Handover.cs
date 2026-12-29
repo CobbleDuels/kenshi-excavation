@@ -165,7 +165,7 @@ public sealed partial class DigWork
 
     static bool Movable(BuildSite site) => site is { TownBuilt: false, LevelPlacement: null };
 
-    static bool Joined(Dig a, Dig b) => a.Below?.Parent == b.Id || b.Below?.Parent == a.Id || a.Building is { } hall && hall == b.Building || Meets(a.Plan, b.Plan);
+    internal static bool Joined(Dig a, Dig b) => a.Below?.Parent == b.Id || b.Below?.Parent == a.Id || a.Building is { } hall && hall == b.Building || Meets(a.Plan, b.Plan);
 
     /// Also the gate at the way in, which stands a little outside.
     static bool Holds(Dig dig, Vector3 at)
@@ -286,7 +286,7 @@ public sealed partial class DigWork
         foreach (var cave in caves)
         {
             cave.Owner = to;
-            if (cave.Colony is { } own) (own.Founder, own.Turn) = (to, 0);
+            TownRules.Now.HandTo(cave, to);
             cave.Known.TryAdd(to, "?");
         }
         var ids = digs.Select(d => d.Id).Concat(caves.Select(c => c.Id)).ToHashSet(StringComparer.Ordinal);

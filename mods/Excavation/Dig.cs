@@ -344,13 +344,6 @@ public sealed partial class Dig
             && Array.Exists(_bites, m => m.Open && m.Samples.Contains(row * _columns + column));
     }
 
-    /// Has any terrain point inside this map box been dug yet?
-    public bool IsOpenInBox(Vector2 min, Vector2 max) => Breakthrough is not null || Below is not null ? View().IsOpenInBox(min, max) : Array.Exists(_bites, m => m.Open && m.Samples.Exists(n =>
-    {
-        var (x, z) = WorldLayout.FromSample(_column + n % _columns, _row + n / _columns);
-        return x >= min.X && x <= max.X && z >= min.Y && z <= max.Y;
-    }));
-
     /// Marks as dug the bites that neighbors on the same level already took out whole.
     public void Inherit(Dig[] neighbors)
     {

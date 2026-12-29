@@ -57,7 +57,7 @@ sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots
             {
                 var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw + spin);
                 var turnedDoor = Turn(mark, rotation);
-                var bounds = Bounds(size, rotation);
+                var bounds = Bounds(size.Hull, rotation, axis, side);
                 float front = bank > 0 ? bounds.Min.Y : -bounds.Max.Y;
                 var shift = new Vector2(along + slide - Vector2.Dot(turnedDoor, axis), bank * (Frontage - front));
                 var box = (Min: bounds.Min + shift, Max: bounds.Max + shift);
@@ -93,20 +93,6 @@ sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots
                     if (cave.Field(new(p.X, hall.FloorA + top + 10, p.Y)) < 9) return false;
                 }
             return true;
-        }
-
-        (Vector2 Min, Vector2 Max) Bounds(BuildingFootprint size, Quaternion rotation)
-        {
-            var min = new Vector2(float.MaxValue);
-            var max = new Vector2(float.MinValue);
-            foreach (var p in size.Hull)
-            {
-                var q = Turn(p, rotation);
-                var local = new Vector2(Vector2.Dot(q, axis), Vector2.Dot(q, side));
-                min = Vector2.Min(min, local);
-                max = Vector2.Max(max, local);
-            }
-            return (min, max);
         }
 
         Vector2 Map(Vector2 p) => center + axis * p.X + side * p.Y;
@@ -201,21 +187,26 @@ sealed partial record TownPlan(Vector2 Center, Vector2 Axis, TownPlan.Lot[] Lots
             var facing = -bank * side;
             var spin = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Heading(facing) - Heading(outward));
             var turnedDoor = Turn(new(door.Centre.X, door.Centre.Z), spin);
-            var min = new Vector2(float.MaxValue);
-            var max = new Vector2(float.MinValue);
-            foreach (var p in size.Hull)
-            {
-                var q = Turn(p, spin);
-                var local = new Vector2(Vector2.Dot(q, axis), Vector2.Dot(q, side));
-                min = Vector2.Min(min, local);
-                max = Vector2.Max(max, local);
-            }
+            var (min, max) = Bounds(size.Hull, spin, axis, side);
             float front = bank > 0 ? min.Y : -max.Y;
             var offset = new Vector2(-Vector2.Dot(turnedDoor, axis), bank * (frontage - front));
             var pos = street + axis * offset.X + side * offset.Y;
             lots.Add(new(record, new(pos.X, floor, pos.Y), spin, pos + turnedDoor, facing, street - facing * frontage, min, max, size.YMax, axis));
             return true;
         }
+    }
+
+    /// How far a building turned like that reaches along the street and across it.
+    static (Vector2 Min, Vector2 Max) Bounds(IEnumerable<Vector2> hull, Quaternion rotation, Vector2 axis, Vector2 side)
+    {
+        var (min, max) = (new Vector2(float.MaxValue), new Vector2(float.MinValue));
+        foreach (var p in hull)
+        {
+            var q = Turn(p, rotation);
+            var local = new Vector2(Vector2.Dot(q, axis), Vector2.Dot(q, side));
+            (min, max) = (Vector2.Min(min, local), Vector2.Max(max, local));
+        }
+        return (min, max);
     }
 
     internal static Vector2 Street(Segment room) => room.WidthA == SquareWidth || room.WidthA < 100 || room.WidthA == room.WidthB

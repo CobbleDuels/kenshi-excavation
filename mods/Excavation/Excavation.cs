@@ -45,14 +45,8 @@ public sealed class DigSettings
     [Setting("Guides who lie (%)", Hint = "How many of the guides never saw a town and lead you into a trap in a cave nearby. You can call them out on the way, but some honest ones talk like scoundrels too: ask what they know. 0: all are honest.", Min = 0, Max = 100, Step = 5)]
     public float Liars { get; set; } = 25;
 
-    [Setting("Towns grow", Hint = "The people of underground towns dig new rooms, and their leader asks players for goods and help. Off: towns stay as they are.")]
+    [Setting("Towns grow", Hint = "The people of underground towns dig new rooms and move into them. You can help them dig. Off: towns stay as they are.")]
     public bool TownGrowth { get; set; } = true;
-
-    [Setting("Hardship of towns", Hint = "How hard it is for a growing town to feed its people. Without food people starve to death, others leave, and in the end the town falls. 0: food never runs out.", Min = 0, Max = 3, Step = 0.5)]
-    public float TownHardship { get; set; } = 1;
-
-    [Setting("Children in towns", Hint = "A few of the residents of towns, above and under the ground, are children. They take the place of somebody who would live there anyway, so there is nobody more in the world. Off: towns that come into the world from now on have none, except those players rule.")]
-    public bool Children { get; set; } = true;
 
     [Setting("Rock closes around buildings", Hint = "A building placed on a slope too steep for it is set into the rock, which changes the land around it. Off: it cannot be placed there. Buildings already set into the rock stay as they are.")]
     public bool Slopes { get; set; } = true;
@@ -90,9 +84,7 @@ public sealed class Excavation : IMod, IModDataPhase
     {
         Pickaxe.StockShops(data);
         TownGuides.AddTalk(data);
-        Collectors.AddTalk(data);
         Settlers.AddFactions(data);
-        TownGuides.AddOne(data, TownCouncil.Talk, TownCouncil.TalkLine, TownCouncil.TalkLater, "Excavation town leader", "Welcome below. We dig, we trade, we live. What brings you to me?", "Nothing. Go on.");
     }
 
     public void Initialize(ModContext c)
@@ -120,9 +112,7 @@ public sealed class Excavation : IMod, IModDataPhase
         Hooks.Part(c, "Ore", () => Ore.Install(c));
         Hooks.Part(c, "Rumours", () => Rumours.Install(c, _settings));
         Hooks.Part(c, "TownGuides", () => TownGuides.Install(c, _settings));
-        Hooks.Part(c, "TownCouncil", () => TownCouncil.Install(c, _settings));
         c.AddSystem("town-thieves", _ => new Thieves(c.Id, _settings), anchor);
-        c.AddSystem("children", _ => new Children(_settings), anchor);
         c.AddSystem("factions", _ => new FactionNumbers(c.Id), anchor); // after all that keep a faction
         Hooks.Part(c, "Handover", () => Handover.Install(c));
         Hooks.Part(c, "DigMode", () => DigMode.Install(c));
@@ -132,7 +122,6 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("shelter", _ => new RockShelter(), anchor);
         Hooks.Part(c, "Indoors", () => Indoors.Install(c));
         Hooks.Part(c, "CaveMap", () => c.AddUi(new CaveMap()));
-        Hooks.Part(c, "Collectors", () => c.AddUi(new Collectors()));
         Hooks.Part(c, "BreachMap", () => c.AddUi(new BreachMap()));
         Hooks.Part(c, "CaveView", () => CaveView.Install(c));
         Hooks.Part(c, "TownGround", () => TownGround.Install(c, () => _layout, () => _activity));
@@ -511,11 +500,6 @@ public sealed class Excavation : IMod, IModDataPhase
     void Frame(ModFrame frame)
     {
         // The game stops calling this for good once it throws: what depends on the insides of the game goes on its own, so aiming stays when it is gone.
-        Hooks.Run("town window", () =>
-        {
-            TownScreen.Snapshot = frame.Snapshot;
-            TownScreen.Selected = frame.Selected.Count > 0 ? frame.Selected[0] : CharacterId.None;
-        });
         if (frame.TitleOpen || frame.BuildModeActive || frame.PhotoModeActive) DigMode.SetActive(false);
         var snapshot = frame.Snapshot;
         if (frame.TitleOpen || snapshot.Extra<DigLayouts>() is not { } layout)

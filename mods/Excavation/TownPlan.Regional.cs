@@ -62,15 +62,7 @@ sealed partial record TownPlan
                         var facing = -bank * side;
                         var spin = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Heading(facing) - Heading(outward));
                         var turnedDoor = Turn(new(door.Centre.X, door.Centre.Z), spin);
-                        var min = new Vector2(float.MaxValue);
-                        var max = new Vector2(float.MinValue);
-                        foreach (var edge in dimensions.Hull)
-                        {
-                            var p = Turn(edge, spin);
-                            var local = new Vector2(Vector2.Dot(p, axis), Vector2.Dot(p, side));
-                            min = Vector2.Min(min, local);
-                            max = Vector2.Max(max, local);
-                        }
+                        var (min, max) = Bounds(dimensions.Hull, spin, axis, side);
                         float front = bank > 0 ? min.Y : -max.Y;
                         float frontage = room == 0 ? 73 : 51;
                         foreach (float inset in palette is null ? new[] { 0f } : new[] { 0f, 12f, 24f })

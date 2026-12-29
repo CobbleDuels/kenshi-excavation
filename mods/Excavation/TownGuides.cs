@@ -95,7 +95,6 @@ sealed partial class TownGuides(string mod, DigSettings settings) : ISnapshotSou
         && _turns.Any(t => t.Value.Guide is { Stage: not Stage.Leaving } && world.Platoons.FindByTag(mod, Tag(t.Key))?.SquadId == crew.Id);
 
     internal DigSettings Settings => settings;
-    internal string? StageOf(int faction) => _turns.GetValueOrDefault(faction)?.Guide?.Stage.ToString();
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
     {

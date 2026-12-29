@@ -12,7 +12,7 @@ public sealed partial class DigWork
 {
     internal const string Foreign = "That ground belongs to another faction", CaveInTheWay = "There is a cave in the way";
 
-    int _lastId;
+    internal int _lastId;
     bool _migrate;
 
     internal static PlayerSeat? Seat(World world, SimCommand command) =>

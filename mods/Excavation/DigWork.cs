@@ -19,25 +19,25 @@ namespace Excavation;
 public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain terrain, TaskType job) : ISnapshotSource, IPausedCommandHandler, IStateHashed, IModSaveData, IKept, IChooserOwner, IJobSource, INeedRateFilter
 {
     internal const string Animation = "stonemine";
-    const string InHand = "excavation-pickaxe";
-    const float Near = 22;
-    internal const int Format = 17; // of what goes into the save
+    internal const string InHand = "excavation-pickaxe";
+    internal const float Near = 22;
+    internal const int Format = 18; // of what goes into the save
     const int Wait = 150; // ticks before trying a failed path again
     const int MaxOrdersPerTick = 16; // dig plans and wall orders, each
     internal const string CavePrefix = "cave-"; // ids of the natural caves
 
-    Meitou.Simulation.Population.PopulationData? _data;
-    readonly List<Dig> _digs = [];
+    internal Meitou.Simulation.Population.PopulationData? _data;
+    internal readonly List<Dig> _digs = [];
     internal IReadOnlyList<Dig> Digs => _digs;
     internal float Retake => settings.Retake;
     internal bool TownsGrow => settings.TownGrowth;
-    internal float Hardship => settings.TownHardship;
-    internal bool HasChildren => settings.Children;
+    internal DigSettings Settings => settings;
+    internal ModTerrain Terrain => terrain;
     readonly List<SimCommand> _cuts = [];
     readonly Vehicles _vehicles = new(mod, terrain.BaseHeightAt);
     readonly Dictionary<CharacterId, long> _noPath = [];
     readonly Dictionary<CharacterId, long> _waiting = []; // since when the newly opened passage has not been walkable
-    readonly Dictionary<CharacterId, TaskBar> _bars = []; // who has the pickaxe in hand
+    internal readonly Dictionary<CharacterId, TaskBar> _bars = []; // who has the pickaxe in hand
 
     readonly Dictionary<CharacterId, int> _failures = [];
     readonly HashSet<CharacterId> _warned = []; // who was already told why they are not digging
@@ -50,7 +50,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     readonly HashSet<int> _diggers = [];
 
     /// The digs that can be worked on now: ordered, and with the way to them open. Replaced as a whole.
-    volatile Dig[] _ready = [];
+    internal volatile Dig[] _ready = [];
     readonly Dictionary<CharacterId, string> _targets = []; // the piece each one was sent to
     readonly Dictionary<CharacterId, string> _workplace = []; // which one they are on, so they don't switch halfway
 
@@ -66,7 +66,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     /// The id of the terrain patch this mod keeps for a dig or a cave.
     string PatchId(string id) => mod + "/" + id;
 
-    void QueueCut(World world, TerrainPatch patch, string id) =>
+    internal void QueueCut(World world, TerrainPatch patch, string id) =>
         _cuts.Add(new SetTerrainPatch(patch.WithId(PatchId(id))) { Tick = world.Tick + 1 });
 
     public void Register(ChooserRegistry chooser) => chooser.Jobs(job, this);
@@ -148,7 +148,16 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             Notice(world, host.Faction.Index, notice);
             _loadNotice = null;
         }
+        if (!_toldTowns && world.Players.Seat(0) is { Faction.Exists: true })
+        {
+            _toldTowns = true;
+            if (TownRules.Active is null)
+                foreach (int clan in Caves.Select(c => KeptTowns.Ruler(c.TownData)).OfType<int>().Where(f => f >= 0).Distinct()) Notice(world, clan, NoTowns);
+        }
     }
+
+    internal const string NoTowns = "Your underground town is safe in the save, but it stands still: running a town has left Excavation and will come back as a mod of its own, Excavation Towns";
+    bool _toldTowns;
 
     internal const string Unread = "This save's digs could not be read: a newer Excavation made it. They stay safe in the save, but digging is off until you update the mod";
 
@@ -315,7 +324,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 pending.Ordered = found = true;
             return found;
         }
-        var o = _digs.Find(o => o.Id == target && (o.Owner == faction || Welcomes(world, o, faction)) && !o.Finished);
+        var o = _digs.Find(o => o.Id == target && (o.Owner == faction || RoomWork.Welcomes(world, o, faction)) && !o.Finished);
         if (o is null) return false;
         for (int n = 0; o is not null && n < 50; n++)
         {
@@ -326,7 +335,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     }
 
     /// Redoes what is inherited from neighbors and the list of what can already be dug.
-    void UpdateReady(World world)
+    internal void UpdateReady(World world)
     {
         foreach (var o in _digs)
             if (!o.Finished) o.Inherit([.. _digs.Where(v => v != o && Share(world, v.Owner, o.Owner) && v.Started && !v.Downward && !v.IsRamp)]);
@@ -334,7 +343,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     }
 
     /// Has the neighbor opened this piece's door, all of its width? Otherwise the diggers would have nowhere to stand.
-    bool Reachable(World world, Dig o)
+    internal bool Reachable(World world, Dig o)
     {
         if (!IsOpen(world, o.Plan.Access, o)) return false;
         if (Previous(o) is not { } neighbor) return true;
@@ -443,12 +452,12 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         }
     }
 
-    static bool HasPickaxe(CharacterCold cold) => Pickaxe.CarriedBy(cold) is not null;
+    internal static bool HasPickaxe(CharacterCold cold) => Pickaxe.CarriedBy(cold) is not null;
 
     /// Below 1 the game already counts it as real hunger: nobody digs like that.
     static bool Starving(CharacterCold cold) => cold.Medical is { Hunger: < 1 };
 
-    float _pace = 1, _hunger = 1, _wear = 1, _stone = 1; // from the settings, copied in the serial step
+    internal float _pace = 1, _hunger = 1, _wear = 1, _stone = 1; // from the settings, copied in the serial step
 
     /// Digging makes people much hungrier; the character panel shows the same math.
     public float Rate(World world, in NeedRateAsk ask) => ask.Kind == NeedKind.Hunger && _digging.Contains(ask.Character) ? ask.Rate * _hunger : ask.Rate;
@@ -539,8 +548,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         (int Faction, Vector3 At)[]? townPlayers = null;
         void NoticeFaction(int faction, string line) => Notice(world, faction, line);
         Cave c = null!; // the one the parts below are for: made once a tick, not for each cave
-        Action colony = () => TownLife.UpdateColony(world, c, population!, this, mod, NoticeFaction, ref townPlayers);
-        Action defence = () => TownLife.UpdateDefence(world, c, population!, this, mod, NoticeFaction, ref townPlayers);
+        Action ruled = () => TownRules.Now.Live(world, c, population!, this, mod, NoticeFaction, ref townPlayers);
         Action town = () => TownLife.Update(world, c, population!, this, mod, NoticeFaction, ref townPlayers);
         Action residents = () => Residents.Update(world, c, mod);
         Func<bool> settle = () => Residents.Settle(world, c, mod);
@@ -550,8 +558,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         foreach (var cave in Caves)
         {
             c = cave;
-            if (c.Colony is not null && population is not null) Hooks.Run("towns", colony);
-            if (population is not null && (c.Colony is not null || c.Growth.Shield.Count > 0 || c.Growth.Defence.Coming is not null)) Hooks.Run("towns", defence);
+            if (population is not null) Hooks.Run("towns", ruled);
             if (c.Kind == CaveKind.Town)
             {
                 if (!c.IsTown && world.Tick % 60 == 0) InheritRooms(c);
@@ -655,7 +662,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 else if (wall is null)
                 {
                     terrain = dig.Strike(bite, m3) ?? terrain;
-                    if (beside > 0) Help(dig, characters.Cold(digger)!.Faction, m3);
+                    if (beside > 0) Rooms.Help(dig, characters.Cold(digger)!.Faction, m3);
                     if (_stone > 0 && dig.Quarry(m3 * _stone, RockPerStone)) DropStone(world, feet);
                 }
                 else StrikeWall(world, dig, bite, wall, m3);
@@ -673,12 +680,10 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     }
 
     /// The digs of the towns themselves, and the work of their people. All that is of towns has one name: it goes off together.
-    void DigTowns(World world, Dictionary<CharacterId, DigSound.Worker> workers)
-    {
-        Hooks.Run("towns", () => WorkTowns(world, workers));
-        Hooks.Run("towns", () => ShowCrafts(world));
-        Hooks.Run("towns", () => LookForRoom(world));
-    }
+    void DigTowns(World world, Dictionary<CharacterId, DigSound.Worker> workers) => Hooks.Run("towns", () => TownRules.Now.Dig(world, this, workers));
+
+    RoomWork? _rooms;
+    internal RoomWork Rooms => _rooms ??= TownRules.Now.WorkFor(this);
 
     /// What keeps somebody with the job of digging from it.
     Stall WhyIdle(World world, CharacterId id, CharacterCold cold) =>
@@ -702,7 +707,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     /// The station closest to the rock that can be stood on: the navigation mesh reads only one terrain point in two (36), and its edge can be well before the wall.
     /// The first bites of a piece are in the passage to its neighbor, and in a narrow one the usual distance lands past its other wall.
-    Vector2 Station(World world, Dig dig, Bite m, int index)
+    internal Vector2 Station(World world, Dig dig, Bite m, int index)
     {
         if (dig.Below is not null) return dig.Station(m, index);
         foreach (float behind in (ReadOnlySpan<float>)[0, 9, 18, 27, 36, 45, -9, -18, -27, -36, -45])
@@ -760,7 +765,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     }
 
     /// The ground as it is now: in the passage between two pieces, it was the neighbor that lowered it.
-    float? HeightAt(Dig dig, Vector2 p) => dig.Below?.Upper
+    internal float? HeightAt(Dig dig, Vector2 p) => dig.Below?.Upper
         ?? (!dig.IsOpenAt(p) && _digs.Find(o => o.IsOpenAt(p)) is { } other ? other.HeightAt(p) : dig.HeightAt(p));
 
     /// One worker in one tick: walks to the station or digs. Returns the m³ taken out.
@@ -848,7 +853,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         }
     }
 
-    void PutDown(CharacterCold cold, CharacterId id)
+    internal void PutDown(CharacterCold cold, CharacterId id)
     {
         if (!_bars.Remove(id, out var bar)) return;
         cold.RemoveBoneMesh(InHand);
@@ -891,15 +896,11 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             h.Add(c.Gated ? 1 : 0);
             h.Add(c.ClearedFaction);
             h.Add(c.Waves);
-            if (c.Colony is { } own)
-            {
-                own.Hash(ref h);
-                if (c.Kind != CaveKind.Town) c.Growth.Hash(ref h);
-            }
+            TownRules.Now.Hash(c, ref h);
+            if (c.Kind == CaveKind.Town) c.Digging.Hash(ref h);
             if (c.Kind == CaveKind.Town)
             {
                 TownLife.Hash(c, ref h);
-                c.Growth.Hash(ref h);
                 h.Add(c.Accessible ? 1 : 0);
                 h.Add(c.Furnished ? 1 : 0);
                 h.Add(c.LegacyFurniture ? 1 : 0);

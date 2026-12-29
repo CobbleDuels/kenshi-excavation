@@ -30,11 +30,22 @@ static partial class Words
 
     static readonly string[] DigNames = [.. Shape.Known.Select(s => s.Name), Shape.RampName, Shape.StairsName];
 
+    static (string English, string Shown)[] s_more = [], s_moreSentences = [];
+
+    /// The Portuguese of the second mod, on top of this one's.
+    internal static void Add(ModContext c, IEnumerable<(string English, string Shown)> everything, IEnumerable<(string English, string Shown)> sentences)
+    {
+        (s_more, s_moreSentences) = ([.. everything], [.. sentences]);
+        if (Use(c.Language)) Tell(c, s_more);
+    }
+
+    /// Settings, keys and jobs go through the game's own lookup.
+    static void Tell(ModContext c, IEnumerable<(string English, string Shown)> texts) =>
+        c.AddTranslations(c.Language, texts.Where(t => !t.English.Contains('{')).Select(t => KeyValuePair.Create(t.English, t.Shown)));
+
     internal static void Install(ModContext c)
     {
-        if (Use(c.Language))
-            // Settings, keys and jobs go through the game's own lookup.
-            c.AddTranslations(c.Language, Portuguese.Everything.Where(t => !t.English.Contains('{')).Select(t => KeyValuePair.Create(t.English, t.Shown)));
+        if (Use(c.Language)) Tell(c, Portuguese.Everything);
         c.AddUi(new Source());
         Hooks.Part(c, "SpeechBubbles.Place", () => Hooks.Patch(c, typeof(SpeechBubbles), "Place", prefix: new(typeof(Words), nameof(OnSpeech))));
         Hooks.Part(c, "DialogueLog.LogMessage", () => Hooks.Patch(c, typeof(DialogueLog), "LogMessage", prefix: new(typeof(Words), nameof(OnLog))));
@@ -47,7 +58,7 @@ static partial class Words
     internal static bool Use(string language)
     {
         bool portuguese = language.Split('_', '-')[0].Equals("pt", StringComparison.OrdinalIgnoreCase);
-        (_all, _sentences) = portuguese ? (Read(Portuguese.Everything), Read(Portuguese.Sentences)) : (null, null);
+        (_all, _sentences) = portuguese ? (Read([.. Portuguese.Everything, .. s_more]), Read([.. Portuguese.Sentences, .. s_moreSentences])) : (null, null);
         Known.Clear();
         return portuguese;
     }

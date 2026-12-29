@@ -29,14 +29,7 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
             c.PostInterfaceSound("General_Click");
             _presses[a.Argument]();
         });
-        string Style(string name, UiStyle style) => registration.RegisterStyle(name, style with { FontName = Font, TextScale = TextScale });
-        _button = Style("button", new() { Skin = "Kenshi_Button1Skin", TextAlign = "Center", Text = Dim, Hover = new(0.8f, 0.62f, 0.3f, 1) });
-        _label = Style("label", new() { Text = Lit });
-        _centered = Style("centered", new() { Text = Lit, TextAlign = "Center" });
-        _frame = Style("frame", new() { Skin = "Kenshi_FloatingPanelSkin" });
-        _empty = Style("empty", new() { Skin = "Kenshi_ProgressBarEmptySkin" });
-        _filled = Style("filled", new() { Skin = "Kenshi_ProgressBarFilledSkin" });
-        _ink = Style("ink", new() { Background = Lit });
+        (_button, _label, _centered, _frame, _empty, _filled, _ink) = Styles(registration);
 
         registration.AddScreenControls(UiScreens.Hud, "SpeedButtonsPanel", UiAnchorPlacement.Above, context =>
         {
@@ -46,8 +39,17 @@ sealed class ClassicPanel(ModContext c) : IUiExtension
         registration.Contribute(UiSlots.Overlay, Panel, mode: DigMode.Docked ? UiMode.Faithful : null);
     }
 
+    /// How buttons, texts and bars look here and in the window of a town.
+    internal static (string Button, string Label, string Centered, string Frame, string Empty, string Filled, string Ink) Styles(UiRegistration registration)
+    {
+        string Style(string name, UiStyle style) => registration.RegisterStyle(name, style with { FontName = Font, TextScale = TextScale });
+        return (Style("button", new() { Skin = "Kenshi_Button1Skin", TextAlign = "Center", Text = Dim, Hover = new(0.8f, 0.62f, 0.3f, 1) }),
+            Style("label", new() { Text = Lit }), Style("centered", new() { Text = Lit, TextAlign = "Center" }), Style("frame", new() { Skin = "Kenshi_FloatingPanelSkin" }),
+            Style("empty", new() { Skin = "Kenshi_ProgressBarEmptySkin" }), Style("filled", new() { Skin = "Kenshi_ProgressBarFilledSkin" }), Style("ink", new() { Background = Lit }));
+    }
+
     /// One unit of the panel in pixels: it grows with the text.
-    static float Unit(UiFrameContext frame) => frame.Measure("0", Font, TextScale).Y is > 0 and var height ? height / LineHeight : frame.Viewport.Height / 900;
+    internal static float Unit(UiFrameContext frame) => frame.Measure("0", Font, TextScale).Y is > 0 and var height ? height / LineHeight : frame.Viewport.Height / 900;
 
     UiNode Button(string id, UiPlacement at, string text, Action press, string tooltip, bool chosen = false, bool enabled = true)
     {

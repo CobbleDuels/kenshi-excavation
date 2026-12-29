@@ -64,11 +64,10 @@ public sealed class Cave : ICavity
     internal byte[]? TownPayload => Town is { Identity: { } identity } plan ? _townPayload ??= TownLayoutData.Encode(plan, identity) : null;
     internal ulong? RegionalTownHash => TownPayload is { } payload ? _townHash ??= TownLayoutData.Hash(payload) : null;
     internal readonly SortedDictionary<string, double> TownPosts = new(StringComparer.Ordinal);
-    internal readonly TownState Growth = new();
-    /// The town players founded here, or null.
-    internal Colony? Colony;
-    /// Where its people work, by trade, for so many pieces of furniture. Made again when that changes.
-    internal (int Count, Dictionary<Job, System.Numerics.Vector2[]> Spots)? Works;
+    /// How the town grows and who rules it, as it was in the save: for the mod Excavation Towns, and kept whole without it.
+    internal byte[]? TownData;
+    internal readonly RoomState Digging = new();
+    internal object? TownExtra; // what that mod makes of it
     internal double TownVisit, TownVisitUntil, TownRaid, TownRaidUntil;
     internal int TownVisits, TownRaids, TownPatrolLeg;
     public int Waves;
@@ -79,7 +78,6 @@ public sealed class Cave : ICavity
     internal int? LootWave; // loot of this wave still waits for the first visit
     internal int? Bringing; // this wave walked in with a player around: their things come once nobody is
     public readonly Passage Passage = new();
-    internal int Routed; // the same with nobody left who fights for the town
     public int EmptyChecks; // checks in a row with nobody standing
 
     IEnumerable<Segment> WideSegments => Segments.Where(t => t.WidthA >= 60);
@@ -687,6 +685,11 @@ public sealed class Cave : ICavity
 
     #endregion
 
+    const int MostTownData = 4 << 20;
+
+    /// A clan has a town of its own in it: known from the save too, when the mod that rules it is not there.
+    internal bool Ruled => TownRules.Now.Rules(this);
+
     public void Save(BinaryWriter w)
     {
         w.Write(Id); w.Write(Seed); w.Write(Populated); w.Write((byte)Kind);
@@ -709,14 +712,14 @@ public sealed class Cave : ICavity
         if (Kind == CaveKind.Town)
         {
             TownLife.Write(this, w);
-            Growth.Write(w);
             w.Write(IndoorTown);
             w.Write(TownPayload is not null);
             if (TownPayload is { } payload) w.Write(payload);
         }
-        w.Write(Colony is not null);
-        Colony?.Write(w);
-        if (Colony is not null && Kind != CaveKind.Town) Growth.Write(w);
+        var data = TownRules.Now.Save(this);
+        w.Write(data?.Length ?? 0);
+        if (data is not null) w.Write(data);
+        Digging.Write(w);
     }
 
     public static Cave Read(BinaryReader r, int version)
@@ -755,18 +758,25 @@ public sealed class Cave : ICavity
             else if (wave < -1) cave.Bringing = -2 - wave; // older versions read it as none
         }
         cave.Gated = version >= 12 && r.ReadBoolean();
+        byte[] growth = [];
         if (version >= 14 && kind == CaveKind.Town)
         {
             TownLife.Read(cave, r);
-            if (version >= 17) cave.Growth.Read(r);
+            if (version == 17) growth = OldTowns.Take(r, ruled: false);
             cave.IndoorTown = version >= 15 && r.ReadBoolean();
             if (version >= 16 && r.ReadBoolean()) TownLayoutData.Read(cave, r);
         }
-        if (version >= 17 && r.ReadBoolean())
+        if (version == 17)
         {
-            cave.Colony = Colony.Read(r);
-            if (kind != CaveKind.Town) cave.Growth.Read(r);
+            byte[] ruled = r.ReadBoolean() ? OldTowns.Take(r, ruled: true) : [];
+            if (ruled.Length > 0 && kind != CaveKind.Town) growth = OldTowns.Take(r, ruled: false);
+            if (growth.Length > 0) OldTowns.Rooms(growth, cave.Digging);
+            cave.TownData = growth.Length == 0 ? null : [(byte)(ruled.Length > 0 ? 1 : 0), .. ruled, .. growth];
         }
+        else if (version >= 18 && r.ReadInt32() is var length && length != 0)
+            cave.TownData = length is > 0 and <= MostTownData && r.ReadBytes(length) is { } all && all.Length == length ? all : throw new InvalidDataException("Invalid underground town data");
+        TownRules.Now.Load(cave);
+        if (version >= 18) cave.Digging.Read(r); // after what the second mod kept, which may be older
         return cave;
 
         Vector2 V() => new(r.ReadSingle(), r.ReadSingle());
@@ -801,7 +811,7 @@ public sealed class Cave : ICavity
     /// The cave belongs to the first faction of players that builds in it, for as long as something of theirs stands there.
     internal void Claim(World world)
     {
-        if (IsTown || Colony is not null) return;
+        if (IsTown || Ruled) return;
         int heir = -1;
         foreach (var site in world.Buildings.All)
         {

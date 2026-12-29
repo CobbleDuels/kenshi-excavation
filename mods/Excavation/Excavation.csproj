@@ -6,4 +6,7 @@
     <!-- Same source, same DLL: anyone can build it and compare with the Workshop file. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ExcavationTowns" />
+  </ItemGroup>
 </Project>

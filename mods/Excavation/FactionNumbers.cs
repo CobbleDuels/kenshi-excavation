@@ -32,7 +32,7 @@ sealed class FactionNumbers(string mod) : IModSaveData, IKept, IWorldReady
 
         // A faction that is gone leaves nobody: its number may be another's by now.
         int Now(int faction) => (uint)faction < (uint)moved.Length ? moved[faction] : faction;
-        world.SystemOf<DigWork>()?.Renumber(world, Now);
+        world.SystemOf<DigWork>()?.Renumber(world, moved.Length, Now);
         world.SystemOf<Rumours>()?.Renumber(Now);
         world.SystemOf<TownGuides>()?.Renumber(world, Now);
         world.SystemOf<Thieves>()?.Renumber(Now);
@@ -73,15 +73,15 @@ sealed class FactionNumbers(string mod) : IModSaveData, IKept, IWorldReady
 
 public sealed partial class DigWork
 {
-    internal void Renumber(World world, Func<int, int> now)
+    internal void Renumber(World world, int factions, Func<int, int> now)
     {
         foreach (var dig in _digs) dig.Renumber(now);
         foreach (var cave in Settled(world))
         {
             (cave.Owner, cave.ClearedFaction) = (now(cave.Owner), now(cave.ClearedFaction));
             FactionNumbers.Renumber(cave.Known, now);
-            cave.Growth.Renumber(now);
-            if (cave.Colony is { } own && (own.Founder = now(own.Founder)) < 0) cave.Colony = null; // the clan is no more
+            FactionNumbers.Renumber(cave.Digging.Help, now);
+            TownRules.Now.Renumber(cave, factions, now);
         }
     }
 }

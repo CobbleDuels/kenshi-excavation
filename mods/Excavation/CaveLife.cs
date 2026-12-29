@@ -108,7 +108,7 @@ static class CaveLife
             c.ClearedAt = world.GameHours; // people of another mod are in there: who would move in waits, and counts from when they leave
             return;
         }
-        if (days <= 0 || c.Colony is not null) return; // who comes for a town: Defence.cs
+        if (days <= 0 || c.Ruled) return; // who comes for a town of a clan is not decided here
         var r = new Random(unchecked(c.Seed * 31 + c.Waves * 7919));
         string[] wanting = rich ? [.. Residents.Coveting(world, data, c, c.Owner).Keys.Order(StringComparer.Ordinal)] : [];
         bool coveted = wanting.Length > 0; // those who know of the ore don't let the cave be: they come in half the time

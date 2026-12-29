@@ -49,7 +49,6 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IKept, 
     internal bool Settled => _off || _planned && _done.Count == Sides * Sides;
     internal int Done => _done.Count;
     internal IEnumerable<Cave> Hidden => _places.Values.Select(p => p.Hidden).OfType<Cave>();
-    internal IEnumerable<(int Seed, Vector2 Mouth, Cave? Hidden)> All => _places.Values.Select(p => (p.Seed, p.Mouth, p.Hidden));
 
     #region Names
 
@@ -283,7 +282,7 @@ public sealed partial class DigWork
     internal void TakeSquare(int square) => _cells.Add(square);
 
     /// Every cave there is, with the towns nobody has come near to yet.
-    Cave[] Settled(World world) => (_townPlaces ??= world.SystemOf<TownPlaces>()) is { } places && places.Hidden.Any() ? [.. Caves, .. places.Hidden] : Caves;
+    internal Cave[] Settled(World world) => (_townPlaces ??= world.SystemOf<TownPlaces>()) is { } places && places.Hidden.Any() ? [.. Caves, .. places.Hidden] : Caves;
 
     bool WaitsForTown(int square) => _townPlaces?.Waits(square) == true;
 

@@ -77,7 +77,7 @@ public sealed partial class DigWork
     Dictionary<Cave, Cave> _copies = []; // of each cave, the one the screen knows: it stays the same while the cave does
     DigActivity? _activity;
     DigOptions? _options;
-    bool _activityChanged = true;
+    internal bool _activityChanged = true;
 
     internal DigView[] PublishedDigs => _layouts?.Digs ?? [];
     internal Cave[] PublishedCaves => _layouts?.Caves ?? [];

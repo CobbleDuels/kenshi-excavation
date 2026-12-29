@@ -231,7 +231,6 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
         return alive;
     }
 
-    internal IEnumerable<OreRock> Rocks => _rocks.Values;
 
     static readonly Dictionary<string, int> Kinds = new() { ["Iron Resource"] = (int)OreKind.Iron, ["Copper Resource"] = (int)OreKind.Copper, ["Small Copper Resource"] = (int)OreKind.Copper };
 

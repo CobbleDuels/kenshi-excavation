@@ -26,7 +26,7 @@ public static class ExcavationApi
             var inside = c.Rooms.MaxBy(r => Vector2.DistanceSquared(new(r.X, r.Z), c.Mouth));
             return new Dictionary<string, object>
             {
-                ["Id"] = c.Id, ["Kind"] = c.Kind.ToString(), ["Name"] = c.Colony?.Name ?? (c.Kind == CaveKind.Town ? TownPlaces.NameOf(c.Seed) : ""),
+                ["Id"] = c.Id, ["Kind"] = c.Kind.ToString(), ["Name"] = TownRules.Now.NameOf(c) ?? (c.Kind == CaveKind.Town ? TownPlaces.NameOf(c.Seed) : ""),
                 ["X"] = (double)c.Mouth.X, ["Z"] = (double)c.Mouth.Y, ["InsideX"] = (double)inside.X, ["InsideY"] = (double)inside.Y, ["InsideZ"] = (double)inside.Z,
                 ["Occupied"] = IsOccupied(world, c), ["Taken"] = taken.IsTaken(world, c),
             };
@@ -46,7 +46,7 @@ public static class ExcavationApi
 
     static IEnumerable<Cave> Open(DigWork work) => work.Caves.Where(c => c.Rooms.Length > 0 && (c.Kind == CaveKind.Town || c is { Accessible: true, Populated: true }));
 
-    static bool IsOccupied(World world, Cave c) => c.Groups.Count > 0 || c.Colony is not null || c.Owner >= 0 || world.SystemOf<CaveGuests>()?.IsIn(world, c) == true;
+    static bool IsOccupied(World world, Cave c) => c.Groups.Count > 0 || c.Ruled || c.Owner >= 0 || world.SystemOf<CaveGuests>()?.IsIn(world, c) == true;
 }
 
 /// The caves other mods have taken for people of theirs, and until when.

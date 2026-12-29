@@ -46,7 +46,6 @@ sealed class Thieves(string mod, DigSettings settings) : IModSaveData, IKept, IS
     readonly SortedDictionary<ulong, Wanted> _wanted = [];
     int _tries;
 
-    internal int Running => _heists.Count;
 
     internal static int Limit(TownKind kind) => kind switch { TownKind.Dangerous => 2, TownKind.Ordinary => 1, _ => 0 };
 

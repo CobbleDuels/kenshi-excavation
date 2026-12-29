@@ -49,7 +49,9 @@ public sealed partial class DigWork : IWorldReady
             c.Groups.Clear();
             c.Furniture.Clear();
             c.TownPosts.Clear();
-            c.Growth.Clear();
+            c.TownData = null;
+            c.Digging.Clear();
+            TownRules.Now.Clear(c);
             (c.Furnished, c.LegacyFurniture, c.LootWave, c.EmptyChecks) = (false, false, null, 0);
             if (lived) (c.Populated, c.Who, c.Animal) = (false, "", false);
         }
