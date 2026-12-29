@@ -36,6 +36,9 @@ public sealed class DigSettings
     [Setting("Days between rumours of towns", Hint = "How often travelers and people in bars tell a faction of an underground town it has not found. 0: never.", Min = 0, Max = 15, Step = 0.05)]
     public float Rumours { get; set; } = 1.5f;
 
+    [Setting("Ask about underground towns", Hint = "Show \"Heard of any towns under the ground?\" when talking to people. Off: hide the reply.")]
+    public bool AskRumours { get; set; } = true;
+
     [Setting("Thieves in underground towns", Hint = "How often residents go for a purse or a bag, most of all in dangerous towns. 0: never.", Min = 0, Max = 30, Step = 0.5)]
     public float Thieves { get; set; } = 1;
 
