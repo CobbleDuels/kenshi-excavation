@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <!-- The Meitou version the tests run on. They take the game from its package, not from engine/. -->
+    <MeitouVersion>0.56.0</MeitouVersion>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Meitou.References" Version="$(MeitouVersion)" />
+  </ItemGroup>
+</Project>

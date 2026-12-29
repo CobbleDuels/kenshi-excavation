@@ -1,0 +1,129 @@
+[b]Dig your base into the land itself.[/b] Open halls in mountains, sink pits, cut ramps between levels, and explore living caves.
+
+[b]Multiplayer and PvP.[/b] Dig with friends or tunnel into enemy bases at war. Server owners, test PvP before opening to players and tell me what you find.
+
+[b]This experimental mod is my first.[/b] Expect rough edges, back up your save, and tell me what breaks in the comments.
+
+[b]This mod needs [url=https://github.com/VlcekM/MeitouClient]MeitouClient[/url].[/b] The original Kenshi engine cannot run it, even with RE_Kenshi.
+
+[b]Source code (GPL-3.0):[/b] [url=https://github.com/Meitou-Modding-Ecosystem/kenshi-excavation]GitHub[/url]
+
+
+[h2]Digging[/h2]
+[list]
+[*]Press [b]G[/b], pick a shape and click a rock wall. The blue preview shows the dig. Planning is free.
+[*]Tunnels, round rooms, square rooms, small houses and single pick hits, in any size. Dig into rock, straight down, or a ramp to the cursor.
+[*]Shapes snap to existing walls to join rooms and tunnels.
+[*]Build on several levels: press [b]L[/b] and point past a wall of your base for stairs or a ramp, or at the floor of a large room to dig right under it.
+[*]Now and then a new room uncovers a small vein of iron or copper in its wall.
+[*]Raise the roof with [b]H[/b] for taller buildings. It takes more digging and a taller mountain.
+[*]Your people dig one bite at a time. Select them and click a shape, or press [b]F[/b] to dig all plans.
+[*]Press [b]X[/b] twice on a finished, empty dig to fill it in.
+[*]Rock keeps out acid rain, dust storms and daylight. Fires and lamps light the caves. Farms need water and wind generators make no power underground.
+[*]Works with both the Meitou interface and the classic Kenshi one.
+[/list]
+
+[h2]Building with the mountain[/h2]
+[list]
+[*][b]Underground.[/b] Build in a dig or a cave. If needed, the rock opens a hall with a way down. Buildings share it until the last one is gone.
+[*][b]Into the slope.[/b] Set a tower or house against a slope, door facing out, and the rock closes around it.
+[*][b]Gates.[/b] A gate turns to fit the mouth of a dig or cave, and rock closes around and over it. A gated cave is yours. Lock it to keep animals out.
+[/list]
+
+[h2]It is hard work[/h2]
+[list]
+[*]Diggers need a Pickaxe. Try mechanical shops, adventure shops and stone camps.
+[*]One untrained person may need most of a day for a tunnel. Labouring and Strength help.
+[*]Digging leaves Raw Stone. Haulers take it to nearby stone storage.
+[*]Pickaxes wear down and break. Right-click a worn one in the backpack to repair it with Iron Plates.
+[*]Digging makes people hungry fast. Bring food and lanterns.
+[/list]
+
+[h2]Living caves[/h2]
+[b]Where they are[/b]
+[list]
+[*]Caves open as you explore, in new and existing saves. Every world has its own.
+[*]Each cave looks and sounds like its region: moss and puddles in swamps, sand in deserts, ash in the Ashlands, seaweed on the coast.
+[*]Get close to mark a cave as unexplored. Go inside to reveal the residents on the map.
+[/list]
+[b]Who lives there[/b]
+[list]
+[*]Animal dens, bandit hideouts, faction camps, machine ruins, or nobody at all. Animals, bandits and factions are local. Camps and ruins are rare.
+[*]Bandits and hostile factions attack on sight. Other factions only attack their enemies.
+[*]Every other day, some of them go out to hunt and rob nearby. At night they come back.
+[*]There is loot on the floor, and more of it in camps and ruins.
+[*]You may find prisoners to free, a lost explorer to escort, or a caravan hiding from a storm.
+[/list]
+[b]Underground towns[/b]
+[list]
+[*]Each world starts with about 20 to 28 named towns across the map, hidden until found. A crooked hole and a winding natural cave lead in.
+[*]Hamlets, towns and cities have whole houses, residents, guards and working shops. Larger ones have patrols. Cities have a tower and a bar. The style, faction, people and animals are local. A few towns each stand in one colossal hall with natural pillars.
+[*]Find one by chance, hear rumours from travellers or people in bars, or pay a former resident to lead you there.
+[*]Some towns are ordinary. Dangerous ones have more thieves. Lawless ones sell contraband. Get caught stealing or attacking someone there and the guards come after you with a bounty on your head.
+[*]Nobody can build inside an inhabited town.
+[/list]
+[b]What they hold[/b]
+[list]
+[*]Many caves end in a vein of iron or copper that runs out. Whoever escapes tells their faction, and it comes for it. Stop them on the way and nobody knows.
+[*]In wet lands, and now and then in dry ones, water falls from the ceiling into a pool.
+[/list]
+[b]What happens when you clear one[/b]
+[list]
+[*]The nearest town likes you a little more, unless they were friends of the people you beat.
+[*]After a few days, local animals or people may move in. Ancient machines never come back.
+[*]Rivals also fight each other over caves, with or without you there.
+[/list]
+[b]Making it yours[/b]
+[list]
+[*]Outside inhabited towns, build inside or gate the mouth to claim a cave on the map. Dig rooms and tunnels from its walls.
+[*]Others may come to take it. You get a warning.
+[*]Want peace? Set 'Days until a cave changes hands' to 0.
+[/list]
+
+[h2]Multiplayer[/h2]
+[list]
+[*]Everyone on the server needs the same mod version. Joining players get it from the Workshop.
+[*]Each faction owns its digs. Only your faction can order or cancel its work, and Undo only acts on your own last shape.
+[*]Nobody can dig into another faction's base or a cave it has built in. Allies can join their digs onto yours.
+[*]Co-op teammates share the same digs and plans.
+[/list]
+
+[h2]PvP: tunnel raids[/h2]
+[list]
+[*]Only on a server with the [b]Breaching[/b] setting on, between clans at war, while players of both sides are online. Otherwise the rock is simply too hard.
+[*]You dig blind. The last wall takes three times the work and is louder.
+[*]When the tunnel breaks through, the defender gets a warning and a 'Breach' mark on the map.
+[*]To seal a breach, select idle people within 12 m on your side and click it in digging mode. Keep the entrance clear until they finish.
+[*]Use one Iron Plates and [b]Reinforce[/b] with Breaching on. The walls then take three times the work again.
+[*]If defenders go offline or clans make peace, diggers stop at the wall and wait for a new order.
+[/list]
+[b]PvP testing covers a local server with two players.[/b]
+
+[h2]Keys[/h2]
+[table]
+[tr][td]G[/td][td]Digging mode on / off[/td][/tr]
+[tr][td]1 - 5[/td][td]Shape[/td][/tr]
+[tr][td]Tab[/td][td]Into rock, down, ramp (and Reinforce on PvP servers)[/td][/tr]
+[tr][td]Shift + wheel[/td][td]Size[/td][/tr]
+[tr][td]H[/td][td]Roof height[/td][/tr]
+[tr][td]R[/td][td]Turn the shape[/td][/tr]
+[tr][td]L, or Alt + wheel[/td][td]One level down or up[/td][/tr]
+[tr][td]Click[/td][td]Place a shape, or send people to a planned one[/td][/tr]
+[tr][td]Ctrl + click[/td][td]Place without snapping[/td][/tr]
+[tr][td]F[/td][td]Dig everything planned[/td][/tr]
+[tr][td]X[/td][td]Remove the shape under the cursor, or fill in a finished one[/td][/tr]
+[tr][td]Z[/td][td]Undo the last shape[/td][/tr]
+[/table]
+The in-game guide 'How to dig a base' explains the rest.
+
+[h2]Settings[/h2]
+Digging speed, Hunger while digging, Pickaxe wear, Stone from digging, Digging sounds, Cave sounds, Cave darkness, Days until a cave changes hands, Days between rumours of towns, Thieves in underground towns, Days between guides to towns, and Breaching (on by default).
+
+[h2]Good to know[/h2]
+[list]
+[*]Back up your save before adding or updating the mod or Meitou. In older versions, a newer save's digs stay off but are kept.
+[*]On steep cliffs, tunnel entrances can show a small straight cut.
+[*]To remove the mod, open digging mode, press '?', use [b]Close all caves[/b], and save. Your own digs stay.
+[*]Using Fiefdom? Both load, but don't make a cave a town in both.
+[*]Tested on Meitou 0.56.0. Some features may switch off on newer ones.
+[/list]

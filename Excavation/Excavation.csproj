@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Excavation</AssemblyName>
+    <RootNamespace>Excavation</RootNamespace>
+    <DebugType>none</DebugType>
+    <!-- Same source, same DLL: anyone can build it and compare with the Workshop file. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- CaveView.cs changes how the terrain is drawn, which has no public API. The engine's reference assemblies leave out what is private. -->
+    <CompileUsingReferenceAssemblies>false</CompileUsingReferenceAssemblies>
+    <PublicizerRuntimeStrategies>IgnoresAccessChecksTo</PublicizerRuntimeStrategies>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ExcavationTowns" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Core/Meitou.Core.csproj" Private="false" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Data/Meitou.Data.csproj" Private="false" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Simulation/Meitou.Simulation.csproj" Private="false" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Game/Meitou.Game.csproj" Private="false" />
+    <PackageReference Include="Krafs.Publicizer" Version="2.3.2" PrivateAssets="all" />
+    <!-- What a record overrides has to keep its access. -->
+    <Publicize Include="Meitou.Core;Meitou.Data;Meitou.Simulation;MeitouClient" IncludeCompilerGeneratedMembers="false" IncludeVirtualMembers="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- What the release packager takes along. It copies items/ itself. -->
+    <None Include="Excavation.mod;meitou.json" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
