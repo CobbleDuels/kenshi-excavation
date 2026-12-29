@@ -6,7 +6,7 @@
   "assemblies": ["Excavation.dll"],
   "entry": "Excavation.Excavation",
   "lighting": {
-    "file": "underground.glsl",
+    "file": "items/underground.glsl",
     "params": {
       "level": 0.55, "mouthX": 0, "mouthZ": 0,
       "x0": 0, "z0": 0, "r0": 0, "t0": 0,

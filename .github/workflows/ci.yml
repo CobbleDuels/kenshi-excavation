@@ -1,0 +1,61 @@
+name: CI
+'on':
+  workflow_dispatch: null
+  pull_request:
+    branches:
+    - beta
+    - main
+    - release
+  push:
+    branches:
+    - beta
+    - main
+    - release
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    uses: TheIvoryDisaster/GutenStructure/.github/workflows/build-dotnet.yml@5dc76952e11014b8c75699f474734c4e444eb5ea
+  development-readiness:
+    name: Development readiness
+    if: always()
+    needs:
+    - build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Require prerequisite checks
+      env:
+        RESULTS: ${{ toJSON(needs) }}
+        TARGET: ${{ github.base_ref || github.ref_name }}
+      run: "python - <<'PYCODE'\nimport json, os\nresults = json.loads(os.environ['RESULTS'])\nrequired = list(results)\n\
+        if not required or any(results[key]['result'] != 'success' for key in required):\n    raise SystemExit('A prerequisite\
+        \ failed, was cancelled, or was skipped')\nPYCODE\n"
+  upstream-compatibility:
+    uses: TheIvoryDisaster/GutenStructure/.github/workflows/upstream-compatibility.yml@94ed9f86416632a307269bf29bc877c9a6190feb
+  package-validation:
+    uses: TheIvoryDisaster/GutenStructure/.github/workflows/package-validation.yml@5dc76952e11014b8c75699f474734c4e444eb5ea
+    with:
+      mod-folder: Excavation
+      empty-data-mod: false
+  release-readiness:
+    name: Release readiness
+    if: always()
+    needs:
+    - development-readiness
+    - upstream-compatibility
+    - package-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Require prerequisite checks
+      env:
+        RESULTS: ${{ toJSON(needs) }}
+        TARGET: ${{ github.base_ref || github.ref_name }}
+      run: "python - <<'PYCODE'\nimport json, os\nresults = json.loads(os.environ['RESULTS'])\ntarget = os.environ['TARGET']\n\
+        required = list(results) if target == 'release' else ['development-readiness']\nif not required or any(results[key]['result']\
+        \ != 'success' for key in required):\n    raise SystemExit('A prerequisite failed, was cancelled, or was skipped')\n\
+        PYCODE\n"

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3859655142"><img alt="Get it on the Steam Workshop" src="https://img.shields.io/badge/Steam_Workshop-Subscribe-1b2838?logo=steam&logoColor=white"></a>
-  <a href="https://github.com/CobbleDuels/kenshi-excavation/tags"><img alt="Latest version" src="https://img.shields.io/github/v/tag/CobbleDuels/kenshi-excavation?label=version&color=b5562f"></a>
+  <a href="https://github.com/Meitou-Modding-Ecosystem/kenshi-excavation/tags"><img alt="Latest version" src="https://img.shields.io/github/v/tag/Meitou-Modding-Ecosystem/kenshi-excavation?label=version&color=b5562f"></a>
   <img alt="MeitouClient 0.46.2 or newer" src="https://img.shields.io/badge/MeitouClient-0.46.2_or_newer-c99a5b">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b6b4e"></a>
 </p>
@@ -90,19 +90,19 @@ The in-game guide "How to dig a base" explains the rest.
 
 ## Found a bug?
 
-Open an [issue](https://github.com/CobbleDuels/kenshi-excavation/issues) or leave a comment on the [Workshop page](https://steamcommunity.com/sharedfiles/filedetails/?id=3859655142). Your Meitou version, where on the map it happened and a screenshot help a lot.
+Open an [issue](https://github.com/Meitou-Modding-Ecosystem/kenshi-excavation/issues) or leave a comment on the [Workshop page](https://steamcommunity.com/sharedfiles/filedetails/?id=3859655142). Your Meitou version, where on the map it happened and a screenshot help a lot.
 
 ## Building from source
 
 You need the .NET 11 SDK.
 
 ```
-git clone https://github.com/CobbleDuels/kenshi-excavation
-cd kenshi-excavation/mods/Excavation
+git clone https://github.com/Meitou-Modding-Ecosystem/kenshi-excavation
+cd kenshi-excavation/Excavation
 dotnet build -c Release
 ```
 
-Put `bin/Release/net11.0/Excavation.dll`, `Excavation.mod`, `meitou.json` and `underground.glsl` together in a folder named `Excavation` inside your Kenshi `mods` folder.
+Put `bin/Release/net11.0/Excavation.dll`, `Excavation.mod`, `meitou.json` and the folder `items` together in a folder named `Excavation` inside your Kenshi `mods` folder.
 
 ## Tests
 

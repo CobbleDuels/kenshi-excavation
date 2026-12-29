@@ -1,0 +1,20 @@
+# Writes the description of each pull request into main or release from its commit messages, on every push (GutenStructure
+# docs/promotion-description.md). Notes below the end marker are kept. Never a required check.
+name: Promotion description
+
+on:
+  pull_request:
+    branches: [main, release]
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  describe:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: TheIvoryDisaster/GutenStructure/.github/workflows/promotion-description.yml@d1635de313d3842e8152653e7979c865c57b2409
+    with:
+      tools-ref: d1635de313d3842e8152653e7979c865c57b2409

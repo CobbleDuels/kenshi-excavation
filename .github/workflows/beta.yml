@@ -1,0 +1,29 @@
+# Publishes Excavation from beta as GitHub prereleases on every merge, so each upstream Meitou build the engine moves to (engine-update.yml)
+# has a matching mod build to play: excavation-<version>-beta.<commit> (never moved) and rolling excavation-beta (Excavation-beta.zip).
+# Packaging: GutenStructure package-meitou-mod.yml, pinned to a commit that packs items/ and imported models.
+name: Beta prerelease
+
+on:
+  push:
+    branches: [beta]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  beta:
+    # The template itself publishes nothing; a repository created from it does.
+    if: github.ref == 'refs/heads/beta' && github.repository != 'Meitou-Modding-Ecosystem/MeitouModTemplate'
+    permissions:
+      contents: write
+    uses: TheIvoryDisaster/GutenStructure/.github/workflows/package-meitou-mod.yml@5dc76952e11014b8c75699f474734c4e444eb5ea
+    with:
+      mod-folder: Excavation
+      slug: excavation
+      channel: beta
+      test-project: .
+      empty-data-mod: false

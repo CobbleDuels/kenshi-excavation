@@ -15,7 +15,7 @@
     <PackageReference Include="Krafs.Publicizer" Version="2.3.2" PrivateAssets="all" ExcludeAssets="contentFiles" />
     <Publicize Include="Excavation" />
     <!-- Not beside the tests: the game's mod loader has to load it, from the folder below. -->
-    <ProjectReference Include="../../mods/Excavation/Excavation.csproj" Private="false" />
+    <ProjectReference Include="../../Excavation/Excavation.csproj" Private="false" />
   </ItemGroup>
   <ItemGroup>
     <!-- Where to look for the game by default. -->
@@ -23,8 +23,9 @@
   </ItemGroup>
   <Target Name="PackMod" AfterTargets="Build">
     <ItemGroup>
-      <ModFile Include="../../mods/Excavation/bin/$(Configuration)/$(TargetFramework)/Excavation.dll;../../mods/Excavation/Excavation.mod;../../mods/Excavation/meitou.json;../../mods/Excavation/underground.glsl" />
+      <ModFile Include="../../Excavation/bin/$(Configuration)/$(TargetFramework)/Excavation.dll;../../Excavation/Excavation.mod;../../Excavation/meitou.json" />
     </ItemGroup>
     <Copy SourceFiles="@(ModFile)" DestinationFolder="$(OutDir)mod/Excavation" />
+    <Copy SourceFiles="../../Excavation/items/underground.glsl" DestinationFolder="$(OutDir)mod/Excavation/items" />
   </Target>
 </Project>

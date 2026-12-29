@@ -9,4 +9,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="ExcavationTowns" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- What the release packager takes along. It copies items/ itself. -->
+    <None Include="Excavation.mod;meitou.json" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

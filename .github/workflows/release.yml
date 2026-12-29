@@ -1,0 +1,46 @@
+# Releases the mod: every push to release reads the version from its meitou.json and, unless the tag <slug>-v<version> exists,
+# creates that tag at the release head and publishes <MOD_FOLDER>-<version>.zip (with its SHA-256) holding the folder to drop into
+# Kenshi/mods/, all in one run. A hand-pushed tag (tools/Tag-Release.ps1) does the same as a fallback. Packaging: GutenStructure
+# package-meitou-mod.yml (pinned). Rename Excavation / excavation below with the mod (README "Use this template").
+name: Release
+
+on:
+  push:
+    branches: [release]
+    tags: ["excavation-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release-gate:
+    permissions:
+      contents: read
+    uses: TheIvoryDisaster/GutenStructure/.github/workflows/release-gate.yml@70d71946382f5f1e16c3dbe1168366bc3cd10a46
+
+  release:
+    needs: release-gate
+    permissions:
+      contents: write
+    uses: TheIvoryDisaster/GutenStructure/.github/workflows/package-meitou-mod.yml@70d71946382f5f1e16c3dbe1168366bc3cd10a46
+    with:
+      mod-folder: Excavation
+      slug: excavation
+      channel: release
+      test-project: .
+      empty-data-mod: false
+
+  # Adds the release's zip to the mod's Nexus Mods page. Runs only with the repository variable NEXUS_FILE_ID set, and uploads only with
+  # NEXUS_API_KEY in the nexus-mods environment (GutenStructure docs/nexus-mods.md); without them it does nothing.
+  nexus:
+    needs: release
+    if: needs.release.outputs.skipped != 'true' && vars.NEXUS_FILE_ID != ''
+    permissions:
+      contents: read
+    uses: TheIvoryDisaster/GutenStructure/.github/workflows/upload-nexus-mods.yml@44f2e851cac6e5926263fe7e2add39baae89c20c
+    with:
+      mod-folder: Excavation
+      slug: excavation
+      tag: ${{ needs.release.outputs.tag }}
+      file-id: ${{ vars.NEXUS_FILE_ID }}
+      mod-id: ${{ vars.NEXUS_MOD_ID }}
