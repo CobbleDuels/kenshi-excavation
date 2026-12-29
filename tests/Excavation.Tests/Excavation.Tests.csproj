@@ -4,6 +4,8 @@
     <MeitouPublicized>true</MeitouPublicized>
     <!-- The reference assembly of the mod leaves out what is private. -->
     <CompileUsingReferenceAssemblies>false</CompileUsingReferenceAssemblies>
+    <!-- The game comes from the package the tests run on, not from the engine the mod is built with. -->
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
     <!-- The attribute that lets the tests in at run time comes with Meitou.References already (see Runner.cs). -->
     <NoWarn>$(NoWarn);CS0436</NoWarn>
     <PublicizerRuntimeStrategies>Unsafe</PublicizerRuntimeStrategies>

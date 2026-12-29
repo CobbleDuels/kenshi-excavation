@@ -94,10 +94,10 @@ Open an [issue](https://github.com/Meitou-Modding-Ecosystem/kenshi-excavation/is
 
 ## Building from source
 
-You need the .NET 11 SDK.
+You need the .NET 11 SDK. The mod builds against the game's own source, which comes as a git submodule in `engine`.
 
 ```
-git clone https://github.com/Meitou-Modding-Ecosystem/kenshi-excavation
+git clone --recurse-submodules --shallow-submodules https://github.com/Meitou-Modding-Ecosystem/kenshi-excavation
 cd kenshi-excavation/Excavation
 dotnet build -c Release
 ```
