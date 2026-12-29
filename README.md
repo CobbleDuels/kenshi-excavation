@@ -110,12 +110,12 @@ Put `bin/Release/net11.0/Excavation.dll`, `Excavation.mod`, `meitou.json` and th
 
 ```
 cd tests/Excavation.Tests
-dotnet run -c Release
+dotnet run -c Release -p:MeitouVersion=0.56.0
 ```
 
 It checks that caves and towns go on living without an error, that a base survives loading and importing a save, that digs stay with their clan when other mods come or go, that a base can be given to another clan, and that hundreds of digs still run fast. Run it before a release and when a new MeitouClient comes out.
 
-- For another Meitou version: `dotnet run -c Release -p:MeitouVersion=0.46.2`. That version has to be installed.
+- `MeitouVersion` is the Meitou version to test on. That version has to be installed. The tests do not compile against the oldest version the mod supports.
 - `-- --kenshi <folder>` and `-- --meitou <folder>` if they are not in the usual place.
 - `-- import` runs only the tests with "import" in their name.
 - `-- --mod <folder>` tests another build of the mod, to see since when something is broken.
