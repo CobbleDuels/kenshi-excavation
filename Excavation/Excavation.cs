@@ -100,7 +100,11 @@ public sealed class Excavation : IMod, IModDataPhase
         Net.Install(c);
         Hooks.Part(c, "Halls", () => Halls.Prepare(c));
         c.AddSystem("town-places", _ => new TownPlaces(c.Terrain), anchor);
-        c.AddSystem("digs", _ => _digWork = new DigWork(c.Id, _settings, c.Terrain, job), anchor);
+        c.AddSystem("digs", _ =>
+        {
+            Surface.Look();
+            return _digWork = new DigWork(c.Id, _settings, c.Terrain, job);
+        }, anchor);
         c.AddSystem("chests", _ => new Chests(c.Id), anchor);
         c.AddSystem("guests", _ => new CaveGuests(c.Id), anchor);
         c.AddSystem("taken", _ => new TakenCaves(), anchor);
@@ -127,6 +131,7 @@ public sealed class Excavation : IMod, IModDataPhase
         Hooks.Part(c, "TownGround", () => TownGround.Install(c, () => _layout, () => _activity));
         Hooks.Part(c, "NavigationSync", () => NavigationSync.Install(c));
         Hooks.Part(c, "Vehicles", () => Vehicles.Install(c));
+        Surface.Install(c);
         Hooks.Part(c, "TownStock", () => TownStock.Install(c));
         Hooks.Part(c, "Hologram", () => Hologram.Install(c));
         Hooks.Part(c, "Stones", () => Stones.Install(c, () => _digWork?.PublishedDigs ?? _layout?.Digs ?? []));
