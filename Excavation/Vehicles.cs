@@ -36,7 +36,11 @@ sealed class Vehicles(string mod, Func<float, float, float> baseHeight)
     internal void Follow(World world, IEnumerable<Dig> digs, Cave[] caves, IReadOnlyCollection<FloorGeometry> floors)
     {
         if (!_looked) Find(world);
-        if (_system is null) return;
+        if (_system is null)
+        {
+            if (Surface.Asked) Cover(world, digs, caves, floors);
+            return;
+        }
         try
         {
             if (_ground is null || !ReferenceEquals(_environment!.GetValue(_system), _ground))
@@ -45,14 +49,9 @@ sealed class Vehicles(string mod, Func<float, float, float> baseHeight)
                 _environment.SetValue(_system, _ground);
                 (_patches, _caves) = (null, null);
             }
-            var now = world.Terrain.Patches;
-            if (ReferenceEquals(now, _patches) && ReferenceEquals(caves, _caves) && floors.Count == _floors) return;
-            if (!ReferenceEquals(now, _patches)) Forget(now, _patches ?? TerrainPatches.Empty);
-            (_patches, _caves, _floors) = (now, caves, floors.Count);
-
-            var outside = Outside.Of(now, mod, digs.Select(d => d.View()), caves,
-                d => caves.Any(c => LeadsOutOf(c, d)) ? null : d.Entrance(), (cave, trench) => cave.Entrance(trench));
-            var cover = new RockCover(now, outside, baseHeight, [.. floors.SelectMany(f => f.Slabs.Append(f.Ramp))]);
+            var before = _patches;
+            if (Cover(world, digs, caves, floors) is not { } cover) return;
+            if (!ReferenceEquals(_patches, before)) Forget(_patches!, before ?? TerrainPatches.Empty);
             _ground.Put(cover);
             s_cover = cover;
         }
@@ -61,6 +60,19 @@ sealed class Vehicles(string mod, Func<float, float, float> baseHeight)
             _system = null;
             Console.Error.WriteLine($"excavation  the support for vehicles is off: {e.GetBaseException().Message}");
         }
+    }
+
+    /// The rock over all that is dug, made again when that changed; null while it is the same.
+    RockCover? Cover(World world, IEnumerable<Dig> digs, Cave[] caves, IReadOnlyCollection<FloorGeometry> floors)
+    {
+        var now = world.Terrain.Patches;
+        if (ReferenceEquals(now, _patches) && ReferenceEquals(caves, _caves) && floors.Count == _floors) return null;
+        (_patches, _caves, _floors) = (now, caves, floors.Count);
+        var outside = Outside.Of(now, mod, digs.Select(d => d.View()), caves,
+            d => caves.Any(c => LeadsOutOf(c, d)) ? null : d.Entrance(), (cave, trench) => cave.Entrance(trench));
+        var cover = new RockCover(now, outside, baseHeight, [.. floors.SelectMany(f => f.Slabs.Append(f.Ramp))]);
+        Surface.Put(cover);
+        return cover;
     }
 
     static bool LeadsOutOf(Cave c, DigView d) => d.Plan.Link == 0 && new Tunnel(d.Plan, d.Floor, 0) is var t
@@ -226,6 +238,23 @@ sealed record RockCover(TerrainPatches Ground, TerrainPatches Outside, Func<floa
                 Vector3 Top((Vector3 At, bool Covered, bool Open) p) => p.Open ? p.At with { Y = MathF.Max(p.At.Y, edge) } : p.At;
                 triangles.AddRange([Top(a), Top(b), Top(c), Top(b), Top(d), Top(c)]);
             }
+    }
+
+    /// How high the mountain stands over a dig or a cave, between its points as the game's own ground; null where none is over it.
+    internal float? Top(float x, float z)
+    {
+        var (column, row) = WorldLayout.ToSample(x, z);
+        int c = Math.Clamp((int)column, 0, WorldLayout.HeightmapSize - 2), r = Math.Clamp((int)row, 0, WorldLayout.HeightmapSize - 2);
+        if (!Ground.All.Any(p => p.Column0 <= c + 1 && p.Row0 <= r + 1 && p.Column1 > c && p.Row1 > r)) return null;
+        var (a, b, d, e) = (Point(c, r), Point(c + 1, r), Point(c, r + 1), Point(c + 1, r + 1));
+        if (!(a.Covered || b.Covered || d.Covered || e.Covered)) return null;
+        // As in Add: over the way in the rock goes on level to its edge.
+        float edge = float.MaxValue;
+        foreach (var p in (ReadOnlySpan<(Vector3 At, bool Covered, bool Open)>)[a, b, d, e])
+            if (p.Covered) edge = MathF.Min(edge, p.At.Y);
+        float High((Vector3 At, bool Covered, bool Open) p) => p.Open ? MathF.Max(p.At.Y, edge) : p.At.Y;
+        float u = Math.Clamp((float)column - c, 0, 1), v = Math.Clamp((float)row - r, 0, 1);
+        return (High(a) * (1 - u) + High(b) * u) * (1 - v) + (High(d) * (1 - u) + High(e) * u) * v;
     }
 
     /// On the floor of a dig or a cave, not on the mountain over it.
