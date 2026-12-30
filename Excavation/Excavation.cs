@@ -75,6 +75,7 @@ public sealed class Excavation : IMod, IModDataPhase
     IReadOnlyDictionary<int, Cave> _residents = new Dictionary<int, Cave>();
     DigActivity? _residentActivity;
     DigLayouts? _residentLayout;
+    readonly List<Hologram.Figure> _figures = [];
     string? _pointed;
     string? _filling; // the finished dig X was pressed on once
     int _warned, _known; // how often the player was told of what this version of the game lacks, and of how much
@@ -559,11 +560,11 @@ public sealed class Excavation : IMod, IModDataPhase
             if (activity.Diggers.Contains(_faction)) Hooks.Run("digging guide", Guide.Introduce);
         }
 
-        var figures = new List<Hologram.Figure>();
-        Hooks.Run("drawing of plans", () => DrawPlans(frame, figures));
-        if (DigMode.Active) Hooks.Run("aim", () => AimAndPlace(frame, figures));
-        else Hooks.Run("halls around buildings", () => DrawHall(figures));
-        Hologram.Figures = [.. figures.Take(Hologram.Slots)];
+        _figures.Clear();
+        Hooks.Run("drawing of plans", () => DrawPlans(frame, _figures));
+        if (DigMode.Active) Hooks.Run("aim", () => AimAndPlace(frame, _figures));
+        else Hooks.Run("halls around buildings", () => DrawHall(_figures));
+        Hologram.Figures = _figures.Count == 0 ? [] : [.. _figures.Take(Hologram.Slots)];
         Warn(frame);
     }
 
@@ -585,9 +586,24 @@ public sealed class Excavation : IMod, IModDataPhase
             if (figures.Count < Hologram.Slots) figures.Add(Hologram.From(piece, float.MinValue, Hologram.Blue, 0.8f, 0.6f));
     }
 
+    bool HasOpenDigs()
+    {
+        var digs = Digs;
+        for (int i = 0; i < digs.Length; i++)
+            if (digs[i].Owner == _faction && !digs[i].Finished) return true;
+        return false;
+    }
+
     /// What is left of each dig, and the numbers of the panel.
     void DrawPlans(ModFrame frame, List<Hologram.Figure> figures)
     {
+        if (!DigMode.Active && !HasOpenDigs())
+        {
+            DigMode.Digs = [];
+            DigMode.Droppable = 0;
+            DigMode.Planned = (0, 0, 0);
+            return;
+        }
         // Out of the mode, only a faint drawing on ground and rock; in the mode, the whole base through them, with the finished parts very faint.
         var center = frame.CameraTarget;
         float Far(DigView o) => Vector2.Distance(o.Plan.Origin, new(center.X, center.Z));

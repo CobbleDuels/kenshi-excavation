@@ -80,16 +80,20 @@ public sealed class Cave : ICavity
     public readonly Passage Passage = new();
     public int EmptyChecks; // checks in a row with nobody standing
 
+    Vector3[]? _rooms;
+    float[]? _radii;
+    Vector3[]? _patrolPoints;
+
     IEnumerable<Segment> WideSegments => Segments.Where(t => t.WidthA >= 60);
 
     /// The center of each room, on the floor.
-    public Vector3[] Rooms => [.. WideSegments.Select(t => FloorPoint(Chambered ? TownPlan.Street(t) : (t.A + t.B) / 2))];
+    public Vector3[] Rooms => _rooms ??= [.. WideSegments.Select(t => FloorPoint(Chambered ? TownPlan.Street(t) : (t.A + t.B) / 2))];
 
     /// Half the width of each room, in the same order.
-    public float[] Radii => [.. WideSegments.Select(t => t.WidthA)];
+    public float[] Radii => _radii ??= [.. WideSegments.Select(t => t.WidthA)];
 
     /// Where a patrol walks: the middle of the corridors and around the rooms.
-    public Vector3[] PatrolPoints => [.. Segments.Skip(2).Where(t => t.WidthA < 60).Select(t => FloorPoint((t.A + t.B) / 2)),
+    public Vector3[] PatrolPoints => _patrolPoints ??= [.. Segments.Skip(2).Where(t => t.WidthA < 60).Select(t => FloorPoint((t.A + t.B) / 2)),
         .. WideSegments.SelectMany(t => Enumerable.Range(0, t.WidthA > 110 ? 8 : 3).Select(i => FloorPoint((t.A + t.B) / 2 + t.WidthA * 0.62f * AroundPoint(i * MathF.Tau / (t.WidthA > 110 ? 8 : 3)))))];
 
     /// Away from the mouth, turned to one side.
@@ -159,7 +163,10 @@ public sealed class Cave : ICavity
         Reach = Vector2.Distance(_min, _max) / 2;
         Heights = (Origin.Y - 2, segments.Max(t => MathF.Max(t.FloorA + 1.6f * t.HeightA, t.FloorB + 1.6f * t.HeightB)) + 30);
         if (Colossal is { } high) Heights = (Heights.Min, MathF.Max(Heights.Max, high.Base + ColossalHall.Roof + 60));
+        MouthFloor = FloorAt(mouth.X, mouth.Y);
     }
+
+    internal float MouthFloor { get; }
 
     public string Signature => $"{Id} {Seed}";
     public Vector3 Origin { get; }

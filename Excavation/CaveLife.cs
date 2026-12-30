@@ -320,15 +320,33 @@ sealed class CaveMap : IUiExtension
 {
     static readonly Vector4 Red = new(0.95f, 0.45f, 0.35f, 1), Green = new(0.55f, 0.9f, 0.5f, 1), Grey = new(0.75f, 0.75f, 0.7f, 1), Yellow = new(0.95f, 0.85f, 0.45f, 1);
 
+    DigOptions? _options;
+    DigLayouts? _layout;
+    OreRocks? _rocks;
+    int _faction = int.MinValue;
+    UiMapMarker[] _markers = [];
+
     public string Id => "excavation-map";
 
     public void Register(UiRegistration registration) => registration.AddMapMarkers(m => Markers(m.Snapshot));
 
-    static IEnumerable<UiMapMarker> Markers(WorldSnapshot snapshot)
+    IReadOnlyList<UiMapMarker> Markers(WorldSnapshot snapshot)
     {
-        if (snapshot.Extra<DigOptions>() is not { } options || snapshot.Extra<DigLayouts>() is not { } layout) yield break;
+        var options = snapshot.Extra<DigOptions>();
+        var layout = snapshot.Extra<DigLayouts>();
+        if (options is null || layout is null) return [];
         int faction = snapshot.Viewer.Faction;
-        var rocks = snapshot.Extra<OreRocks>()?.Rocks ?? [];
+        var rocks = snapshot.Extra<OreRocks>();
+        if (ReferenceEquals(options, _options) && ReferenceEquals(layout, _layout) && ReferenceEquals(rocks, _rocks) && faction == _faction)
+            return _markers;
+        (_options, _layout, _rocks, _faction) = (options, layout, rocks, faction);
+        _markers = BuildMarkers(options, layout, rocks?.Rocks ?? [], faction);
+        return _markers;
+    }
+
+    static UiMapMarker[] BuildMarkers(DigOptions options, DigLayouts layout, OreRock[] rocks, int faction)
+    {
+        var list = new List<UiMapMarker>();
         for (int i = 0; i < layout.Caves.Length; i++)
         {
             var c = layout.Caves[i];
@@ -339,7 +357,7 @@ sealed class CaveMap : IUiExtension
                 string name = TownPlaces.NameOf(c.Seed);
                 int rooms = layout.Digs.Count(d => d.Finished && DigWork.TownOf(d.Planner) == c.Id);
                 string about = name == known ? known : Words.Of($"{name}\n{known}");
-                yield return new(c.Mouth, "SmallPlace", Green, name, rooms == 0 ? about : $"{about}\n{Words.Of("Rooms dug")}\t{rooms}", 0, 0.8f);
+                list.Add(new(c.Mouth, "SmallPlace", Green, name, rooms == 0 ? about : $"{about}\n{Words.Of("Rooms dug")}\t{rooms}", 0, 0.8f));
                 continue;
             }
             var (group, color, row) = survey.Owner == faction ? ("Outpost", Green, survey.Gated ? "Your base" : "Yours") : known switch
@@ -349,7 +367,8 @@ sealed class CaveMap : IUiExtension
             // The ore is known only to who has been in there.
             string ore = Array.Find(rocks, o => o.Cave == c.Id) is { } rock && rock.Seen.Contains(faction)
                 ? $"\n{(rock.Kind == OreKind.Copper ? "Copper" : "Iron")}\t{(rock.Left > 0 ? rock.Left : "Exhausted")}" : "";
-            yield return new(c.Mouth, group, color, Words.Of("Cave"), Words.Of($"Cave\nLast seen\t{row}{ore}"), 0, 0.8f);
+            list.Add(new(c.Mouth, group, color, Words.Of("Cave"), Words.Of($"Cave\nLast seen\t{row}{ore}"), 0, 0.8f));
         }
+        return [.. list];
     }
 }

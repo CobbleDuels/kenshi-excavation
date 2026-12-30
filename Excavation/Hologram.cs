@@ -31,6 +31,15 @@ public static class Hologram
 
     static readonly PostTexture Profiles = new(Columns, Slots, PostTextureFormat.Rgba8, PostTextureFilter.Linear);
     static readonly byte[] Pixels = new byte[Columns * Slots * 4];
+    static readonly string[] UA = UniformNames("uA"), UB = UniformNames("uB"), UC = UniformNames("uC"), UD = UniformNames("uD"), UE = UniformNames("uE");
+    static Figure[]? _uploadedFigures;
+
+    static string[] UniformNames(string name)
+    {
+        var names = new string[Slots];
+        for (int i = 0; i < Slots; i++) names[i] = $"{name}[{i}]";
+        return names;
+    }
 
     public static void Install(ModContext c) => c.AddPostPass(new PostPass("excavation preview", Shader) { Prepare = Prepare });
 
@@ -73,20 +82,22 @@ public static class Hologram
         q.Set("uUp", new Vector3(v.M12, v.M22, v.M32) * (q.TopDown ? -high : high));
         q.Set("uBack", new Vector3(v.M13, v.M23, v.M33));
         q.Set("uPixel", 2 * high / q.Height);
+        bool changed = !ReferenceEquals(figures, _uploadedFigures);
+        if (changed) _uploadedFigures = figures;
         for (int i = 0; i < Slots; i++)
         {
             if (i >= figures.Length)
             {
-                q.Set($"uA[{i}]", Vector4.Zero);
+                q.Set(UA[i], Vector4.Zero);
                 continue;
             }
             var f = figures[i];
-            q.Set($"uA[{i}]", new Vector4(f.Origin - q.Eye, (float)f.Style));
-            q.Set($"uB[{i}]", new Vector4(f.Forward, f.From, f.To));
-            q.Set($"uC[{i}]", f.Style == Style.Tunnel ? new(f.Start, f.End, f.Plan.Z, 0) : f.Plan);
-            q.Set($"uD[{i}]", new Vector4(f.Color, f.Intensity));
-            q.Set($"uE[{i}]", new Vector4(f.Top, f.XRay, f.Pulse, f.Open ? 1 : 0));
-            if (f.Profile is not { } profile) continue;
+            q.Set(UA[i], new Vector4(f.Origin - q.Eye, (float)f.Style));
+            q.Set(UB[i], new Vector4(f.Forward, f.From, f.To));
+            q.Set(UC[i], f.Style == Style.Tunnel ? new(f.Start, f.End, f.Plan.Z, 0) : f.Plan);
+            q.Set(UD[i], new Vector4(f.Color, f.Intensity));
+            q.Set(UE[i], new Vector4(f.Top, f.XRay, f.Pulse, f.Open ? 1 : 0));
+            if (!changed || f.Profile is not { } profile) continue;
             for (int x = 0; x < Columns; x++)
             {
                 int n = (i * Columns + x) * 4;
@@ -94,7 +105,7 @@ public static class Hologram
                 Pixels[n + 1] = Byte(profile[x].Height / MaxHeight);
             }
         }
-        Profiles.SetPixels(Pixels);
+        if (changed) Profiles.SetPixels(Pixels);
         q.Bind("uProfiles", Profiles);
 
         static byte Byte(float f) => (byte)MathF.Round(Math.Clamp(f, 0, 1) * 255);

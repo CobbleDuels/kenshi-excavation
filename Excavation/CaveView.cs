@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -35,6 +36,14 @@ static class CaveView
     static bool _drawCavities;
     internal static readonly string Root = Path.Combine(Path.GetTempPath(), "excavation-mod"), Folder = Path.Combine(Root, Environment.ProcessId.ToString()); // one per running game
     static readonly FieldInfo? Host = Hooks.Find(() => Hooks.UniqueField(typeof(CameraSync), typeof(GameHost)));
+    static readonly Func<CameraSync, GameHost>? GetHost = CompileHostGetter();
+
+    static Func<CameraSync, GameHost>? CompileHostGetter()
+    {
+        if (Host is null) return null;
+        var param = Expression.Parameter(typeof(CameraSync), "sync");
+        return Expression.Lambda<Func<CameraSync, GameHost>>(Expression.Field(param, Host), param).Compile();
+    }
     const int LoadingFrames = 600; // at most
     static readonly Vector2[] Sides = [new(5, 0), new(-5, 0), new(0, 5), new(0, -5)];
 
@@ -64,7 +73,7 @@ static class CaveView
     static readonly ConcurrentDictionary<(string, Vector2), Mood> Moods = []; // another save can have a cave of the same name elsewhere
 
     sealed record Rendered((string Key, Vector3? Tint, ModMesh[] Meshes)[] Parts, string[] Files, InteriorVolume Hole, InteriorVolume InsideMask,
-        (string Key, Vector3? Tint, ModMesh Mesh)? Screen)
+        (string Key, Vector3? Tint, ModMesh[] Shown, ModMesh[] Hidden)? Screen)
     {
         public Vector3[] Glows { get; init; } = [];
         public ModMesh[] Falls { get; init; } = [];
@@ -111,11 +120,6 @@ static class CaveView
         static float Square(float v) => v * v;
     }
 
-    static IEnumerable<ICavity> Around(float x, float z)
-    {
-        var s = _spaces;
-        for (int i = s.Next(0, x, z); i < s.All.Length; i = s.Next(i + 1, x, z)) yield return s.All[i];
-    }
     static volatile Cave[] _indoorTowns = [];
     static readonly InteriorVolume Interior = new("excavation", [], 0, 0);
     internal static volatile (FloorGeometry Floor, bool Hidden)[] Floors = [];
@@ -201,7 +205,7 @@ static class CaveView
         _eye = eye;
         foreach (var (hole, insideMask, behind) in _holes)
             if (Vector3.Distance(hole.Node.Translation, eye) < range + 1000) into.Add(behind.Inside(eye) > 0 ? insideMask : hole);
-        into.AddRange(Fused.Near(eye, range));
+        Fused.AddNear(eye, range, into);
     }
 
     /// The game takes the path of a mask as one inside its own folder and drops the slash it starts with. On Linux and Android that slash is what makes
@@ -211,7 +215,13 @@ static class CaveView
         if (__result is null && recordPath?.StartsWith(Folder, StringComparison.Ordinal) == true && File.Exists(recordPath)) __result = recordPath;
     }
 
-    internal static bool IsCave(InteriorVolume volume) => Array.Exists(_holes, h => ReferenceEquals(h.Hole, volume) || ReferenceEquals(h.InsideMask, volume));
+    internal static bool IsCave(InteriorVolume volume)
+    {
+        var holes = _holes;
+        for (int i = 0; i < holes.Length; i++)
+            if (ReferenceEquals(holes[i].Hole, volume) || ReferenceEquals(holes[i].InsideMask, volume)) return true;
+        return false;
+    }
 
     /// The game decides whether the eye is inside by the convex outline; here the cavity decides.
     static bool EyeInside(InteriorVolume volume, Vector3 eye, ref bool __result)
@@ -428,8 +438,12 @@ static class CaveView
     {
         ICavity? best = null;
         float room = 0;
-        foreach (var t in Around(p.X, p.Z))
+        var s = _spaces;
+        for (int i = s.Next(0, p.X, p.Z); i < s.All.Length; i = s.Next(i + 1, p.X, p.Z))
+        {
+            var t = s.All[i];
             if (t.Inside(p) is var inside && inside > room) (best, room) = (t, inside);
+        }
         return best;
     }
 
@@ -437,8 +451,12 @@ static class CaveView
     {
         ICavity? best = null;
         float room = float.NegativeInfinity;
-        foreach (var t in Around(x, z))
+        var s = _spaces;
+        for (int i = s.Next(0, x, z); i < s.All.Length; i = s.Next(i + 1, x, z))
+        {
+            var t = s.All[i];
             if (t.InPlan(x, z) && t.Inside(new(x, t.FloorAt(x, z) + 4, z)) is var inside && inside > room) (best, room) = (t, inside);
+        }
         return best;
     }
 
@@ -448,8 +466,12 @@ static class CaveView
         if (Floors.Length == 0) return Under(x, z);
         ICavity? best = null;
         float highest = float.NegativeInfinity;
-        foreach (var t in Around(x, z))
+        var s = _spaces;
+        for (int i = s.Next(0, x, z); i < s.All.Length; i = s.Next(i + 1, x, z))
+        {
+            var t = s.All[i];
             if (t.InPlan(x, z) && t.FloorAt(x, z) is var floor && y >= floor - 24 && floor > highest && t.Inside(new(x, floor + 4, z)) > 0) (best, highest) = (t, floor);
+        }
         return best ?? Under(x, z);
     }
 
@@ -530,8 +552,12 @@ static class CaveView
     static float Lowest(ICavity cavity, float x, float z)
     {
         float floor = cavity.FloorAt(x, z);
-        foreach (var t in Around(x, z))
+        var s = _spaces;
+        for (int i = s.Next(0, x, z); i < s.All.Length; i = s.Next(i + 1, x, z))
+        {
+            var t = s.All[i];
             if (t != cavity && t.InPlan(x, z) && t.FloorAt(x, z) is var other && other < floor && t.Inside(new(x, other + 4, z)) > 0) floor = other;
+        }
         return floor;
     }
 
@@ -550,8 +576,40 @@ static class CaveView
     /// The mouse ray stops at the first visible rock, counting the hole; in a tunnel the floor counts.
     static bool ClickGround(WorldPicking __instance, Vector3 origin, Vector3 direction, float maxDistance, ref Vector3? __result)
     {
-        if ((_tunnels.Length == 0 && Floors.Length == 0) || __instance.GroundHidden) return true;
+        if ((_tunnels.Length == 0 && Floors.Length == 0) || __instance.GroundHidden || !RayHitsAny(origin, direction, maxDistance)) return true;
         __result = AimPoint(origin, direction, maxDistance);
+        return false;
+    }
+
+    static bool RayHitsAny(Vector3 origin, Vector3 direction, float maxDistance)
+    {
+        float lenSq = direction.LengthSquared();
+        if (lenSq <= 1e-8f) return true;
+        float invLenSq = 1f / lenSq;
+
+        bool Hits(Vector3 centre, float radius)
+        {
+            float t = Math.Clamp(Vector3.Dot(centre - origin, direction) * invLenSq, 0f, maxDistance);
+            return Vector3.DistanceSquared(origin + direction * t, centre) <= radius * radius;
+        }
+
+        var spaces = _spaces.All;
+        for (int i = 0; i < spaces.Length; i++)
+        {
+            var c = spaces[i];
+            if (Hits(c.Origin, c.Reach + 30f)) return true;
+        }
+        var floors = Floors;
+        for (int i = 0; i < floors.Length; i++)
+            if (Hits(floors[i].Floor.Origin, 720f)) return true;
+        var fused = Fused.StandingList;
+        for (int i = 0; i < fused.Length; i++)
+        {
+            var f = fused[i];
+            float halfH = (f.Top - f.Floor) * 0.5f;
+            float r = MathF.Max(f.Radius, halfH) + 30f;
+            if (Hits(new Vector3(f.Center.X, f.Floor + halfH, f.Center.Y), r)) return true;
+        }
         return false;
     }
 
@@ -604,8 +662,14 @@ static class CaveView
         if (CavityAt(x, z, c._pivotY) is not { } t) return null;
         float floor = t.FloorAt(x, z);
         // Where pieces join, the highest ceiling of that level counts: the end of a small one is lower than the camera, which would come out over the mountain.
-        return Height(x, z) > floor + 20
-            && Array.Exists(_tunnels, v => v.InPlan(x, z) && MathF.Abs(v.FloorAt(x, z) - floor) < 10 && c._pivotY < v.Ceiling(x, z)) ? t : null;
+        if (Height(x, z) <= floor + 20) return null;
+        var s = _spaces;
+        for (int i = s.Next(0, x, z); i < s.All.Length; i = s.Next(i + 1, x, z))
+        {
+            var v = s.All[i];
+            if (v.InPlan(x, z) && MathF.Abs(v.FloorAt(x, z) - floor) < 10 && c._pivotY < v.Ceiling(x, z)) return t;
+        }
+        return null;
     }
 
     /// Whoever is underground stays on the floor; whoever walks over the top stays on top.
@@ -646,7 +710,7 @@ static class CaveView
     /// so it also works for the camera that follows a character.
     static void StopAtRock(CameraSync __instance)
     {
-        var game = (GameHost)Host!.GetValue(__instance)!;
+        var game = GetHost!(__instance);
         _fits = float.PositiveInfinity;
         if (_tunnels.Length == 0) return;
         var camera = game.Camera;
@@ -901,7 +965,18 @@ static class CaveView
     }
 
     /// How far inside a tunnel or cave, negative in the rock.
-    internal static float Room(Vector3 p) => _tunnels.Length == 0 ? -100 : Around(p.X, p.Z).Select(t => t.InPlan(p.X, p.Z) ? t.Inside(p) : -100).Append(-100).Max();
+    internal static float Room(Vector3 p)
+    {
+        var s = _spaces;
+        if (s.All.Length == 0) return -100;
+        float best = -100;
+        for (int i = s.Next(0, p.X, p.Z); i < s.All.Length; i = s.Next(i + 1, p.X, p.Z))
+        {
+            var t = s.All[i];
+            if (t.InPlan(p.X, p.Z) && t.Inside(p) is var inside && inside > best) best = inside;
+        }
+        return best;
+    }
 
     /// What the mountain is made of there, for rock that is seen in the open.
     /// The level ground there, like the terrain draws it.
@@ -943,67 +1018,131 @@ static class CaveView
     {
         _drawCavities = false;
         (_holes, _tunnels, _undrawn, _indoorTowns, _seen) = ([], [], [], [], default);
+        (_renderDigs, _renderCaves, _renderWorkPending) = (null, null, true);
+        (_prevVisibleCaves, _prevVisibleWho, _openCavities) = ([], [], []);
     }
+
+    static DigView[]? _renderDigs;
+    static Cave[]? _renderCaves;
+    static float _renderDarkness = float.NaN;
+    static object? _renderFused;
+    static bool _renderWorkPending = true;
+    static readonly List<Cave> VisibleCaveBuf = [];
+    static Cave[] _prevVisibleCaves = [];
+    static string[] _prevVisibleWho = [];
+    static (string Id, ICavity Cavity)[] _openCavities = [];
+    static readonly List<WorldLight> LampBuf = [];
+    static readonly HashSet<string> LoadedMeshes = new(StringComparer.Ordinal);
+    static int _renderFrame, _loadedFrame = -1;
 
     static void Render(DigView[] digs, Cave[] caves)
     {
+        _renderFrame++;
         Fused.Draw(_c);
-        (string Id, ICavity Cavity)[] openCavities = [.. digs.Where(Shows).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
-            .. digs.SelectMany(FloorLink.Carved).Select(p => (p.Id, (ICavity)p.Piece)),
-            .. Joints.Between(digs).Select(j => (j.Id, (ICavity)j.Piece)),
-            .. caves.Where(c => Vector2.Distance(c.Mouth, new(_eye.X, _eye.Z)) < (Drawings.ContainsKey(c.Id) ? SeeUpTo + 600 : SeeUpTo)).OrderBy(c => Vector2.DistanceSquared(c.Mouth, new(_eye.X, _eye.Z))).Select(c => (c.Id, (ICavity)c))];
-        foreach (string id in Drawings.Keys.Except(openCavities.Select(t => t.Id)).ToArray())
+
+        var eye2 = new Vector2(_eye.X, _eye.Z);
+        VisibleCaveBuf.Clear();
+        for (int i = 0; i < caves.Length; i++)
         {
-            Drawings.Remove(id, out var outside);
-            var last = outside!.Next ?? outside.Current;
-            if (outside.Next is not null) Discard(outside.Current);
-            if (last is not null && outside.IsCave) Keep(id, last);
-            else Discard(last);
-            outside.Making?.ContinueWith(t => Discard(t.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
+            var c = caves[i];
+            float reach = Drawings.ContainsKey(c.Id) ? SeeUpTo + 600 : SeeUpTo;
+            if (Vector2.DistanceSquared(c.Mouth, eye2) < reach * reach) VisibleCaveBuf.Add(c);
         }
-        CleanUp();
-        Connect(openCavities);
-        var holes = new List<(InteriorVolume, InteriorVolume, ICavity)>();
-        var lamps = new List<WorldLight>();
-        foreach (var (id, cavity) in openCavities)
+        VisibleCaveBuf.Sort(static (a, b) => string.CompareOrdinal(a.Id, b.Id));
+
+        bool visibleChanged = VisibleCaveBuf.Count != _prevVisibleCaves.Length;
+        if (!visibleChanged)
+            for (int i = 0; i < VisibleCaveBuf.Count; i++)
+                if (!ReferenceEquals(VisibleCaveBuf[i], _prevVisibleCaves[i]) || VisibleCaveBuf[i].Who != _prevVisibleWho[i]) { visibleChanged = true; break; }
+
+        bool inputsChanged = visibleChanged
+            || !ReferenceEquals(digs, _renderDigs)
+            || !ReferenceEquals(caves, _renderCaves)
+            || _renderDarkness != Darkness
+            || !ReferenceEquals(Fused.Standing, _renderFused);
+
+        if (inputsChanged || _renderWorkPending)
         {
-            var (neighbors, group, signature) = _links[id];
-            if (!Drawings.TryGetValue(id, out var d)) Drawings[id] = d = new() { IsCave = cavity is Cave };
-            if (d.Next is null && d.Making is null && d.Requested != signature)
+            (_renderDigs, _renderCaves, _renderDarkness, _renderFused) = (digs, caves, Darkness, Fused.Standing);
+            if (visibleChanged)
             {
-                d.Requested = signature;
-                var ground = GroundOf(cavity);
-                if (d.IsCave && Back(id, signature, ground) is { } same) (d.Next, d.Wait) = (same, LoadingFrames);
-                else _queue = d.Making = _queue.ContinueWith(_ => Make(id, cavity, neighbors, group, ground) with { Signature = signature, Ground = ground }, TaskScheduler.Default);
-            }
-            if (d.Making is { IsCompleted: true } finished)
-            {
-                d.Making = null;
-                if (finished.IsCompletedSuccessfully) (d.Next, d.Wait) = (finished.Result, LoadingFrames);
-                else _c.Log($"could not build the rock of {id}: {finished.Exception?.InnerException?.Message}"); // the previous one stays until something changes there
-            }
-            if (d.Next is { } fresh && (--d.Wait <= 0 || d.Wait < LoadingFrames - 3 && Hooks.Run("waiting for the rock to load", false, () => IsLoaded(fresh))))
-            {
-                Discard(d.Current);
-                (d.Current, d.Next) = (fresh, null);
+                _prevVisibleCaves = [.. VisibleCaveBuf];
+                var who = new string[VisibleCaveBuf.Count];
+                for (int i = 0; i < who.Length; i++) who[i] = VisibleCaveBuf[i].Who;
+                _prevVisibleWho = who;
             }
 
+            if (inputsChanged)
+            {
+                _openCavities = [.. digs.Where(Shows).Select(o => (o.Id, (ICavity)FromCave(o.Tunnel!, caves))),
+                    .. digs.SelectMany(FloorLink.Carved).Select(p => (p.Id, (ICavity)p.Piece)),
+                    .. Joints.Between(digs).Select(j => (j.Id, (ICavity)j.Piece)),
+                    .. VisibleCaveBuf.Select(c => (c.Id, (ICavity)c))];
+                foreach (string id in Drawings.Keys.Except(_openCavities.Select(t => t.Id)).ToArray())
+                {
+                    Drawings.Remove(id, out var outside);
+                    var last = outside!.Next ?? outside.Current;
+                    if (outside.Next is not null) Discard(outside.Current);
+                    if (last is not null && outside.IsCave) Keep(id, last);
+                    else Discard(last);
+                    outside.Making?.ContinueWith(t => Discard(t.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
+                }
+                Connect(_openCavities);
+            }
+
+            var holes = new List<(InteriorVolume, InteriorVolume, ICavity)>();
+            bool pending = false;
+            for (int i = 0; i < _openCavities.Length; i++)
+            {
+                var (id, cavity) = _openCavities[i];
+                var (neighbors, group, signature) = _links[id];
+                if (!Drawings.TryGetValue(id, out var d)) Drawings[id] = d = new() { IsCave = cavity is Cave };
+                if (d.Next is null && d.Making is null && d.Requested != signature)
+                {
+                    d.Requested = signature;
+                    var ground = GroundOf(cavity);
+                    if (d.IsCave && Back(id, signature, ground) is { } same) (d.Next, d.Wait) = (same, LoadingFrames);
+                    else _queue = d.Making = _queue.ContinueWith(_ => Make(id, cavity, neighbors, group, ground) with { Signature = signature, Ground = ground }, TaskScheduler.Default);
+                }
+                if (d.Making is { IsCompleted: true } finished)
+                {
+                    d.Making = null;
+                    if (finished.IsCompletedSuccessfully) (d.Next, d.Wait) = (finished.Result, LoadingFrames);
+                    else _c.Log($"could not build the rock of {id}: {finished.Exception?.InnerException?.Message}"); // the previous one stays until something changes there
+                }
+                if (d.Next is { } fresh && (--d.Wait <= 0 || d.Wait < LoadingFrames - 3 && Hooks.Run("waiting for the rock to load", false, () => IsLoaded(fresh))))
+                {
+                    Discard(d.Current);
+                    (d.Current, d.Next) = (fresh, null);
+                }
+                if (d.Making is not null || d.Next is not null || d.Requested != signature) pending = true;
+                if (d.Current is { } current) holes.Add((current.Hole, current.InsideMask, cavity));
+            }
+            _renderWorkPending = pending;
+            _holes = [.. holes];
+            _undrawn = Array.FindAll(caves, c => !Drawings.TryGetValue(c.Id, out var d) || d.Current is null);
+            _tunnels = [.. _openCavities.Select(t => t.Cavity)];
+            _indoorTowns = [.. _tunnels.OfType<Cave>().Where(c => c.IndoorTown)];
+        }
+
+        CleanUp();
+        LampBuf.Clear();
+        for (int i = 0; i < _openCavities.Length; i++)
+        {
+            var (id, cavity) = _openCavities[i];
+            if (!Drawings.TryGetValue(id, out var d)) continue;
+            var group = _links[id].Group;
             bool within = cavity is Tunnel && Array.Exists(group, c => c.Inside(_eye) > 0);
             Show(d.Current, within);
             if (d.Current is { Falls.Length: > 0 } wet && Vector3.Distance(cavity.Origin, _eye) < cavity.Reach + 900)
                 foreach (var (part, water) in Springs.Moving(wet.Falls, _waterClock)) _c.Meshes.Draw($"{id}-fall-{part}", [water], null);
             Show(d.Next, within);
             if (d.Current is { Glows.Length: > 0 } lit && Vector3.Distance(cavity.Origin, _eye) < cavity.Reach + 900)
-                foreach (var g in lit.Glows) lamps.Add(new WorldLight(g + new Vector3(0, 5, 0), new Vector3(0.35f, 0.85f, 0.8f), 0.55f, 75, WorldLightType.Point, -Vector3.UnitY, 0, 0, 1,
+                foreach (var g in lit.Glows) LampBuf.Add(new WorldLight(g + new Vector3(0, 5, 0), new Vector3(0.35f, 0.85f, 0.8f), 0.55f, 75, WorldLightType.Point, -Vector3.UnitY, 0, 0, 1,
                     WorldLightEffect.Pulse, WorldLightRule.WhenBuildingOn, true, 0, "excavation-glow", "excavation", "excavation/" + id));
-            if (d.Current is { } current) holes.Add((current.Hole, current.InsideMask, cavity));
         }
-        _holes = [.. holes];
-        _undrawn = Array.FindAll(caves, c => !Drawings.TryGetValue(c.Id, out var d) || d.Current is null);
-        if (lamps.Count > 0) _c.Meshes.Lamps([.. lamps.OrderBy(l => Vector3.DistanceSquared(l.Position, _eye)).Take(10)]);
+        if (LampBuf.Count > 0) _c.Meshes.Lamps([.. LampBuf.OrderBy(l => Vector3.DistanceSquared(l.Position, _eye)).Take(10)]);
         Air(caves);
-        _tunnels = [.. openCavities.Select(t => t.Cavity)];
-        _indoorTowns = [.. _tunnels.OfType<Cave>().Where(c => c.IndoorTown)];
 
         static void Show(Rendered? rendered, bool within)
         {
@@ -1011,7 +1150,7 @@ static class CaveView
                 _c.Meshes.Draw(key, meshes, tint);
             // Out of sight it waits far below instead of being unloaded, so it is there the moment the eye goes in.
             if (rendered?.Screen is { } screen)
-                _c.Meshes.Draw(screen.Key, [within ? screen.Mesh : screen.Mesh with { Transform = screen.Mesh.Transform * Matrix4x4.CreateTranslation(0, -5000, 0) }], screen.Tint);
+                _c.Meshes.Draw(screen.Key, within ? screen.Shown : screen.Hidden, screen.Tint);
         }
     }
 
@@ -1201,8 +1340,24 @@ static class CaveView
     static bool IsLoaded(Rendered fresh)
     {
         if (_loose is not { } loose) return false;
-        var there = loose._slots.Values.SelectMany(s => s.Instances).Where(i => i.Gpu is not null).Select(i => i.Placed.MeshPath).ToHashSet();
-        return fresh.Parts.All(p => p.Meshes.All(m => there.Contains(m.Mesh)));
+        if (_loadedFrame != _renderFrame)
+        {
+            _loadedFrame = _renderFrame;
+            LoadedMeshes.Clear();
+            foreach (var slot in loose._slots.Values)
+            {
+                var instances = slot.Instances;
+                for (int i = 0; i < instances.Count; i++)
+                    if (instances[i].Gpu is not null) LoadedMeshes.Add(instances[i].Placed.MeshPath);
+            }
+        }
+        for (int i = 0; i < fresh.Parts.Length; i++)
+        {
+            var meshes = fresh.Parts[i].Meshes;
+            for (int j = 0; j < meshes.Length; j++)
+                if (!LoadedMeshes.Contains(meshes[j].Mesh)) return false;
+        }
+        return true;
     }
 
     static readonly Dictionary<(ICavity, ICavity, float), bool> Touching = [];
@@ -1451,8 +1606,11 @@ static class CaveView
         var parts = meshes.GroupBy(m => m.Tint)
             .Select((g, i) => ($"{name}-{i}", g.Key, g.Select(m => new ModMesh(m.File, place)).ToArray()));
         string? screenFile = screen.Empty ? null : Store(screen, bare);
+        (string Key, Vector3? Tint, ModMesh[] Shown, ModMesh[] Hidden)? screenPart = screenFile is null
+            ? null
+            : ($"{name}-screen", rockTint, [new ModMesh(screenFile, place)], [new ModMesh(screenFile, place * Matrix4x4.CreateTranslation(0, -5000, 0))]);
         return new([.. parts], [.. meshes.Select(m => m.File), .. falls.Select(f => f.Mesh), holeFile, insideFile, .. screenFile is null ? Array.Empty<string>() : [screenFile]], Volume(holeFile), Volume(insideFile),
-            screenFile is null ? null : ($"{name}-screen", rockTint, new ModMesh(screenFile, place))) { Glows = [.. glows], Falls = [.. falls] };
+            screenPart) { Glows = [.. glows], Falls = [.. falls] };
 
         void Save(Mesh mesh, string material, bool inside)
         {
