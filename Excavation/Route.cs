@@ -65,8 +65,8 @@ static class Route
         {
             var queue = new Queue<int>();
             foreach (var (dx, dz) in (ReadOnlySpan<(int, int)>)[(1, 0), (-1, 0), (0, 1), (0, -1)])
-                foreach (var (polygon, _) in zone.BorderEdges(dx, dz, false))
-                    if (!seen[polygon])
+                for (int polygon = 0; polygon < seen.Length; polygon++)
+                    if (!seen[polygon] && zone.Kept[polygon] && AtBorder(zone, polygon, dx, dz))
                     {
                         seen[polygon] = true;
                         queue.Enqueue(polygon);
@@ -74,5 +74,15 @@ static class Route
             SeedPruner.Spread(zone, seen, queue, zone.InteriorStart);
             return seen;
         }
+    }
+
+    /// Whether a piece of ground has an open edge on the side of its zone toward (dx, dz). ZoneNavMesh.BorderEdges told this for the ground people walk on until
+    /// Meitou 0.58.0; from 0.59.0 it takes other parameters and lists the ground left out too.
+    static bool AtBorder(ZoneNavMesh zone, int polygon, int dx, int dz)
+    {
+        var beyond = zone.Neighbours[polygon];
+        for (int edge = 0; edge < beyond.Length; edge++)
+            if (beyond[edge] < 0 && zone.OnBorderLine(polygon, edge, dx, dz)) return true;
+        return false;
     }
 }
