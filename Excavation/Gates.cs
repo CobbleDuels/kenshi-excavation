@@ -11,10 +11,19 @@ public sealed partial class DigWork
     const float Leap = 60; // more than anybody covers in a tick: who moves further was put there
 
     (ICavity Space, BuildSite Site, float Leaf, float Half, float Top)[] _gates = [];
+    long _gatesRev = -1;
+    int _gatesDigs = -1, _gatesStarted = -1;
+    Cave[]? _gatesCaves;
 
     void HoldGates(World world)
     {
-        if (world.Tick % 10 == 0)
+        long rev = BuildingStamp.Of(world, tickBucket: 20);
+        int digCount = _digs.Count, startedCount = 0;
+        for (int i = 0; i < digCount; i++)
+            if (_digs[i].Started) startedCount++;
+        if (rev != _gatesRev || digCount != _gatesDigs || startedCount != _gatesStarted || !ReferenceEquals(Caves, _gatesCaves))
+        {
+            (_gatesRev, _gatesDigs, _gatesStarted, _gatesCaves) = (rev, digCount, startedCount, Caves);
             _gates = [.. from site in world.Buildings.All
                          where site.Complete && !site.Destroyed && !site.Stowed && site.Carried is null && Halls.BuildData(site.Record) is { IsWallGate: true }
                          let size = Halls.Measure(site.Record)
@@ -27,18 +36,24 @@ public sealed partial class DigWork
                          let doors = Halls.Doors(site.Record).Select(d => Vector3.Transform(d.Centre, site.Rotation) + site.Position).ToArray()
                          where doors.Length > 0
                          select (space, site, doors.Max(d => Vector2.Dot(new Vector2(d.X, d.Z) - wall.Point, wall.Forward)), hull.Max(p => MathF.Abs(Vector2.Dot(p - wall.Point, across))), site.Position.Y + size.YMax)];
+        }
+        if (_gates.Length == 0) return;
+        var before = world.Characters.Previous;
+        var now = world.Characters.Next;
+        int high = world.Characters.HighWater;
         foreach (var (space, site, leaf, half, top) in _gates)
         {
-            if (!world.Fixtures.IsShut(site.Id)) continue;
+            if (!world.Fixtures.IsShut(site.Id) || site.Stowed || site.Carried is not null || site.Destroyed || !site.Complete) continue;
             var (at, forward) = space.Wall;
             var across = new Vector2(-forward.Y, forward.X);
-            var before = world.Characters.Previous;
-            var now = world.Characters.Next;
-            for (int s = 0; s < now.Length; s++)
+            float reach = space.Reach + Leap + 64f;
+            float ox = space.Origin.X, oz = space.Origin.Z;
+            for (int s = 0; s < high; s++)
             {
                 ref var n = ref now[s];
                 ref readonly var p = ref before[s];
                 if (n.Position == p.Position || !n.Alive || !p.Alive || n.Generation != p.Generation) continue;
+                if (MathF.Abs(n.Position.X - ox) > reach || MathF.Abs(n.Position.Z - oz) > reach) continue;
                 var step = new Vector2(n.Position.X - p.Position.X, n.Position.Z - p.Position.Z);
                 if (step.LengthSquared() > Leap * Leap) continue;
                 bool within = Behind(n.Position), was = Behind(p.Position);

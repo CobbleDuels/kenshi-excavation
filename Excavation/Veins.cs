@@ -201,7 +201,7 @@ sealed partial class Ore
     {
         if (raid.Until <= 0 || world.Platoons.FindByTag(_mod, RaidTag(vein)) is not { } party) return;
         party.ModTags.Remove(_mod);
-        PopulationSystem.HoldPlatoon(world, party.Id, _mod, false);
         if (party is { SquadId: >= 0, Package: { } package }) world.Defer(new SetSquadPackages(party.SquadId, [new SquadPackage(0, package)]) { Tick = world.Tick + 1 });
+        CaveLife.ReleasePlatoon(world, party, _mod);
     }
 }

@@ -176,6 +176,7 @@ static partial class Words
 
     static void OnConversation(UiBindings __0)
     {
+        if (_sentences is null) return;
         if (__0.Text.TryGetValue("NpcDialog", out string? line) && Find(line, true) is { } shown) __0.Text["NpcDialog"] = shown;
         // The leader of a town has a title for a name.
         foreach (var (key, name) in __0.Text.Where(t => t.Value?.StartsWith("Leader of ", StringComparison.Ordinal) == true).ToArray()) __0.Text[key] = Find(name, true) ?? name;

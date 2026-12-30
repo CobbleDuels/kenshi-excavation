@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Meitou.Data.World;
 using Meitou.Game.Rendering.Objects;
 using Meitou.Modding;
@@ -13,8 +14,24 @@ static class Overlaps
     const int Turns = 6; // each pair is looked at every so many frames
 
     sealed record Box(InteriorVolume Volume, Matrix4x4 ToLocal, Vector3 Min, Vector3 Max, Vector3 Center, float Radius);
+    sealed class CachedBox(Matrix4x4 node, Box? box) { public readonly Matrix4x4 Node = node; public readonly Box? Box = box; }
+    readonly record struct OrderedBox(Box Box, float Distance);
 
-    static readonly Dictionary<string, (Vector3 Eye, int Frame, bool Hidden)> Known = new(StringComparer.Ordinal);
+    sealed class PairComparer : IEqualityComparer<(InteriorVolume A, InteriorVolume B)>
+    {
+        public static readonly PairComparer Instance = new();
+        public bool Equals((InteriorVolume A, InteriorVolume B) x, (InteriorVolume A, InteriorVolume B) y) =>
+            ReferenceEquals(x.A, y.A) && ReferenceEquals(x.B, y.B);
+        public int GetHashCode((InteriorVolume A, InteriorVolume B) obj) =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(obj.A), RuntimeHelpers.GetHashCode(obj.B));
+    }
+
+    static readonly ConditionalWeakTable<InteriorVolume, CachedBox> BoxCache = new();
+    static readonly Dictionary<(InteriorVolume A, InteriorVolume B), (Vector3 Eye, int Frame, bool Hidden)> Known = new(PairComparer.Instance);
+    static readonly List<OrderedBox> Boxes = [];
+    static readonly HashSet<InteriorVolume> Hidden = new(ReferenceEqualityComparer.Instance);
+    static readonly HashSet<(InteriorVolume A, InteriorVolume B)> Seen = new(PairComparer.Instance);
+    static readonly List<(InteriorVolume A, InteriorVolume B)> Gone = [];
     static int _frame;
 
     public static void Install(ModContext c) =>
@@ -24,44 +41,94 @@ static class Overlaps
     {
         var near = __instance._near;
         _frame++;
+        // Baseline also resolves vanilla-vs-vanilla hill overlaps, so only skip when fewer than two masks are near.
         if (near.Count < 2)
         {
-            Known.Clear();
+            if (Known.Count > 0) Known.Clear();
+            ClearScratch();
             return;
         }
-        if (CaveView.Height(eye.X, eye.Z) > eye.Y) return; // under the ground there is no hill to look over
-        var boxes = near.Select(v => BoxOf(__instance, v)).OfType<Box>().OrderBy(b => Vector3.Distance(b.Center, eye) - b.Radius).ToArray();
-        var hidden = new HashSet<InteriorVolume>(ReferenceEqualityComparer.Instance);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (int far = 1; far < boxes.Length; far++)
+        if (CaveView.Height(eye.X, eye.Z) > eye.Y) // under the ground there is no hill to look over
+        {
+            ClearScratch();
+            return;
+        }
+
+        Boxes.Clear();
+        for (int i = 0; i < near.Count; i++)
+            if (BoxOf(__instance, near[i]) is { } box)
+                Boxes.Add(new(box, Vector3.Distance(box.Center, eye) - box.Radius));
+        if (Boxes.Count < 2)
+        {
+            Known.Clear();
+            ClearScratch();
+            return;
+        }
+        Boxes.Sort(static (a, b) => a.Distance.CompareTo(b.Distance));
+
+        Hidden.Clear();
+        Seen.Clear();
+        for (int far = 1; far < Boxes.Count; far++)
             for (int i = 0; i < far; i++)
             {
-                Box a = boxes[i], b = boxes[far];
-                if (hidden.Contains(a.Volume) || hidden.Contains(b.Volume) || !InLine(a, b, eye)) continue;
-                string pair = a.Volume.PlacementId + "|" + b.Volume.PlacementId;
-                seen.Add(pair);
+                Box a = Boxes[i].Box, b = Boxes[far].Box;
+                if (Hidden.Contains(a.Volume) || Hidden.Contains(b.Volume) || !InLine(a, b, eye)) continue;
+                var pair = (a.Volume, b.Volume);
+                Seen.Add(pair);
                 bool looked = Known.TryGetValue(pair, out var known);
                 if (!looked || (_frame + far + i) % Turns == 0 && (known.Eye != eye || _frame - known.Frame > 60))
                     Known[pair] = known = (eye, _frame, HillBetween(a, b, eye));
                 // The one that is looked into keeps its cut, and so does a cave: without it its mouth is shut.
-                if (known.Hidden && (Free(b) ? b : Free(a) ? a : null) is { } loses) hidden.Add(loses.Volume);
+                if (known.Hidden && (Free(b) ? b : Free(a) ? a : null) is { } loses) Hidden.Add(loses.Volume);
             }
-        if (Known.Count > seen.Count)
-            foreach (string gone in Known.Keys.Where(k => !seen.Contains(k)).ToArray()) Known.Remove(gone);
-        if (hidden.Count > 0) near.RemoveAll(hidden.Contains);
+        if (Known.Count > Seen.Count)
+        {
+            Gone.Clear();
+            foreach (var key in Known.Keys)
+                if (!Seen.Contains(key)) Gone.Add(key);
+            for (int i = 0; i < Gone.Count; i++) Known.Remove(Gone[i]);
+        }
+        if (Hidden.Count > 0)
+            for (int i = near.Count - 1; i >= 0; i--)
+                if (Hidden.Contains(near[i])) near.RemoveAt(i);
+        ClearScratch();
 
         bool Free(Box box) => !__instance._objects.InteriorView.ContainsKey(box.Volume.PlacementId) && !CaveView.IsCave(box.Volume) && !box.Volume.Contains(eye, 2);
     }
 
+    /// Scratch lists/sets are reused across frames, but must not pin last frame's volumes between frames.
+    static void ClearScratch()
+    {
+        Boxes.Clear();
+        Hidden.Clear();
+        Seen.Clear();
+        Gone.Clear();
+    }
+
     static Box? BoxOf(InteriorMaskRenderer masks, InteriorVolume volume)
     {
-        if (!Matrix4x4.Invert(volume.Node, out var toLocal)) return null;
+        if (BoxCache.TryGetValue(volume, out var cached) && cached.Node == volume.Node)
+            return cached.Box;
+        if (!Matrix4x4.Invert(volume.Node, out var toLocal))
+        {
+            BoxCache.AddOrUpdate(volume, new(volume.Node, null));
+            return null;
+        }
         Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        int total = 0, loaded = 0;
         foreach (string name in volume.MaskMeshes)
-            if (masks.Mesh(name) is { Vertices: not null } mesh) (min, max) = (Vector3.Min(min, mesh.Min), Vector3.Max(max, mesh.Max));
-        if (min.X > max.X) return null;
+        {
+            total++;
+            if (masks.Mesh(name) is not { Vertices: not null } mesh) continue;
+            loaded++;
+            (min, max) = (Vector3.Min(min, mesh.Min), Vector3.Max(max, mesh.Max));
+        }
+        // Never cache partial bounds when only some of the mask meshes have loaded yet.
+        if (total == 0 || loaded < total) return null;
         var center = Vector3.Transform((min + max) / 2, volume.Node);
-        return new(volume, toLocal, min, max, center, Vector3.Distance(center, Vector3.Transform(max, volume.Node)));
+        var box = new Box(volume, toLocal, min, max, center, Vector3.Distance(center, Vector3.Transform(max, volume.Node)));
+        BoxCache.AddOrUpdate(volume, new(volume.Node, box));
+        return box;
     }
 
     /// Could the two cover the same pixel, one behind the other?
