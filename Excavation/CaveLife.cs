@@ -17,17 +17,18 @@ static class CaveLife
     const float Nearby = 1500, GiveUpDistance = 3000, TownRange = 25000;
     internal const string TownName = "Underground town";
 
-    public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify)
+    public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify, ref SortedDictionary<int, List<Vector3>>? cachedPlayers)
     {
         if (world.Tick % 40 != c.Seed % 40) return;
-        if (world.Tick % 400 < 40)
+        if (world.Tick % 400 < 40 && c.ClaimRevision != world.Buildings.Revision)
         {
+            c.ClaimRevision = world.Buildings.Revision;
             int before = c.Owner;
             c.Claim(world);
             if (c.LookForGate(world) && (c.Owner >= 0 ? c.Owner : before) is >= 0 and var owner)
                 notify(owner, c.Gated ? "A gate at the mouth: this cave is your base now. Lock it and animals stay out" : "Your cave has no gate left at the mouth");
         }
-        var factions = Players(world);
+        var factions = cachedPlayers ??= Players(world);
         var people = factions.Values.SelectMany(p => p).ToList();
         var close = factions.Where(f => f.Value.Exists(p => Distance(p, c.Mouth) < Nearby || Inside(c, p))).Select(f => f.Key).ToArray();
         var within = factions.Where(f => f.Value.Exists(p => Inside(c, p))).Select(f => f.Key).ToArray();
@@ -209,6 +210,7 @@ static class CaveLife
     /// Two owners: the faction with nobody standing while the other still has someone loses.
     static bool SettleFight(World world, Cave c, PopulationData data, string mod, Action<string> notify)
     {
+        if (c.Groups.Count < 2) return false;
         var sides = c.Groups.Select(g => (Group: g, Platoon: Platoon(world, g, mod))).Where(x => x.Platoon is not null).GroupBy(x => x.Platoon!.Faction).ToList();
         if (sides.Count < 2 || !c.Groups.TrueForAll(g => Platoon(world, g, mod) is null or { State: PlatoonState.Loaded })) return false;
         var fallen = sides.Where(l => l.All(x => IsStanding(world, x.Platoon!) == 0)).ToList();

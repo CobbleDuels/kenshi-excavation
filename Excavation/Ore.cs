@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Meitou.Data;
 using Meitou.Data.Fcs;
@@ -19,7 +20,8 @@ namespace Excavation;
 /// Seen: the player factions that have been in there and know what is left.
 sealed record OreRock(string Cave, Vector3 At, float Turn, int Left, int[] Seen, OreKind Kind = OreKind.Iron)
 {
-    public string Site => ProductionSystem.NaturalId(Ore.RecordOf(Kind), At);
+    static readonly ConditionalWeakTable<OreRock, string> SiteCache = new();
+    public string Site => SiteCache.GetValue(this, static r => ProductionSystem.NaturalId(Ore.RecordOf(r.Kind), r.At));
 }
 
 enum OreKind : byte { Iron, Copper }
@@ -98,7 +100,11 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
     /// A player's faction has been in there.
     internal void See(string cave, int faction)
     {
-        if (_rocks.TryGetValue(cave, out var rock) && !rock.Seen.Contains(faction)) _rocks[cave] = rock with { Seen = [.. rock.Seen, faction] };
+        if (_rocks.TryGetValue(cave, out var rock) && !rock.Seen.Contains(faction))
+        {
+            _rocks[cave] = rock with { Seen = [.. rock.Seen, faction] };
+            _published = null;
+        }
     }
 
     /// The veins in these digs and caves are known to that faction from now on.
@@ -122,6 +128,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
         _worked[cave] = since + pieces * HoursAPiece;
         int left = _rocks[cave].Left - pieces;
         _rocks[cave] = _rocks[cave] with { Left = left > 0 ? left : -1 };
+        _published = null;
     }
 
     internal bool IsSeen(string cave, int faction) => _rocks.TryGetValue(cave, out var rock) && rock.Seen.Contains(faction);
@@ -254,18 +261,32 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
         c.RegisterSnapshotExtra("ore", Net.OreCodec);
         Hooks.Part(c, "FoliageResourceNodes.Near", () => Hooks.Patch(c, typeof(FoliageResourceNodes), nameof(FoliageResourceNodes.Near), postfix: new(typeof(Ore), nameof(AddOurs))));
         Hooks.Part(c, "ProductionSystem.ProduceStep", () => Hooks.Patch(c, typeof(ProductionSystem), "ProduceStep", prefix: new(typeof(Ore), nameof(Before)), postfix: new(typeof(Ore), nameof(After))));
+        OreRock[]? drawnRocks = null;
+        (string Key, ModMesh[] Meshes, OreKind Kind)[] drawnMeshes = [];
         c.AddFrame(frame =>
         {
             if (frame.TitleOpen || frame.Snapshot.Extra<OreRocks>() is not { } ore) return;
+            var rocks = ore.Rocks;
             // Where the world runs here, it already told: a frame may still show a rock that is gone.
-            if (Environment.TickCount64 - Interlocked.Read(ref _simulated) > 2000) Show(ore.Rocks);
-            foreach (var rock in ore.Rocks.Where(r => r.Left != 0))
+            if (Environment.TickCount64 - Interlocked.Read(ref _simulated) > 2000) Show(rocks);
+            if (!ReferenceEquals(rocks, drawnRocks))
             {
-                if (_looks[(int)rock.Kind] is not { } look) continue;
-                if (look.File.Length == 0 && _install() is { } folder && Directory.CreateDirectory(CaveView.Folder).Exists) // a loose mesh of the game comes out untextured: it is saved again with its texture
-                    Mesh.Load(Path.Combine(folder, Local(look.Mesh))).Save(look.File = Path.Combine(CaveView.Folder, $"excavation-ore-{NameOf(rock.Kind)}.mesh"), look.Material);
-                if (look.File.Length > 0) c.Meshes.Draw("ore-" + rock.Cave, [new ModMesh(look.File, Place(rock))]);
+                bool complete = true;
+                var list = new List<(string Key, ModMesh[] Meshes, OreKind Kind)>(rocks.Length);
+                for (int i = 0; i < rocks.Length; i++)
+                {
+                    var rock = rocks[i];
+                    if (rock.Left == 0 || _looks[(int)rock.Kind] is not { } look) continue;
+                    if (look.File.Length == 0 && _install() is { } folder && Directory.CreateDirectory(CaveView.Folder).Exists) // a loose mesh of the game comes out untextured: it is saved again with its texture
+                        Mesh.Load(Path.Combine(folder, Local(look.Mesh))).Save(look.File = Path.Combine(CaveView.Folder, $"excavation-ore-{NameOf(rock.Kind)}.mesh"), look.Material);
+                    if (look.File.Length > 0) list.Add(("ore-" + rock.Cave, [new ModMesh(look.File, Place(rock))], rock.Kind));
+                    else complete = false;
+                }
+                drawnMeshes = [.. list];
+                drawnRocks = complete ? rocks : null;
             }
+            for (int i = 0; i < drawnMeshes.Length; i++)
+                c.Meshes.Draw(drawnMeshes[i].Key, drawnMeshes[i].Meshes);
         });
         Func<string?> find = () => c.Terrain._host.Install?.DataDirectory; // not known yet while mods start
         _install = () => Hooks.Run("ore rocks", null, find);
@@ -306,6 +327,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
         if (m.Output is not { } o || o.Count <= __state || world.SystemOf<Ore>() is not { } ore || !ore._sites.TryGetValue(m.Site, out var cave)) return;
         int left = ore._rocks[cave].Left - (o.Count - __state);
         ore._rocks[cave] = ore._rocks[cave] with { Left = left > 0 ? left : -1 };
+        ore._published = null;
     }
 
     /// Left: ore in the rock; -1 none left but the last pieces not taken yet; 0 gone.
@@ -319,16 +341,26 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
         if (!ReferenceEquals(work.Caves, _caves)) LookAtCaves(world, _caves = work.Caves);
         if (world.Tick % 30 == 7) LookForVeins(world, work);
         if (world.Tick % 40 == 13 && world.SystemOf<PopulationSystem>()?.Data is { } data) GuardVeins(world, work, data);
-        foreach (var rock in _rocks.Values.ToArray())
+        bool anyDepleted = false;
+        foreach (var rock in _rocks.Values)
         {
             if (rock.Left != 0) _sites.TryAdd(rock.Site, rock.Cave);
-            if (rock.Left != -1 || world.Machines.Find(rock.Site) is { Output.Count: > 0 }) continue;
-            _rocks[rock.Cave] = rock with { Left = 0 };
-            _sites.TryRemove(rock.Site, out _);
-            Show(Snapshot().Rocks);
-            Forget(world, rock.Site);
+            if (rock.Left == -1) anyDepleted = true;
         }
-        Show(Snapshot().Rocks);
+        if (anyDepleted)
+        {
+            bool changed = false;
+            foreach (var rock in _rocks.Values.ToArray())
+            {
+                if (rock.Left != -1 || world.Machines.Find(rock.Site) is { Output.Count: > 0 }) continue;
+                _rocks[rock.Cave] = rock with { Left = 0 };
+                _sites.TryRemove(rock.Site, out _);
+                Forget(world, rock.Site);
+                changed = true;
+            }
+            if (changed) _published = null;
+        }
+        if (_published is null) Show(Snapshot().Rocks);
     }
 
     /// Every cave has its rock, or none, from the moment it is there.

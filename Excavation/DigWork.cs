@@ -62,6 +62,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     readonly HashSet<int> _cells = [];
     string? _loadNotice;
     bool _readDigs, _checkTerrain;
+    bool _needsIdleCleanup = true;
 
     /// The id of the terrain patch this mod keeps for a dig or a cave.
     string PatchId(string id) => mod + "/" + id;
@@ -546,6 +547,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         }
         if (world.Tick % 60 == 0) UpdateReady(world);
         (int Faction, Vector3 At)[]? townPlayers = null;
+        SortedDictionary<int, List<Vector3>>? cavePlayers = null;
         void NoticeFaction(int faction, string line) => Notice(world, faction, line);
         Cave c = null!; // the one the parts below are for: made once a tick, not for each cave
         Action ruled = () => TownRules.Now.Live(world, c, population!, this, mod, NoticeFaction, ref townPlayers);
@@ -553,7 +555,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         Action residents = () => Residents.Update(world, c, mod);
         Func<bool> settle = () => Residents.Settle(world, c, mod);
         Func<bool?> passage = () => c.Passage.Check(world, c);
-        Action life = () => CaveLife.Update(world, c, _data!, mod, settings.Retake, NoticeFaction);
+        Action life = () => CaveLife.Update(world, c, _data!, mod, settings.Retake, NoticeFaction, ref cavePlayers);
         Action guest = () => guests!.Update(world, c, population!);
         foreach (var cave in Caves)
         {
@@ -591,6 +593,17 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (_oldStairs.Count > 0) CloseOldStairs(world);
 
         var characters = world.Characters;
+        if (_digs.Count == 0 && _repairs.Count == 0 && _seals.Count == 0 && _oldStairs.Count == 0 && _bars.Count == 0 && !_needsIdleCleanup)
+        {
+            if (world.Tick % 32 == 0)
+                foreach (int s in TownLife.PlayersIn(characters))
+                    if (characters.Next[s].Alive && characters.Cold(s) is { IsPlayer: true } cold && HasPickaxe(cold))
+                        _diggers.Add(cold.Faction);
+            if (_workers.Count > 0) _workers.Clear();
+            if (_digging.Count > 0) _digging = [];
+            if (Array.Exists(Caves, static c => c.Kind == CaveKind.Town)) DigTowns(world, _workers);
+            return;
+        }
         var teams = new Dictionary<Dig, List<int>>();
         var sent = new List<(int Faction, int Slot, Stall Why)>();
         for (int s = 0; s < characters.HighWater; s++)
@@ -677,6 +690,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         DigTowns(world, workers);
         if (!digging.SetEquals(_digging)) _digging = digging;
         _workers = workers;
+        _needsIdleCleanup = _digs.Count > 0 || _repairs.Count > 0 || _seals.Count > 0 || _oldStairs.Count > 0 || _bars.Count > 0 || _workers.Count > 0 || _digging.Count > 0;
     }
 
     /// The digs of the towns themselves, and the work of their people. All that is of towns has one name: it goes off together.

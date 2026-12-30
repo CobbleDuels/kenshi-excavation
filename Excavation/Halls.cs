@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Numerics;
 using Meitou.Data.Gameplay.Construction;
 using Meitou.Data.World;
@@ -405,17 +406,20 @@ static class Halls
         }
     }
 
+    static readonly ConcurrentDictionary<string, BuildingBuildData?> BuildDataCache = new(StringComparer.Ordinal);
+
     internal static void Prepare(ModContext c)
     {
         _c = c;
         _townAssets = null;
         TownLots.Clear();
+        BuildDataCache.Clear();
         _footprints = new(() => new(Install!, c.Data, null));
         _doors = new(() => new(Install!, c.Data));
     }
 
     /// The size of a building that may need a hall; null for the rest.
-    internal static BuildingFootprint? SizeOf(string record) => _c.Data.Find(record) is { } r && _footprints!.Value.Wait(record) is { } f && Wants(BuildingBuildData.From(r), f) ? f : null;
+    internal static BuildingFootprint? SizeOf(string record) => BuildData(record) is { } data && _footprints!.Value.Wait(record) is { } f && Wants(data, f) ? f : null;
 
     /// Any building's size, once the game has it.
     internal static BuildingFootprint? Measure(string record) => _footprints!.Value.Wait(record);
@@ -439,7 +443,8 @@ static class Halls
             return [];
         }
     }
-    internal static BuildingBuildData? BuildData(string record) => _c.Data.Find(record) is { } r ? BuildingBuildData.From(r) : null;
+    internal static BuildingBuildData? BuildData(string record) =>
+        BuildDataCache.GetOrAdd(record, static id => _c.Data.Find(id) is { } r ? BuildingBuildData.From(r) : null);
     internal static IReadOnlyList<(Vector3[] Vertices, int[] Indices)> Walls(string record) => _footprints!.Value.Mesh(record, false);
     /// The doors of a building, seen from its own origin.
     internal static IEnumerable<Meitou.Simulation.Locks.DoorSpot> Doors(string record) =>
@@ -580,12 +585,14 @@ static class Halls
 public sealed partial class DigWork
 {
     readonly HashSet<string> _fitted = []; // the buildings already looked at
+    long _hallsRev = -1;
 
     /// Opens the halls new buildings need and closes those of buildings that are gone.
     bool UpdateHalls(World world)
     {
         bool changed = false;
         if (world.Tick % 60 == 0)
+        {
             foreach (var pieces in _digs.Where(d => d.Building is { } id && world.Buildings.Find(id) is null).GroupBy(d => d.Building).ToArray())
                 // The slopes stay for as long as the hall does.
                 foreach (var hall in pieces.OrderBy(d => d.Plan.Shape.IsStairs))
@@ -593,9 +600,13 @@ public sealed partial class DigWork
                     if (!Fill(world, hall.Owner, hall, "closed", quiet: true)) break;
                     changed = true;
                 }
+            if (_fitted.Count > world.Buildings.All.Count + 64)
+                _fitted.RemoveWhere(id => world.Buildings.Find(id) is null);
+        }
         if (world.Tick % 60 == 0) Unfuse(world);
         if (_landed.Count > 0) Settle(world);
-        if (world.Tick % 10 != 0) return changed;
+        if (world.Tick % 10 != 0 || world.Buildings.Revision == _hallsRev) return changed;
+        _hallsRev = world.Buildings.Revision;
 
         DigView[]? views = null;
         foreach (var b in world.Buildings.All)

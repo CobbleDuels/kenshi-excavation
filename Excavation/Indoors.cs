@@ -29,6 +29,8 @@ static class Indoors
         public Dictionary<(int, int), Spot> Rock = []; // the caves alone
         public Base[] Bases = [];
         public readonly Dictionary<string, Dictionary<(int, int), Spot>> ByCave = [];
+        public readonly List<(int Slot, Vector3 At, Spot Spot)> InsideScratch = [];
+        public readonly List<(Vector3 At, WorldLight Light)> CarriedScratch = [];
         public World World = null!;
     }
 
@@ -36,6 +38,24 @@ static class Indoors
     sealed record Base(DigView[] Digs, (int, int)[] Cells);
 
     static readonly ConditionalWeakTable<SightMap, Map> Maps = [];
+    static SightMap? _lastSight;
+    static Map? _lastMap;
+
+    static bool TryGetMap(SightMap sight, out Map map)
+    {
+        if (ReferenceEquals(sight, _lastSight) && _lastMap is { } cached)
+        {
+            map = cached;
+            return true;
+        }
+        if (Maps.TryGetValue(sight, out map!))
+        {
+            _lastSight = sight;
+            _lastMap = map;
+            return true;
+        }
+        return false;
+    }
     /// What each dig opens, by itself: a bite only changes one of them. Null: open to the sky.
     static readonly ConditionalWeakTable<DigView, ((int, int) Cell, Spot? Roof)[]> Opened = [];
 
@@ -51,8 +71,12 @@ static class Indoors
     /// the game only looks at the map, and both would stand there for good, each thinking the other in reach.
     static void RockBetween(World world, Vector3 from, Vector3 to, ref bool __result)
     {
-        if (__result || MathF.Abs(to.Y - from.Y) <= CombatSystem.SameFloorHeight || !Maps.TryGetValue(world.Sight, out var map)) return;
-        __result = Under(map, from, out _) || Under(map, to, out _) || Array.Exists(map.Caves, c => c.NearMouth(from) && c.NearMouth(to));
+        if (__result || MathF.Abs(to.Y - from.Y) <= CombatSystem.SameFloorHeight || !TryGetMap(world.Sight, out var map)) return;
+        if (map.Spots.Count == 0 && map.Caves.Length == 0) return;
+        if (Under(map, from, out _) || Under(map, to, out _)) { __result = true; return; }
+        var caves = map.Caves;
+        for (int i = 0; i < caves.Length; i++)
+            if (caves[i].NearMouth(from) && caves[i].NearMouth(to)) { __result = true; return; }
     }
 
     #region Map
@@ -63,17 +87,22 @@ static class Indoors
         return ((int)Math.Round(column), (int)Math.Round(row));
     }
 
-    static bool Under(Map map, Vector3 p, out Spot spot) =>
-        map.Spots.TryGetValue(Cell(p.X, p.Z), out spot) && p.Y < spot.Ceiling && p.Y > spot.Floor - 30;
+    static bool Under(Map map, Vector3 p, out Spot spot)
+    {
+        if (map.Spots.Count == 0) { spot = default; return false; }
+        return map.Spots.TryGetValue(Cell(p.X, p.Z), out spot) && p.Y < spot.Ceiling && p.Y > spot.Floor - 30;
+    }
 
     /// Is there rock over that point?
-    public static bool Under(World world, Vector3 p) => Maps.TryGetValue(world.Sight, out var map) && Under(map, p, out _);
+    public static bool Under(World world, Vector3 p) => TryGetMap(world.Sight, out var map) && Under(map, p, out _);
 
     /// Serial, before the game works out where everyone is.
     static void Refresh(SightMap __instance, World world)
     {
         if (world.SystemOf<DigWork>() is not { } work) return;
         var map = Maps.GetValue(__instance, _ => new());
+        _lastSight = __instance;
+        _lastMap = map;
         map.World = world;
         var (digs, caves) = (work.PublishedDigs, work.PublishedCaves);
         if (ReferenceEquals(digs, map.Digs) && ReferenceEquals(caves, map.Caves)) return;
@@ -239,9 +268,10 @@ static class Indoors
     /// Daylight fades from the mouth inward; deeper in, only lamps, fires and lanterns count, at any hour.
     static void Darken(SightMap __instance, World world)
     {
-        if (!Maps.TryGetValue(__instance, out var map) || map.Spots.Count == 0) return;
+        if (!TryGetMap(__instance, out var map) || map.Spots.Count == 0) return;
         var table = world.Characters;
-        var inside = new List<(int Slot, Vector3 At, Spot Spot)>();
+        var inside = map.InsideScratch;
+        inside.Clear();
         for (int s = 0; s < __instance._count; s++)
         {
             // Someone in a house built inside a cave follows the rules of the house.
@@ -250,7 +280,8 @@ static class Indoors
         }
         if (inside.Count == 0) return;
 
-        var carried = new List<(Vector3 At, WorldLight Light)>();
+        var carried = map.CarriedScratch;
+        carried.Clear();
         foreach (var (slot, at, _) in inside)
             if (table.Cold(slot)?.Appearance is { Lights.Count: > 0 } look)
                 foreach (var l in look.Lights)
@@ -279,17 +310,40 @@ static class Indoors
         return near > 0 ? SightMap.LampGain * light.Intensity * near : 0;
     }
 
+    readonly record struct SeesState(Map? Map, sbyte EyeUnder, sbyte AtUnder);
+
     /// Under the rock one sees as far as inside a building. Through the mouth, a guard still sees far outside.
-    static void ShortSight(SightMap __instance, Vector3 eye, Vector3 at, ref float outdoor)
+    static void ShortSight(SightMap __instance, Vector3 eye, Vector3 at, ref float outdoor, out SeesState __state)
     {
-        if (outdoor > SightMap.IndoorSight && Maps.TryGetValue(__instance, out var map) && Under(map, eye, out _) && Under(map, at, out _)) outdoor = SightMap.IndoorSight;
+        if (!TryGetMap(__instance, out var map) || map.Spots.Count == 0)
+        {
+            __state = default;
+            return;
+        }
+        if (outdoor <= SightMap.IndoorSight)
+        {
+            __state = new(map, -1, -1);
+            return;
+        }
+        bool eyeUnder = Under(map, eye, out _);
+        if (!eyeUnder)
+        {
+            __state = new(map, 0, -1);
+            return;
+        }
+        bool atUnder = Under(map, at, out _);
+        if (atUnder) outdoor = SightMap.IndoorSight;
+        __state = new(map, 1, atUnder ? (sbyte)1 : (sbyte)0);
     }
 
     /// The simulation's ground is a trench with no roof: without this, whoever stands on the hill looks down into the base, and nobody controlled by the
     /// game needs a clear line to see through the mountain.
-    static void RockHides(SightMap __instance, Vector3 eye, Vector3 at, ref float __result)
+    static void RockHides(Vector3 eye, Vector3 at, ref float __result, SeesState __state)
     {
-        if (__result > 0 && Maps.TryGetValue(__instance, out var map) && (Under(map, eye, out _) || Under(map, at, out _)) && Blocked(map, eye, at)) __result = 0;
+        if (__result <= 0 || __state.Map is not { } map) return;
+        bool eyeUnder = __state.EyeUnder >= 0 ? __state.EyeUnder == 1 : Under(map, eye, out _);
+        bool atUnder = __state.AtUnder >= 0 ? __state.AtUnder == 1 : Under(map, at, out _);
+        if ((eyeUnder || atUnder) && Blocked(map, eye, at)) __result = 0;
     }
 
     static bool Blocked(Map map, Vector3 eye, Vector3 at)

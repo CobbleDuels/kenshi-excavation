@@ -79,6 +79,7 @@ public sealed class Cave : ICavity
     internal int? Bringing; // this wave walked in with a player around: their things come once nobody is
     public readonly Passage Passage = new();
     public int EmptyChecks; // checks in a row with nobody standing
+    internal long ClaimRevision = -1;
 
     Vector3[]? _rooms;
     float[]? _radii;
@@ -707,7 +708,12 @@ public sealed class Cave : ICavity
         w.Write(Mouth.X); w.Write(Mouth.Y); w.Write(Forward.X); w.Write(Forward.Y); w.Write(Setback);
         w.Write(Kept.Length);
         foreach (var t in Kept)
-            foreach (float f in (float[])[t.A.X, t.A.Y, t.B.X, t.B.Y, t.FloorA, t.FloorB, t.WidthA, t.WidthB, t.HeightA, t.HeightB]) w.Write(f);
+        {
+            w.Write(t.A.X); w.Write(t.A.Y); w.Write(t.B.X); w.Write(t.B.Y);
+            w.Write(t.FloorA); w.Write(t.FloorB);
+            w.Write(t.WidthA); w.Write(t.WidthB);
+            w.Write(t.HeightA); w.Write(t.HeightB);
+        }
         w.Write(Owner); w.Write(ClearedFaction);
         w.Write(Known.Count);
         foreach (var (faction, seen) in Known) { w.Write(faction); w.Write(seen); }

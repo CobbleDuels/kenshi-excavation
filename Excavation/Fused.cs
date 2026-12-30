@@ -1221,9 +1221,12 @@ public sealed partial class DigWork
     /// The mountain takes back the place of a building that is gone, once nobody stands in it.
     void Unfuse(World world)
     {
+        string fusedPrefix = PatchId(Fused.Prefix), wayPrefix = PatchId(Fused.WayPrefix);
         foreach (var patch in world.Terrain.Patches.All)
         {
-            if (Array.Find([PatchId(Fused.Prefix), PatchId(Fused.WayPrefix)], p => patch.Id.StartsWith(p, StringComparison.Ordinal)) is not { } prefix || world.Buildings.Find(patch.Id[prefix.Length..]) is not null) continue;
+            string? prefix = patch.Id.StartsWith(fusedPrefix, StringComparison.Ordinal) ? fusedPrefix
+                : patch.Id.StartsWith(wayPrefix, StringComparison.Ordinal) ? wayPrefix : null;
+            if (prefix is null || world.Buildings.Find(patch.Id[prefix.Length..]) is not null) continue;
             var people = world.Characters;
             bool stands = false;
             for (int s = 0; s < people.HighWater && !stands; s++)

@@ -124,9 +124,17 @@ sealed class Chests(string mod) : ITickSystem, IModSaveData, IKept, IWorldReady,
     {
         var all = new SortedDictionary<string, string>(_saved, StringComparer.Ordinal);
         if (_world is { } world)
+        {
+            List<string>? dead = null;
             foreach (string id in _filled)
+            {
                 if (world.Buildings.Find(id) is not null)
                     all[id] = world.Machines.Find(id)?.Storage is { } inside ? ContainerSave.Write(inside) ?? "" : "";
+                else (dead ??= []).Add(id);
+            }
+            if (dead is not null)
+                for (int i = 0; i < dead.Count; i++) _filled.Remove(dead[i]);
+        }
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
         w.Write(Format);
         w.Write(all.Count);
