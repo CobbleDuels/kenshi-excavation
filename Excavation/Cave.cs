@@ -164,10 +164,12 @@ public sealed class Cave : ICavity
         Reach = Vector2.Distance(_min, _max) / 2;
         Heights = (Origin.Y - 2, segments.Max(t => MathF.Max(t.FloorA + 1.6f * t.HeightA, t.FloorB + 1.6f * t.HeightB)) + 30);
         if (Colossal is { } high) Heights = (Heights.Min, MathF.Max(Heights.Max, high.Base + ColossalHall.Roof + 60));
-        MouthFloor = FloorAt(mouth.X, mouth.Y);
     }
 
-    internal float MouthFloor { get; }
+    float _mouthFloor = float.NaN;
+
+    /// Computed on first read, after Kind initializers ran: Chambered changes the floor model.
+    internal float MouthFloor => float.IsNaN(_mouthFloor) ? (_mouthFloor = FloorAt(Mouth.X, Mouth.Y)) : _mouthFloor;
 
     public string Signature => $"{Id} {Seed}";
     public Vector3 Origin { get; }

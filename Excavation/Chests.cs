@@ -68,6 +68,8 @@ sealed class Chests(string mod) : ITickSystem, IModSaveData, IKept, IWorldReady,
     /// In a town it is theft if somebody sees it. The game itself only looks after what stands in a house somebody lives in.
     public void SlowWorld(World world)
     {
+        // Pruned in the serial step on a fixed cadence, never during Save(): _filled is hashed.
+        if (world.Tick % 60 == 11 && _filled.Count > 0) _filled.RemoveWhere(id => world.Buildings.Find(id) is null);
         if (_taken.Count == 0) return;
         if (!Kept.Asleep && world.SystemOf<CrimeSystem>() is { } crime && world.SystemOf<DigWork>() is { } work)
             foreach (var take in _taken.DistinctBy(t => (t.Taker, t.Site)))
@@ -124,17 +126,9 @@ sealed class Chests(string mod) : ITickSystem, IModSaveData, IKept, IWorldReady,
     {
         var all = new SortedDictionary<string, string>(_saved, StringComparer.Ordinal);
         if (_world is { } world)
-        {
-            List<string>? dead = null;
             foreach (string id in _filled)
-            {
                 if (world.Buildings.Find(id) is not null)
                     all[id] = world.Machines.Find(id)?.Storage is { } inside ? ContainerSave.Write(inside) ?? "" : "";
-                else (dead ??= []).Add(id);
-            }
-            if (dead is not null)
-                for (int i = 0; i < dead.Count; i++) _filled.Remove(dead[i]);
-        }
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
         w.Write(Format);
         w.Write(all.Count);

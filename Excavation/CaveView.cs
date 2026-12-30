@@ -104,6 +104,7 @@ static class CaveView
     sealed class Spaced(ICavity[] all)
     {
         public readonly ICavity[] All = all;
+        public readonly CavePicking.Box3[] Bounds = Array.ConvertAll(all, CavePicking.CavityBounds);
         readonly (float X, float Z, float Reach)[] _circles = Array.ConvertAll(all, c => c is Tunnel t ? (t.Plan.Origin.X, t.Plan.Origin.Y, Square(t.Span)) : (c.Origin.X, c.Origin.Z, Square(c.Reach + 1)));
 
         /// The next one, from "i" on, that can hold a point there; as many as there are when none can.
@@ -576,45 +577,33 @@ static class CaveView
     /// The mouse ray stops at the first visible rock, counting the hole; in a tunnel the floor counts.
     static bool ClickGround(WorldPicking __instance, Vector3 origin, Vector3 direction, float maxDistance, ref Vector3? __result)
     {
-        if ((_tunnels.Length == 0 && Floors.Length == 0) || __instance.GroundHidden || !RayHitsAny(origin, direction, maxDistance)) return true;
+        if ((_tunnels.Length == 0 && Floors.Length == 0) || __instance.GroundHidden || !RayHitsAny(origin, direction, maxDistance))
+        {
+            _onTop = false;
+            return true;
+        }
         __result = AimPoint(origin, direction, maxDistance);
         return false;
     }
 
     static bool RayHitsAny(Vector3 origin, Vector3 direction, float maxDistance)
     {
-        float lenSq = direction.LengthSquared();
-        if (lenSq <= 1e-8f) return true;
-        float invLenSq = 1f / lenSq;
-
-        bool Hits(Vector3 centre, float radius)
-        {
-            float t = Math.Clamp(Vector3.Dot(centre - origin, direction) * invLenSq, 0f, maxDistance);
-            return Vector3.DistanceSquared(origin + direction * t, centre) <= radius * radius;
-        }
-
-        var spaces = _spaces.All;
-        for (int i = 0; i < spaces.Length; i++)
-        {
-            var c = spaces[i];
-            if (Hits(c.Origin, c.Reach + 30f)) return true;
-        }
+        if (direction.LengthSquared() <= 1e-8f) return true;
+        var bounds = _spaces.Bounds;
+        for (int i = 0; i < bounds.Length; i++)
+            if (CavePicking.RayHitsBox(origin, direction, maxDistance, bounds[i])) return true;
         var floors = Floors;
         for (int i = 0; i < floors.Length; i++)
-            if (Hits(floors[i].Floor.Origin, 720f)) return true;
+            if (CavePicking.RayHitsBox(origin, direction, maxDistance, CavePicking.FloorBounds(floors[i].Floor))) return true;
         var fused = Fused.StandingList;
         for (int i = 0; i < fused.Length; i++)
-        {
-            var f = fused[i];
-            float halfH = (f.Top - f.Floor) * 0.5f;
-            float r = MathF.Max(f.Radius, halfH) + 30f;
-            if (Hits(new Vector3(f.Center.X, f.Floor + halfH, f.Center.Y), r)) return true;
-        }
+            if (CavePicking.RayHitsBox(origin, direction, maxDistance, CavePicking.FusedBounds(fused[i]))) return true;
         return false;
     }
 
     internal static Vector3? AimPoint(Vector3 origin, Vector3 direction, float maxDistance = 40000)
     {
+        _onTop = false;
         Vector3? deck = null;
         foreach (var (floor, hidden) in Floors)
         {
@@ -651,7 +640,6 @@ static class CaveView
             _onTop = inside is null && Under(p.X, p.Z) is not null;
             return p with { Y = inside?.FloorAt(p.X, p.Z) ?? Height(p.X, p.Z) };
         }
-        if (deck is not null) _onTop = false;
         return deck;
     }
 
@@ -1019,7 +1007,7 @@ static class CaveView
         _drawCavities = false;
         (_holes, _tunnels, _undrawn, _indoorTowns, _seen) = ([], [], [], [], default);
         (_renderDigs, _renderCaves, _renderWorkPending) = (null, null, true);
-        (_prevVisibleCaves, _prevVisibleWho, _openCavities) = ([], [], []);
+        (_prevVisibleCaves, _prevVisibleWho, _prevVisibleAnimal, _openCavities) = ([], [], [], []);
     }
 
     static DigView[]? _renderDigs;
@@ -1030,6 +1018,7 @@ static class CaveView
     static readonly List<Cave> VisibleCaveBuf = [];
     static Cave[] _prevVisibleCaves = [];
     static string[] _prevVisibleWho = [];
+    static bool[] _prevVisibleAnimal = [];
     static (string Id, ICavity Cavity)[] _openCavities = [];
     static readonly List<WorldLight> LampBuf = [];
     static readonly HashSet<string> LoadedMeshes = new(StringComparer.Ordinal);
@@ -1048,12 +1037,18 @@ static class CaveView
             float reach = Drawings.ContainsKey(c.Id) ? SeeUpTo + 600 : SeeUpTo;
             if (Vector2.DistanceSquared(c.Mouth, eye2) < reach * reach) VisibleCaveBuf.Add(c);
         }
-        VisibleCaveBuf.Sort(static (a, b) => string.CompareOrdinal(a.Id, b.Id));
+        // Nearest first, as before: the background meshing queue takes this order. Id breaks ties deterministically.
+        VisibleCaveBuf.Sort(static (a, b) =>
+        {
+            var eye = new Vector2(_eye.X, _eye.Z);
+            int d = Vector2.DistanceSquared(a.Mouth, eye).CompareTo(Vector2.DistanceSquared(b.Mouth, eye));
+            return d != 0 ? d : string.CompareOrdinal(a.Id, b.Id);
+        });
 
         bool visibleChanged = VisibleCaveBuf.Count != _prevVisibleCaves.Length;
         if (!visibleChanged)
             for (int i = 0; i < VisibleCaveBuf.Count; i++)
-                if (!ReferenceEquals(VisibleCaveBuf[i], _prevVisibleCaves[i]) || VisibleCaveBuf[i].Who != _prevVisibleWho[i]) { visibleChanged = true; break; }
+                if (!ReferenceEquals(VisibleCaveBuf[i], _prevVisibleCaves[i]) || VisibleCaveBuf[i].Who != _prevVisibleWho[i] || VisibleCaveBuf[i].Animal != _prevVisibleAnimal[i]) { visibleChanged = true; break; }
 
         bool inputsChanged = visibleChanged
             || !ReferenceEquals(digs, _renderDigs)
@@ -1068,8 +1063,9 @@ static class CaveView
             {
                 _prevVisibleCaves = [.. VisibleCaveBuf];
                 var who = new string[VisibleCaveBuf.Count];
-                for (int i = 0; i < who.Length; i++) who[i] = VisibleCaveBuf[i].Who;
-                _prevVisibleWho = who;
+                var animals = new bool[VisibleCaveBuf.Count];
+                for (int i = 0; i < who.Length; i++) { who[i] = VisibleCaveBuf[i].Who; animals[i] = VisibleCaveBuf[i].Animal; }
+                (_prevVisibleWho, _prevVisibleAnimal) = (who, animals);
             }
 
             if (inputsChanged)

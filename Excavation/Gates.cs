@@ -17,7 +17,7 @@ public sealed partial class DigWork
 
     void HoldGates(World world)
     {
-        long rev = world.Buildings.Revision;
+        long rev = BuildingStamp.Of(world, tickBucket: 20);
         int digCount = _digs.Count, startedCount = 0;
         for (int i = 0; i < digCount; i++)
             if (_digs[i].Started) startedCount++;
@@ -43,7 +43,7 @@ public sealed partial class DigWork
         int high = world.Characters.HighWater;
         foreach (var (space, site, leaf, half, top) in _gates)
         {
-            if (!world.Fixtures.IsShut(site.Id)) continue;
+            if (!world.Fixtures.IsShut(site.Id) || site.Stowed || site.Carried is not null || site.Destroyed || !site.Complete) continue;
             var (at, forward) = space.Wall;
             var across = new Vector2(-forward.Y, forward.X);
             float reach = space.Reach + Leap + 64f;

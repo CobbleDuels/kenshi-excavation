@@ -586,6 +586,7 @@ public sealed partial class DigWork
 {
     readonly HashSet<string> _fitted = []; // the buildings already looked at
     long _hallsRev = -1;
+    bool _hallsPending; // a pass stopped at a cap with work left: keep resuming on the cadence even if no stamp changed
 
     /// Opens the halls new buildings need and closes those of buildings that are gone.
     bool UpdateHalls(World world)
@@ -605,10 +606,12 @@ public sealed partial class DigWork
         }
         if (world.Tick % 60 == 0) Unfuse(world);
         if (_landed.Count > 0) Settle(world);
-        if (world.Tick % 10 != 0 || world.Buildings.Revision == _hallsRev) return changed;
-        _hallsRev = world.Buildings.Revision;
+        if (world.Tick % 10 != 0) return changed;
+        long rev = BuildingStamp.Of(world, tickBucket: 30);
+        if (rev == _hallsRev && !_hallsPending) return changed;
 
         DigView[]? views = null;
+        bool capped = false;
         foreach (var b in world.Buildings.All)
         {
             if (b.TownBuilt || b.Stowed || b.Carried is not null || b.Container is not null || !_fitted.Add(b.Id) || _digs.Exists(d => d.Building == b.Id)) continue;
@@ -635,6 +638,8 @@ public sealed partial class DigWork
             if (_digs.Count + pieces.Length > Net.MaxDigs || world.Terrain.Patches.Count + _digs.Count(o => !o.Started) + pieces.Length > WorldTerrain.MaxPatches)
             {
                 Notice(world, b.Owner, "The land can't take more digs");
+                _fitted.Remove(b.Id); // this building was not fitted: retry it once room frees up
+                capped = true;
                 break;
             }
             foreach (var piece in pieces)
@@ -646,6 +651,12 @@ public sealed partial class DigWork
             }
             Notice(world, b.Owner, $"The rock opened to make room for {b.Name}");
             (views, changed) = (null, true);
+        }
+        if (capped) _hallsPending = true;
+        else
+        {
+            _hallsPending = false;
+            _hallsRev = rev;
         }
         return changed;
     }

@@ -47,6 +47,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
 
     readonly Scatterer _scatterer = new(terrain);
     Dictionary<CharacterId, DigSound.Worker> _workers = [];
+    readonly Dictionary<CharacterId, DigSound.Worker> _townWorkers = []; // sim-only scratch: never published or handed out as _workers
     readonly HashSet<int> _diggers = [];
 
     /// The digs that can be worked on now: ordered, and with the way to them open. Replaced as a whole.
@@ -592,7 +593,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         List<int>? gone = null;
         foreach (var p in world.Platoons.All)
         {
-            if (p.State != Meitou.Simulation.Factions.PlatoonState.Unloaded || p.Pinned || p.Held) continue;
+            if (!p.ModSpawned || p.Campaign is not null || p.State != Meitou.Simulation.Factions.PlatoonState.Unloaded || p.Pinned || p.Captive || p.Held || p.HoldOwner is not null) continue;
             if (!p.ModTags.TryGetValue(mod, out string? tag) || tag != CaveLife.ReleasedTag) continue;
             (gone ??= []).Add(p.Id);
         }
@@ -614,9 +615,16 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 foreach (int s in TownLife.PlayersIn(characters))
                     if (characters.Next[s].Alive && characters.Cold(s) is { IsPlayer: true } cold && HasPickaxe(cold))
                         _diggers.Add(cold.Faction);
-            if (_workers.Count > 0) _workers.Clear();
+            // _workers may already belong to a published DigActivity: never clear or write into that instance in place.
+            if (Array.Exists(Caves, static c => c.Kind == CaveKind.Town))
+            {
+                _townWorkers.Clear();
+                DigTowns(world, _townWorkers);
+                if (_townWorkers.Count > 0) _workers = new Dictionary<CharacterId, DigSound.Worker>(_townWorkers);
+                else if (_workers.Count > 0) _workers = [];
+            }
+            else if (_workers.Count > 0) _workers = [];
             if (_digging.Count > 0) _digging = [];
-            if (Array.Exists(Caves, static c => c.Kind == CaveKind.Town)) DigTowns(world, _workers);
             return;
         }
         var teams = new Dictionary<Dig, List<int>>();

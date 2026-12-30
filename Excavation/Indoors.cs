@@ -31,27 +31,33 @@ static class Indoors
         public readonly Dictionary<string, Dictionary<(int, int), Spot>> ByCave = [];
         public readonly List<(int Slot, Vector3 At, Spot Spot)> InsideScratch = [];
         public readonly List<(Vector3 At, WorldLight Light)> CarriedScratch = [];
-        public World World = null!;
+        public readonly WeakReference<World> World = new(null!); // weak: a cached map must never root a previous World
     }
 
     /// Digs close enough to change each other's points, and every point they decided.
     sealed record Base(DigView[] Digs, (int, int)[] Cells);
 
+    /// One immutable pair published atomically: parallel SightMap.Sees readers never see a torn (sight, map) pair.
+    sealed class LastMap(SightMap sight, Map map)
+    {
+        public readonly WeakReference<SightMap> Sight = new(sight);
+        public readonly Map Map = map;
+    }
+
     static readonly ConditionalWeakTable<SightMap, Map> Maps = [];
-    static SightMap? _lastSight;
-    static Map? _lastMap;
+    static LastMap? _last;
 
     static bool TryGetMap(SightMap sight, out Map map)
     {
-        if (ReferenceEquals(sight, _lastSight) && _lastMap is { } cached)
+        var last = Volatile.Read(ref _last);
+        if (last is not null && last.Sight.TryGetTarget(out var lastSight) && ReferenceEquals(sight, lastSight))
         {
-            map = cached;
+            map = last.Map;
             return true;
         }
         if (Maps.TryGetValue(sight, out map!))
         {
-            _lastSight = sight;
-            _lastMap = map;
+            Volatile.Write(ref _last, new LastMap(sight, map));
             return true;
         }
         return false;
@@ -100,10 +106,9 @@ static class Indoors
     static void Refresh(SightMap __instance, World world)
     {
         if (world.SystemOf<DigWork>() is not { } work) return;
-        var map = Maps.GetValue(__instance, _ => new());
-        _lastSight = __instance;
-        _lastMap = map;
-        map.World = world;
+        var map = Maps.GetValue(__instance, static _ => new Map());
+        map.World.SetTarget(world);
+        Volatile.Write(ref _last, new LastMap(__instance, map));
         var (digs, caves) = (work.PublishedDigs, work.PublishedCaves);
         if (ReferenceEquals(digs, map.Digs) && ReferenceEquals(caves, map.Caves)) return;
         if (!ReferenceEquals(caves, map.Caves)) Survey(map, caves);
@@ -354,7 +359,7 @@ static class Indoors
         for (int i = 1; i < n; i++)
         {
             var p = from + way * (i / (float)n);
-            if (map.Spots.TryGetValue(Cell(p.X, p.Z), out var spot) && p.Y > spot.Ceiling || p.Y < map.World.Walkability.TerrainHeight(p.X, p.Z)) return true;
+            if (map.Spots.TryGetValue(Cell(p.X, p.Z), out var spot) && p.Y > spot.Ceiling || (map.World.TryGetTarget(out var w) && p.Y < w.Walkability.TerrainHeight(p.X, p.Z))) return true;
         }
         return false;
     }

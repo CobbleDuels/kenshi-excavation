@@ -360,7 +360,8 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
             }
             if (changed) _published = null;
         }
-        if (_published is null) Show(Snapshot().Rocks);
+        // Publish can fill _published before Inputs runs; compare against what was shown rather than against _published nullness.
+        Show((_published ??= new([.. _rocks.Values])).Rocks);
     }
 
     /// Every cave has its rock, or none, from the moment it is there.

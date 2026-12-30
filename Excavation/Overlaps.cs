@@ -26,7 +26,6 @@ static class Overlaps
             HashCode.Combine(RuntimeHelpers.GetHashCode(obj.A), RuntimeHelpers.GetHashCode(obj.B));
     }
 
-    static readonly string ExcavationPrefix = CaveView.Prefix[..^1] + "/";
     static readonly ConditionalWeakTable<InteriorVolume, CachedBox> BoxCache = new();
     static readonly Dictionary<(InteriorVolume A, InteriorVolume B), (Vector3 Eye, int Frame, bool Hidden)> Known = new(PairComparer.Instance);
     static readonly List<OrderedBox> Boxes = [];
@@ -38,32 +37,33 @@ static class Overlaps
     public static void Install(ModContext c) =>
         Hooks.Part(c, "InteriorMaskRenderer.KeepMasksHoldingEye", () => Hooks.Patch(c, typeof(InteriorMaskRenderer), nameof(InteriorMaskRenderer.KeepMasksHoldingEye), postfix: new(typeof(Overlaps), nameof(Part))));
 
-    static bool IsExcavation(InteriorVolume volume) =>
-        volume.PlacementId.StartsWith(ExcavationPrefix, StringComparison.Ordinal) || CaveView.IsCave(volume);
-
     static void Part(InteriorMaskRenderer __instance, Vector3 eye)
     {
         var near = __instance._near;
         _frame++;
+        // Baseline also resolves vanilla-vs-vanilla hill overlaps, so only skip when fewer than two masks are near.
         if (near.Count < 2)
         {
             if (Known.Count > 0) Known.Clear();
+            ClearScratch();
             return;
         }
-        bool anyMod = false;
-        for (int i = 0; i < near.Count; i++)
-            if (IsExcavation(near[i])) { anyMod = true; break; }
-        if (!anyMod)
+        if (CaveView.Height(eye.X, eye.Z) > eye.Y) // under the ground there is no hill to look over
         {
-            if (Known.Count > 0) Known.Clear();
+            ClearScratch();
             return;
         }
-        if (CaveView.Height(eye.X, eye.Z) > eye.Y) return; // under the ground there is no hill to look over
 
         Boxes.Clear();
         for (int i = 0; i < near.Count; i++)
             if (BoxOf(__instance, near[i]) is { } box)
                 Boxes.Add(new(box, Vector3.Distance(box.Center, eye) - box.Radius));
+        if (Boxes.Count < 2)
+        {
+            Known.Clear();
+            ClearScratch();
+            return;
+        }
         Boxes.Sort(static (a, b) => a.Distance.CompareTo(b.Distance));
 
         Hidden.Clear();
@@ -91,8 +91,18 @@ static class Overlaps
         if (Hidden.Count > 0)
             for (int i = near.Count - 1; i >= 0; i--)
                 if (Hidden.Contains(near[i])) near.RemoveAt(i);
+        ClearScratch();
 
         bool Free(Box box) => !__instance._objects.InteriorView.ContainsKey(box.Volume.PlacementId) && !CaveView.IsCave(box.Volume) && !box.Volume.Contains(eye, 2);
+    }
+
+    /// Scratch lists/sets are reused across frames, but must not pin last frame's volumes between frames.
+    static void ClearScratch()
+    {
+        Boxes.Clear();
+        Hidden.Clear();
+        Seen.Clear();
+        Gone.Clear();
     }
 
     static Box? BoxOf(InteriorMaskRenderer masks, InteriorVolume volume)
@@ -105,9 +115,16 @@ static class Overlaps
             return null;
         }
         Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        int total = 0, loaded = 0;
         foreach (string name in volume.MaskMeshes)
-            if (masks.Mesh(name) is { Vertices: not null } mesh) (min, max) = (Vector3.Min(min, mesh.Min), Vector3.Max(max, mesh.Max));
-        if (min.X > max.X) return null; // mesh may still be loading: do not cache a miss
+        {
+            total++;
+            if (masks.Mesh(name) is not { Vertices: not null } mesh) continue;
+            loaded++;
+            (min, max) = (Vector3.Min(min, mesh.Min), Vector3.Max(max, mesh.Max));
+        }
+        // Never cache partial bounds when only some of the mask meshes have loaded yet.
+        if (total == 0 || loaded < total) return null;
         var center = Vector3.Transform((min + max) / 2, volume.Node);
         var box = new Box(volume, toLocal, min, max, center, Vector3.Distance(center, Vector3.Transform(max, volume.Node)));
         BoxCache.AddOrUpdate(volume, new(volume.Node, box));

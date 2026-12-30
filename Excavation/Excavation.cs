@@ -564,7 +564,13 @@ public sealed class Excavation : IMod, IModDataPhase
         Hooks.Run("drawing of plans", () => DrawPlans(frame, _figures));
         if (DigMode.Active) Hooks.Run("aim", () => AimAndPlace(frame, _figures));
         else Hooks.Run("halls around buildings", () => DrawHall(_figures));
-        Hologram.Figures = _figures.Count == 0 ? [] : [.. _figures.Take(Hologram.Slots)];
+        if (_figures.Count == 0) Hologram.Figures = [];
+        else
+        {
+            var published = new Hologram.Figure[Math.Min(_figures.Count, Hologram.Slots)];
+            for (int i = 0; i < published.Length; i++) published[i] = _figures[i];
+            Hologram.Figures = published;
+        }
         Warn(frame);
     }
 

@@ -21,13 +21,17 @@ static class CaveLife
     public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify, ref SortedDictionary<int, List<Vector3>>? cachedPlayers)
     {
         if (world.Tick % 40 != c.Seed % 40) return;
-        if (world.Tick % 400 < 40 && c.ClaimRevision != world.Buildings.Revision)
+        if (world.Tick % 400 < 40)
         {
-            c.ClaimRevision = world.Buildings.Revision;
-            int before = c.Owner;
-            c.Claim(world);
-            if (c.LookForGate(world) && (c.Owner >= 0 ? c.Owner : before) is >= 0 and var owner)
-                notify(owner, c.Gated ? "A gate at the mouth: this cave is your base now. Lock it and animals stay out" : "Your cave has no gate left at the mouth");
+            long stamp = BuildingStamp.Of(world, tickBucket: 400);
+            if (c.ClaimRevision != stamp)
+            {
+                c.ClaimRevision = stamp;
+                int before = c.Owner;
+                c.Claim(world);
+                if (c.LookForGate(world) && (c.Owner >= 0 ? c.Owner : before) is >= 0 and var owner)
+                    notify(owner, c.Gated ? "A gate at the mouth: this cave is your base now. Lock it and animals stay out" : "Your cave has no gate left at the mouth");
+            }
         }
         var factions = cachedPlayers ??= Players(world);
         var people = factions.Values.SelectMany(p => p).ToList();
@@ -125,13 +129,13 @@ static class CaveLife
                 if (!inside && !near && c.Owner < 0 && c.Groups.TrueForAll(g => Platoon(world, g, mod) is not { State: not PlatoonState.Unloaded }))
                 {
                     var latest = c.Groups.Select(g => Platoon(world, g, mod)).LastOrDefault(p => p is { Dead: false });
-                    if (latest is not null && world.SystemOf<PopulationSystem>() is { } pop)
+                    if (latest is not null)
                     {
                         foreach (var g in c.Groups.ToArray())
                             if (Platoon(world, g, mod) is { } old && old.Faction != latest.Faction)
                             {
                                 old.ModTags.Remove(mod);
-                                if (!pop.DespawnPlatoon(world, old.Id)) ReleasePlatoon(world, old, mod);
+                                ReleasePlatoon(world, old, mod);
                                 c.Groups.Remove(g);
                             }
                     }
@@ -148,12 +152,15 @@ static class CaveLife
                 (c.ClearedAt, c.Waves) = (world.GameHours, c.Waves + 1);
                 return;
             }
-            var population = world.SystemOf<PopulationSystem>()!;
             foreach (var g in c.Groups)
                 if (Platoon(world, g, mod) is { } old)
                 {
                     if (ore?.Witnessed(g.Tag) == true && r.Next(2) == 0) Release(world, c, g, old, mod); // out of sight, half the time someone gets away
-                    else population.DespawnPlatoon(world, old.Id);
+                    else
+                    {
+                        old.ModTags.Remove(mod);
+                        ReleasePlatoon(world, old, mod);
+                    }
                 }
             c.Groups.Clear();
             c.Who = "";
@@ -225,16 +232,20 @@ static class CaveLife
     static bool HasEntered(World world, Cave c, Platoon p) => p.State == PlatoonState.Unloaded ? c.InPlan(p.Position.X, p.Position.Y)
         : world.Squads.Find(p.SquadId)?.Members.Any(id => world.Characters.TryResolveNext(id, out int s) && world.Characters.Next[s].Alive && Inside(c, world.Characters.Next[s].Position)) == true;
 
-    /// Unholds a mod-spawned platoon and despawns it once unloaded so KeepRoamers does not leak it permanently.
+    /// Unholds a mod-spawned platoon and despawns it once unloaded so KeepRoamers does not leak it permanently. Vanilla borrowers and ore messengers are only returned.
     internal static void ReleasePlatoon(World world, Platoon p, string mod)
     {
         PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
-        if (p.State == PlatoonState.Unloaded && !p.Pinned && world.SystemOf<PopulationSystem>() is { } pop && pop.DespawnPlatoon(world, p.Id))
+        if (!p.ModSpawned)
         {
             p.ModTags.Remove(mod);
+            if (!p.Held) p.ModGoal = null;
             return;
         }
-        if (!p.ModTags.ContainsKey(mod)) p.ModTags[mod] = ReleasedTag;
+        if (p.ModTags.ContainsKey(mod)) return; // an ore messenger on its way: Ore.Follow finds it by that tag
+        if (p.Held || p.HoldOwner is not null || p.Campaign is not null) return; // held by another owner or on campaign
+        if (p.State == PlatoonState.Unloaded && !p.Pinned && !p.Captive && world.SystemOf<PopulationSystem>() is { } pop && pop.DespawnPlatoon(world, p.Id)) return;
+        p.ModTags[mod] = ReleasedTag;
     }
 
     /// The losers leave when they wake up, with the behavior the group had in the world.
