@@ -117,7 +117,7 @@
 The in-game guide 'How to dig a base' explains the rest.
 
 [h2]Settings[/h2]
-Digging speed, Hunger while digging, Pickaxe wear, Stone from digging, Digging sounds, Cave sounds, Cave darkness, Days until a cave changes hands, Days between rumours of towns, Thieves in underground towns, Days between guides to towns, and Breaching (on by default).
+Digging speed, Hunger while digging, Pickaxe wear, Stone from digging, Digging sounds, Cave sounds, Cave darkness, Days until a cave changes hands, Days between rumours of towns, Thieves in underground towns, Ask about underground towns, Days between guides to towns, and Breaching (on by default).
 
 [h2]Good to know[/h2]
 [list]
@@ -125,5 +125,5 @@ Digging speed, Hunger while digging, Pickaxe wear, Stone from digging, Digging s
 [*]On steep cliffs, tunnel entrances can show a small straight cut.
 [*]To remove the mod, open digging mode, press '?', use [b]Close all caves[/b], and save. Your own digs stay.
 [*]Using Fiefdom? Both load, but don't make a cave a town in both.
-[*]Tested on Meitou 0.56.0. Some features may switch off on newer ones.
+[*]Tested on Meitou 0.60.0. Some features may switch off on newer ones.
 [/list]
