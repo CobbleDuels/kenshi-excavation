@@ -546,6 +546,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             }
         }
         if (world.Tick % 60 == 0) UpdateReady(world);
+        if (world.Tick % 120 == 17 && population is not null) DespawnReleased(world, population);
         (int Faction, Vector3 At)[]? townPlayers = null;
         SortedDictionary<int, List<Vector3>>? cavePlayers = null;
         void NoticeFaction(int faction, string line) => Notice(world, faction, line);
@@ -584,6 +585,20 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             }
             if (c.Populated && population is not null && guests is not null) Hooks.Run("guests of caves", guest);
         }
+    }
+
+    void DespawnReleased(World world, Meitou.Simulation.Population.PopulationSystem population)
+    {
+        List<int>? gone = null;
+        foreach (var p in world.Platoons.All)
+        {
+            if (p.State != Meitou.Simulation.Factions.PlatoonState.Unloaded || p.Pinned || p.Held) continue;
+            if (!p.ModTags.TryGetValue(mod, out string? tag) || tag != CaveLife.ReleasedTag) continue;
+            (gone ??= []).Add(p.Id);
+        }
+        if (gone is null) return;
+        for (int i = 0; i < gone.Count; i++)
+            population.DespawnPlatoon(world, gone[i]);
     }
 
     void DigOn(World world)

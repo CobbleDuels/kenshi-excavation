@@ -199,8 +199,8 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
     {
         _fleeing.Remove(tag);
         if (p is null) return;
-        PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
         p.ModTags.Remove(mod);
+        CaveLife.ReleasePlatoon(world, p, mod);
     }
 
     static void SendHome(World world, Platoon p, Vector2 goal)

@@ -16,6 +16,7 @@ static class CaveLife
     const float Discover = 450; // how close to the mouth someone has to come to find a cave
     const float Nearby = 1500, GiveUpDistance = 3000, TownRange = 25000;
     internal const string TownName = "Underground town";
+    internal const string ReleasedTag = "released";
 
     public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify, ref SortedDictionary<int, List<Vector3>>? cachedPlayers)
     {
@@ -114,6 +115,32 @@ static class CaveLife
         string[] wanting = rich ? [.. Residents.Coveting(world, data, c, c.Owner).Keys.Order(StringComparer.Ordinal)] : [];
         bool coveted = wanting.Length > 0; // those who know of the ore don't let the cave be: they come in half the time
         if (world.GameHours - c.ClearedAt < days * (occupied ? 72 : 24) * (0.6 + r.NextDouble()) * (coveted ? 0.5 : 1)) return;
+        if (occupied)
+        {
+            var factionsIn = new HashSet<int>();
+            foreach (var g in c.Groups)
+                if (Platoon(world, g, mod) is { Dead: false } gp) factionsIn.Add(gp.Faction);
+            if (factionsIn.Count >= 2)
+            {
+                if (!inside && !near && c.Owner < 0 && c.Groups.TrueForAll(g => Platoon(world, g, mod) is not { State: not PlatoonState.Unloaded }))
+                {
+                    var latest = c.Groups.Select(g => Platoon(world, g, mod)).LastOrDefault(p => p is { Dead: false });
+                    if (latest is not null && world.SystemOf<PopulationSystem>() is { } pop)
+                    {
+                        foreach (var g in c.Groups.ToArray())
+                            if (Platoon(world, g, mod) is { } old && old.Faction != latest.Faction)
+                            {
+                                old.ModTags.Remove(mod);
+                                if (!pop.DespawnPlatoon(world, old.Id)) ReleasePlatoon(world, old, mod);
+                                c.Groups.Remove(g);
+                            }
+                    }
+                    (c.ClearedAt, c.Waves) = (world.GameHours, c.Waves + 1);
+                }
+                else c.ClearedAt = world.GameHours;
+                return;
+            }
+        }
         if (occupied && !inside && !near && c.Owner < 0)
         {
             if (r.Next(2) == 0 || !c.Groups.TrueForAll(g => Platoon(world, g, mod) is not { State: not PlatoonState.Unloaded }))
@@ -198,13 +225,25 @@ static class CaveLife
     static bool HasEntered(World world, Cave c, Platoon p) => p.State == PlatoonState.Unloaded ? c.InPlan(p.Position.X, p.Position.Y)
         : world.Squads.Find(p.SquadId)?.Members.Any(id => world.Characters.TryResolveNext(id, out int s) && world.Characters.Next[s].Alive && Inside(c, world.Characters.Next[s].Position)) == true;
 
+    /// Unholds a mod-spawned platoon and despawns it once unloaded so KeepRoamers does not leak it permanently.
+    internal static void ReleasePlatoon(World world, Platoon p, string mod)
+    {
+        PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
+        if (p.State == PlatoonState.Unloaded && !p.Pinned && world.SystemOf<PopulationSystem>() is { } pop && pop.DespawnPlatoon(world, p.Id))
+        {
+            p.ModTags.Remove(mod);
+            return;
+        }
+        if (!p.ModTags.ContainsKey(mod)) p.ModTags[mod] = ReleasedTag;
+    }
+
     /// The losers leave when they wake up, with the behavior the group had in the world.
     static void Release(World world, Cave c, Group g, Platoon p, string mod)
     {
         p.ModTags.Remove(mod);
         world.SystemOf<Ore>()?.Leave(c, g, p, mod);
-        PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
         if (p is { SquadId: >= 0, Package: { } package }) world.Defer(new SetSquadPackages(p.SquadId, [new SquadPackage(0, package)]) { Tick = world.Tick + 1 });
+        ReleasePlatoon(world, p, mod);
     }
 
     /// Two owners: the faction with nobody standing while the other still has someone loses.
