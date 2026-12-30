@@ -41,9 +41,12 @@ sealed class CaveSound(ModStreams streams)
         // The one the camera is in, or whose mouth it is close to.
         Cave? cave = null;
         float nearest = 700;
-        foreach (var c in caves)
+        for (int i = 0; i < caves.Count; i++)
         {
-            float d = c.Inside(eye) > 0 ? 0 : Vector3.Distance(eye, new(c.Mouth.X, c.FloorAt(c.Mouth.X, c.Mouth.Y) + 15, c.Mouth.Y));
+            var c = caves[i];
+            float dx = eye.X - c.Origin.X, dz = eye.Z - c.Origin.Z, limit = c.Reach + nearest;
+            if (dx * dx + dz * dz > limit * limit) continue;
+            float d = c.Inside(eye) > 0 ? 0 : Vector3.Distance(eye, new(c.Mouth.X, c.MouthFloor + 15, c.Mouth.Y));
             if (d < nearest) (cave, nearest) = (c, d);
         }
         for (int i = _voices.Count - 1; i >= 0; i--)

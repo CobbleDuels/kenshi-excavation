@@ -22,11 +22,35 @@ sealed class Fused
         Drops = "The ground falls away too much in front of the mouth", Buried = "Its door would open into the rock. Turn it around";
 
     public required string Id { get; init; }
-    public required Vector2[] Hull { get; init; }
+    Vector2[] _hull = [];
+    float _radius;
+
+    public required Vector2[] Hull
+    {
+        get => _hull;
+        init
+        {
+            _hull = value;
+            if (value.Length == 0)
+            {
+                Center = default;
+                _radius = 0;
+                return;
+            }
+            Vector2 sum = default;
+            for (int i = 0; i < value.Length; i++) sum += value[i];
+            Center = sum / value.Length;
+            float maxD2 = 0;
+            for (int i = 0; i < value.Length; i++)
+                maxD2 = MathF.Max(maxD2, Vector2.DistanceSquared(value[i], Center));
+            _radius = MathF.Sqrt(maxD2);
+        }
+    }
     public required float Floor { get; init; }
     public required float Top { get; init; }
 
-    public Vector2 Center => new(Hull.Average(p => p.X), Hull.Average(p => p.Y));
+    public Vector2 Center { get; private set; }
+    public float Radius => _radius;
 
     /// How far from the edge of the building, positive inside.
     float Depth(float x, float z) => Depth(Hull, new(x, z));
@@ -455,11 +479,31 @@ sealed class Fused
         return p => gate.InPlan(p.X, p.Z, 8) || new Vector2(p.X, p.Z) - at is var q && -Vector2.Dot(q, forward) is > 0 and < 300 && MathF.Abs(q.X * forward.Y - q.Y * forward.X) < WayHalf + 70;
     }
 
-    internal static bool Open(Vector3 p) => Array.Exists(_standing, f => f.Holds(p));
+    internal static Fused[] StandingList => _standing;
 
-    internal static IEnumerable<InteriorVolume> Near(Vector3 eye, float range) =>
-        _standing.Where(f => Vector2.Distance(f.Center, new(eye.X, eye.Z)) < range + 1000 && !CaveView.Bare(f.Hull)).Select(f => Holes[f.Id].Drawn)
-            .Where(d => d.IsCompletedSuccessfully).Select(d => d.Result.Hole);
+    internal static bool Open(Vector3 p)
+    {
+        var standing = _standing;
+        for (int i = 0; i < standing.Length; i++)
+            if (standing[i].Holds(p)) return true;
+        return false;
+    }
+
+    internal static void AddNear(Vector3 eye, float range, List<InteriorVolume> into)
+    {
+        var standing = _standing;
+        if (standing.Length == 0) return;
+        var eye2 = new Vector2(eye.X, eye.Z);
+        float limit = range + 1000;
+        float limit2 = limit * limit;
+        for (int i = 0; i < standing.Length; i++)
+        {
+            var f = standing[i];
+            if (Vector2.DistanceSquared(f.Center, eye2) >= limit2 || CaveView.Bare(f.Hull)) continue;
+            if (Holes.TryGetValue(f.Id, out var entry) && entry.Drawn.IsCompletedSuccessfully)
+                into.Add(entry.Drawn.Result.Hole);
+        }
+    }
 
     /// The buildings whose piece of terrain is out, as this player's game has them.
     internal static void Follow(WorldSnapshot snapshot, TerrainPatches patches, TerrainPatches visible, string mod, DigView[] digs, Cave[] caves)
@@ -513,7 +557,7 @@ sealed class Fused
     }
 
     /// The game may still be reading its files, and it may not even be made yet.
-    static void Discard(Task<Drawn> old) => old.ContinueWith(d => CaveView.Discard([.. d.Result.Parts.Select(p => p.Mesh.Mesh), .. d.Result.Hole.MaskMeshes ?? []]),
+    static void Discard(Task<Drawn> old) => old.ContinueWith(d => CaveView.Discard([.. d.Result.Parts.SelectMany(p => p.Meshes.Select(m => m.Mesh)), .. d.Result.Hole.MaskMeshes ?? []]),
         CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
 
     const int Turns = 72; // directions the outline is taken in
@@ -1074,12 +1118,12 @@ sealed class Fused
         Mesh.Vertex Under(Vector2 p) => new(new(p.X, -1.5f, p.Y), Vector3.UnitY, Vector3.UnitX, (Center + p) * soil.Tiling);
         var place = Matrix4x4.CreateTranslation(new(Center.X, Floor, Center.Y));
         var volume = new InteriorVolume("excavation/" + Prefix + Id, Hull, Floor + below, Top) { MaskMeshes = [CaveView.Store(hole, "")], Node = place };
-        var parts = new List<(ModMesh, Vector3)>();
+        var parts = new List<(string Key, ModMesh[] Meshes, Vector3 Tint)>();
         if (!rock.Empty)
-            parts.Add((new(CaveView.Store(rock, material, suffix), place), tint));
-        parts.Add((new(CaveView.Store(ground, soil.Material, suffix), place), soil.Tint));
+            parts.Add(($"fused-{Id}-{parts.Count}", [new(CaveView.Store(rock, material, suffix), place)], tint));
+        parts.Add(($"fused-{Id}-{parts.Count}", [new(CaveView.Store(ground, soil.Material, suffix), place)], soil.Tint));
         if (!crown.Empty)
-            parts.Add((new(CaveView.Store(crown, material, suffix), place), tint));
+            parts.Add(($"fused-{Id}-{parts.Count}", [new(CaveView.Store(crown, material, suffix), place)], tint));
         return new(volume, [.. parts]);
     }
 
@@ -1100,14 +1144,15 @@ sealed class Fused
         }
     }
 
-    sealed record Drawn(InteriorVolume Hole, (ModMesh Mesh, Vector3 Tint)[] Parts);
+    sealed record Drawn(InteriorVolume Hole, (string Key, ModMesh[] Meshes, Vector3 Tint)[] Parts);
 
     /// The rock around each, every frame.
     internal static void Draw(ModContext c)
     {
-        foreach (var f in _standing)
-            if (Holes.TryGetValue(f.Id, out var made) && made.Drawn is { IsCompletedSuccessfully: true, Result.Parts: var parts })
-                for (int i = 0; i < parts.Length; i++) c.Meshes.Draw($"fused-{f.Id}-{i}", [parts[i].Mesh], parts[i].Tint);
+        var standing = _standing;
+        for (int s = 0; s < standing.Length; s++)
+            if (Holes.TryGetValue(standing[s].Id, out var made) && made.Drawn is { IsCompletedSuccessfully: true, Result.Parts: var parts })
+                for (int i = 0; i < parts.Length; i++) c.Meshes.Draw(parts[i].Key, parts[i].Meshes, parts[i].Tint);
     }
 
     #endregion
@@ -1176,9 +1221,12 @@ public sealed partial class DigWork
     /// The mountain takes back the place of a building that is gone, once nobody stands in it.
     void Unfuse(World world)
     {
+        string fusedPrefix = PatchId(Fused.Prefix), wayPrefix = PatchId(Fused.WayPrefix);
         foreach (var patch in world.Terrain.Patches.All)
         {
-            if (Array.Find([PatchId(Fused.Prefix), PatchId(Fused.WayPrefix)], p => patch.Id.StartsWith(p, StringComparison.Ordinal)) is not { } prefix || world.Buildings.Find(patch.Id[prefix.Length..]) is not null) continue;
+            string? prefix = patch.Id.StartsWith(fusedPrefix, StringComparison.Ordinal) ? fusedPrefix
+                : patch.Id.StartsWith(wayPrefix, StringComparison.Ordinal) ? wayPrefix : null;
+            if (prefix is null || world.Buildings.Find(patch.Id[prefix.Length..]) is not null) continue;
             var people = world.Characters;
             bool stands = false;
             for (int s = 0; s < people.HighWater && !stands; s++)

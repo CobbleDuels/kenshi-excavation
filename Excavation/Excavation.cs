@@ -36,6 +36,9 @@ public sealed class DigSettings
     [Setting("Days between rumours of towns", Hint = "How often travelers and people in bars tell a faction of an underground town it has not found. 0: never.", Min = 0, Max = 15, Step = 0.05)]
     public float Rumours { get; set; } = 1.5f;
 
+    [Setting("Ask about underground towns", Hint = "Show \"Heard of any towns under the ground?\" when talking to people. Off: hide the reply.")]
+    public bool AskRumours { get; set; } = true;
+
     [Setting("Thieves in underground towns", Hint = "How often residents go for a purse or a bag, most of all in dangerous towns. 0: never.", Min = 0, Max = 30, Step = 0.5)]
     public float Thieves { get; set; } = 1;
 
@@ -75,6 +78,7 @@ public sealed class Excavation : IMod, IModDataPhase
     IReadOnlyDictionary<int, Cave> _residents = new Dictionary<int, Cave>();
     DigActivity? _residentActivity;
     DigLayouts? _residentLayout;
+    readonly List<Hologram.Figure> _figures = [];
     string? _pointed;
     string? _filling; // the finished dig X was pressed on once
     int _warned, _known; // how often the player was told of what this version of the game lacks, and of how much
@@ -564,11 +568,17 @@ public sealed class Excavation : IMod, IModDataPhase
             if (activity.Diggers.Contains(_faction)) Hooks.Run("digging guide", Guide.Introduce);
         }
 
-        var figures = new List<Hologram.Figure>();
-        Hooks.Run("drawing of plans", () => DrawPlans(frame, figures));
-        if (DigMode.Active) Hooks.Run("aim", () => AimAndPlace(frame, figures));
-        else Hooks.Run("halls around buildings", () => DrawHall(figures));
-        Hologram.Figures = [.. figures.Take(Hologram.Slots)];
+        _figures.Clear();
+        Hooks.Run("drawing of plans", () => DrawPlans(frame, _figures));
+        if (DigMode.Active) Hooks.Run("aim", () => AimAndPlace(frame, _figures));
+        else Hooks.Run("halls around buildings", () => DrawHall(_figures));
+        if (_figures.Count == 0) Hologram.Figures = [];
+        else
+        {
+            var published = new Hologram.Figure[Math.Min(_figures.Count, Hologram.Slots)];
+            for (int i = 0; i < published.Length; i++) published[i] = _figures[i];
+            Hologram.Figures = published;
+        }
         Warn(frame);
     }
 
@@ -590,9 +600,24 @@ public sealed class Excavation : IMod, IModDataPhase
             if (figures.Count < Hologram.Slots) figures.Add(Hologram.From(piece, float.MinValue, Hologram.Blue, 0.8f, 0.6f));
     }
 
+    bool HasOpenDigs()
+    {
+        var digs = Digs;
+        for (int i = 0; i < digs.Length; i++)
+            if (digs[i].Owner == _faction && !digs[i].Finished) return true;
+        return false;
+    }
+
     /// What is left of each dig, and the numbers of the panel.
     void DrawPlans(ModFrame frame, List<Hologram.Figure> figures)
     {
+        if (!DigMode.Active && !HasOpenDigs())
+        {
+            DigMode.Digs = [];
+            DigMode.Droppable = 0;
+            DigMode.Planned = (0, 0, 0);
+            return;
+        }
         // Out of the mode, only a faint drawing on ground and rock; in the mode, the whole base through them, with the finished parts very faint.
         var center = frame.CameraTarget;
         float Far(DigView o) => Vector2.Distance(o.Plan.Origin, new(center.X, center.Z));

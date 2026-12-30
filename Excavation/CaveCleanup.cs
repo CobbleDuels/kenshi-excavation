@@ -65,8 +65,8 @@ public sealed partial class DigWork
             }
 
         var tags = Caves.SelectMany(c => c.Groups).Select(g => g.Tag).ToHashSet(StringComparer.Ordinal);
-        var groups = world.Platoons.All.Where(p => !CaveGuests.HasGuestTag(p, mod)
-            && (p.HoldOwner == mod || p.ModTags.TryGetValue(mod, out string? tag) && tags.Contains(tag))).ToArray();
+        var groups = world.Platoons.All.Where(p => p.ModSpawned && !CaveGuests.HasGuestTag(p, mod)
+            && (p.HoldOwner == mod || p.ModTags.TryGetValue(mod, out string? tag) && (tags.Contains(tag) || tag == CaveLife.ReleasedTag))).ToArray();
         var population = world.SystemOf<PopulationSystem>();
         if (groups.Length > 0 && (population is null || groups.Any(p => p.State == PlatoonState.Activating)))
         {
@@ -75,7 +75,7 @@ public sealed partial class DigWork
         }
         foreach (var group in groups)
         {
-            if (!group.Pinned && !population!.Data.IsPlayerFaction(world, group.Faction)) continue;
+            if (!Protected(group) && !group.Pinned && !population!.Data.IsPlayerFaction(world, group.Faction)) continue;
             bool underground = world.Squads.Find(group.SquadId) is { } squad
                 ? squad.Members.Any(id => world.Characters.TryResolveNext(id, out int slot)
                     && world.Characters.Next[slot].Alive && AtRisk(world.Characters.Next[slot].Position) is not null)
@@ -97,8 +97,10 @@ public sealed partial class DigWork
             foreach (var cave in Caves) guests.Remove(world, cave);
         }
 
+        bool Protected(Platoon group) => group.Captive || group.Campaign is not null
+            || (group.Held || group.HoldOwner is not null) && group.HoldOwner != mod;
         foreach (var group in groups)
-            if (!population!.DespawnPlatoon(world, group.Id))
+            if (Protected(group) || !population!.DespawnPlatoon(world, group.Id))
             {
                 // The engine can pin a platoon with saved or protected state. Give it back to the world.
                 PopulationSystem.HoldPlatoon(world, group.Id, mod, false);

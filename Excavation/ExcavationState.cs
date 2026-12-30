@@ -86,6 +86,8 @@ public sealed partial class DigWork
     public object Publish(World world)
     {
         Migrate(world);
+        if (_digs.Count == 0 && _layouts is { Digs.Length: 0 } empty && ReferenceEquals(_publishedCaves, Caves))
+            return empty;
         var digs = _digs.Select(o => o.View()).ToArray();
         bool cavesChanged = !ReferenceEquals(_publishedCaves, Caves);
         if (_layouts is not { } old || cavesChanged || !digs.SequenceEqual(old.Digs))
@@ -120,12 +122,28 @@ public sealed partial class DigWork
     internal DigOptions Options(World world)
     {
         bool breaching = settings.Breaching && world.Settings.Server is not null;
-        if (_options is not { } old || old.Speed != settings.Speed || old.Hunger != settings.Hunger || old.Wear != settings.Wear
-            || old.Retake != settings.Retake || old.Sound != settings.Sound || old.Stone != settings.Stone || old.Breaching != breaching || old.Slopes != settings.Slopes || old.Survey.Length != Caves.Length
-            || Caves.Where((c, i) => c.Id != old.Survey[i].Id || c.Owner != old.Survey[i].Owner || c.Gated != old.Survey[i].Gated || !c.Known.SequenceEqual(old.Survey[i].Known)).Any())
+        bool changed = _options is not { } old
+            || old.Speed != settings.Speed || old.Hunger != settings.Hunger || old.Wear != settings.Wear
+            || old.Retake != settings.Retake || old.Sound != settings.Sound || old.Stone != settings.Stone
+            || old.Breaching != breaching || old.Slopes != settings.Slopes || old.Survey.Length != Caves.Length;
+        if (!changed)
+        {
+            var survey = _options!.Survey;
+            for (int i = 0; i < Caves.Length; i++)
+            {
+                var c = Caves[i];
+                var s = survey[i];
+                if (c.Id != s.Id || c.Owner != s.Owner || c.Gated != s.Gated || !c.Known.SequenceEqual(s.Known))
+                {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (changed)
             _options = new(settings.Speed, settings.Hunger, settings.Wear, settings.Retake, settings.Sound, settings.Stone, breaching, settings.Slopes,
                 [.. Caves.Select(c => new CaveKnowledge(c.Id, c.Owner, c.Gated, new SortedDictionary<int, string>(c.Known)))]);
-        return _options;
+        return _options!;
     }
 }
 

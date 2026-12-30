@@ -9,6 +9,7 @@ namespace Excavation;
 /// Installs the same server-approved floors on the host and each viewing client.
 sealed class FloorView(ModContext context)
 {
+    static readonly HashSet<CarrierId> EmptyCarriers = [];
     readonly uint _owner = CarrierId.OwnerOf(context.Id);
     readonly Dictionary<string, (FloorGeometry Floor, bool Installed)> _draw = new(StringComparer.Ordinal);
     DigLayouts? _layout;
@@ -38,6 +39,12 @@ sealed class FloorView(ModContext context)
             }
         }
 
+        if (_draw.Count == 0)
+        {
+            frame.HiddenCarriers = EmptyCarriers;
+            if (CaveView.Floors.Length > 0) CaveView.Floors = [];
+            return;
+        }
         Vector3 target = frame.CameraTarget;
         var hidden = new HashSet<CarrierId>();
         foreach (string id in _draw.Keys.ToArray())

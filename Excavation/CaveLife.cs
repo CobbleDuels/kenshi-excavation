@@ -16,18 +16,24 @@ static class CaveLife
     const float Discover = 450; // how close to the mouth someone has to come to find a cave
     const float Nearby = 1500, GiveUpDistance = 3000, TownRange = 25000;
     internal const string TownName = "Underground town";
+    internal const string ReleasedTag = "released";
 
-    public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify)
+    public static void Update(World world, Cave c, PopulationData data, string mod, float days, Action<int, string> notify, ref SortedDictionary<int, List<Vector3>>? cachedPlayers)
     {
         if (world.Tick % 40 != c.Seed % 40) return;
         if (world.Tick % 400 < 40)
         {
-            int before = c.Owner;
-            c.Claim(world);
-            if (c.LookForGate(world) && (c.Owner >= 0 ? c.Owner : before) is >= 0 and var owner)
-                notify(owner, c.Gated ? "A gate at the mouth: this cave is your base now. Lock it and animals stay out" : "Your cave has no gate left at the mouth");
+            long stamp = BuildingStamp.Of(world, tickBucket: 400);
+            if (c.ClaimRevision != stamp)
+            {
+                c.ClaimRevision = stamp;
+                int before = c.Owner;
+                c.Claim(world);
+                if (c.LookForGate(world) && (c.Owner >= 0 ? c.Owner : before) is >= 0 and var owner)
+                    notify(owner, c.Gated ? "A gate at the mouth: this cave is your base now. Lock it and animals stay out" : "Your cave has no gate left at the mouth");
+            }
         }
-        var factions = Players(world);
+        var factions = cachedPlayers ??= Players(world);
         var people = factions.Values.SelectMany(p => p).ToList();
         var close = factions.Where(f => f.Value.Exists(p => Distance(p, c.Mouth) < Nearby || Inside(c, p))).Select(f => f.Key).ToArray();
         var within = factions.Where(f => f.Value.Exists(p => Inside(c, p))).Select(f => f.Key).ToArray();
@@ -113,6 +119,32 @@ static class CaveLife
         string[] wanting = rich ? [.. Residents.Coveting(world, data, c, c.Owner).Keys.Order(StringComparer.Ordinal)] : [];
         bool coveted = wanting.Length > 0; // those who know of the ore don't let the cave be: they come in half the time
         if (world.GameHours - c.ClearedAt < days * (occupied ? 72 : 24) * (0.6 + r.NextDouble()) * (coveted ? 0.5 : 1)) return;
+        if (occupied)
+        {
+            var factionsIn = new HashSet<int>();
+            foreach (var g in c.Groups)
+                if (Platoon(world, g, mod) is { Dead: false } gp) factionsIn.Add(gp.Faction);
+            if (factionsIn.Count >= 2)
+            {
+                if (!inside && !near && c.Owner < 0 && c.Groups.TrueForAll(g => Platoon(world, g, mod) is not { State: not PlatoonState.Unloaded }))
+                {
+                    var latest = c.Groups.Select(g => Platoon(world, g, mod)).LastOrDefault(p => p is { Dead: false });
+                    if (latest is not null)
+                    {
+                        foreach (var g in c.Groups.ToArray())
+                            if (Platoon(world, g, mod) is { } old && old.Faction != latest.Faction)
+                            {
+                                old.ModTags.Remove(mod);
+                                ReleasePlatoon(world, old, mod);
+                                c.Groups.Remove(g);
+                            }
+                    }
+                    (c.ClearedAt, c.Waves) = (world.GameHours, c.Waves + 1);
+                }
+                else c.ClearedAt = world.GameHours;
+                return;
+            }
+        }
         if (occupied && !inside && !near && c.Owner < 0)
         {
             if (r.Next(2) == 0 || !c.Groups.TrueForAll(g => Platoon(world, g, mod) is not { State: not PlatoonState.Unloaded }))
@@ -120,12 +152,15 @@ static class CaveLife
                 (c.ClearedAt, c.Waves) = (world.GameHours, c.Waves + 1);
                 return;
             }
-            var population = world.SystemOf<PopulationSystem>()!;
             foreach (var g in c.Groups)
                 if (Platoon(world, g, mod) is { } old)
                 {
                     if (ore?.Witnessed(g.Tag) == true && r.Next(2) == 0) Release(world, c, g, old, mod); // out of sight, half the time someone gets away
-                    else population.DespawnPlatoon(world, old.Id);
+                    else
+                    {
+                        old.ModTags.Remove(mod);
+                        ReleasePlatoon(world, old, mod);
+                    }
                 }
             c.Groups.Clear();
             c.Who = "";
@@ -197,18 +232,35 @@ static class CaveLife
     static bool HasEntered(World world, Cave c, Platoon p) => p.State == PlatoonState.Unloaded ? c.InPlan(p.Position.X, p.Position.Y)
         : world.Squads.Find(p.SquadId)?.Members.Any(id => world.Characters.TryResolveNext(id, out int s) && world.Characters.Next[s].Alive && Inside(c, world.Characters.Next[s].Position)) == true;
 
+    /// Unholds a mod-spawned platoon and despawns it once unloaded so KeepRoamers does not leak it permanently. Vanilla borrowers and ore messengers are only returned.
+    internal static void ReleasePlatoon(World world, Platoon p, string mod)
+    {
+        PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
+        if (!p.ModSpawned)
+        {
+            p.ModTags.Remove(mod);
+            if (!p.Held) p.ModGoal = null;
+            return;
+        }
+        if (p.ModTags.ContainsKey(mod)) return; // an ore messenger on its way: Ore.Follow finds it by that tag
+        if (p.Held || p.HoldOwner is not null || p.Campaign is not null) return; // held by another owner or on campaign
+        if (p.State == PlatoonState.Unloaded && !p.Pinned && !p.Captive && world.SystemOf<PopulationSystem>() is { } pop && pop.DespawnPlatoon(world, p.Id)) return;
+        p.ModTags[mod] = ReleasedTag;
+    }
+
     /// The losers leave when they wake up, with the behavior the group had in the world.
     static void Release(World world, Cave c, Group g, Platoon p, string mod)
     {
         p.ModTags.Remove(mod);
         world.SystemOf<Ore>()?.Leave(c, g, p, mod);
-        PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
         if (p is { SquadId: >= 0, Package: { } package }) world.Defer(new SetSquadPackages(p.SquadId, [new SquadPackage(0, package)]) { Tick = world.Tick + 1 });
+        ReleasePlatoon(world, p, mod);
     }
 
     /// Two owners: the faction with nobody standing while the other still has someone loses.
     static bool SettleFight(World world, Cave c, PopulationData data, string mod, Action<string> notify)
     {
+        if (c.Groups.Count < 2) return false;
         var sides = c.Groups.Select(g => (Group: g, Platoon: Platoon(world, g, mod))).Where(x => x.Platoon is not null).GroupBy(x => x.Platoon!.Faction).ToList();
         if (sides.Count < 2 || !c.Groups.TrueForAll(g => Platoon(world, g, mod) is null or { State: PlatoonState.Loaded })) return false;
         var fallen = sides.Where(l => l.All(x => IsStanding(world, x.Platoon!) == 0)).ToList();
@@ -320,15 +372,33 @@ sealed class CaveMap : IUiExtension
 {
     static readonly Vector4 Red = new(0.95f, 0.45f, 0.35f, 1), Green = new(0.55f, 0.9f, 0.5f, 1), Grey = new(0.75f, 0.75f, 0.7f, 1), Yellow = new(0.95f, 0.85f, 0.45f, 1);
 
+    DigOptions? _options;
+    DigLayouts? _layout;
+    OreRocks? _rocks;
+    int _faction = int.MinValue;
+    UiMapMarker[] _markers = [];
+
     public string Id => "excavation-map";
 
     public void Register(UiRegistration registration) => registration.AddMapMarkers(m => Markers(m.Snapshot));
 
-    static IEnumerable<UiMapMarker> Markers(WorldSnapshot snapshot)
+    IReadOnlyList<UiMapMarker> Markers(WorldSnapshot snapshot)
     {
-        if (snapshot.Extra<DigOptions>() is not { } options || snapshot.Extra<DigLayouts>() is not { } layout) yield break;
+        var options = snapshot.Extra<DigOptions>();
+        var layout = snapshot.Extra<DigLayouts>();
+        if (options is null || layout is null) return [];
         int faction = snapshot.Viewer.Faction;
-        var rocks = snapshot.Extra<OreRocks>()?.Rocks ?? [];
+        var rocks = snapshot.Extra<OreRocks>();
+        if (ReferenceEquals(options, _options) && ReferenceEquals(layout, _layout) && ReferenceEquals(rocks, _rocks) && faction == _faction)
+            return _markers;
+        (_options, _layout, _rocks, _faction) = (options, layout, rocks, faction);
+        _markers = BuildMarkers(options, layout, rocks?.Rocks ?? [], faction);
+        return _markers;
+    }
+
+    static UiMapMarker[] BuildMarkers(DigOptions options, DigLayouts layout, OreRock[] rocks, int faction)
+    {
+        var list = new List<UiMapMarker>();
         for (int i = 0; i < layout.Caves.Length; i++)
         {
             var c = layout.Caves[i];
@@ -339,7 +409,7 @@ sealed class CaveMap : IUiExtension
                 string name = TownPlaces.NameOf(c.Seed);
                 int rooms = layout.Digs.Count(d => d.Finished && DigWork.TownOf(d.Planner) == c.Id);
                 string about = name == known ? known : Words.Of($"{name}\n{known}");
-                yield return new(c.Mouth, "SmallPlace", Green, name, rooms == 0 ? about : $"{about}\n{Words.Of("Rooms dug")}\t{rooms}", 0, 0.8f);
+                list.Add(new(c.Mouth, "SmallPlace", Green, name, rooms == 0 ? about : $"{about}\n{Words.Of("Rooms dug")}\t{rooms}", 0, 0.8f));
                 continue;
             }
             var (group, color, row) = survey.Owner == faction ? ("Outpost", Green, survey.Gated ? "Your base" : "Yours") : known switch
@@ -349,7 +419,8 @@ sealed class CaveMap : IUiExtension
             // The ore is known only to who has been in there.
             string ore = Array.Find(rocks, o => o.Cave == c.Id) is { } rock && rock.Seen.Contains(faction)
                 ? $"\n{(rock.Kind == OreKind.Copper ? "Copper" : "Iron")}\t{(rock.Left > 0 ? rock.Left : "Exhausted")}" : "";
-            yield return new(c.Mouth, group, color, Words.Of("Cave"), Words.Of($"Cave\nLast seen\t{row}{ore}"), 0, 0.8f);
+            list.Add(new(c.Mouth, group, color, Words.Of("Cave"), Words.Of($"Cave\nLast seen\t{row}{ore}"), 0, 0.8f));
         }
+        return [.. list];
     }
 }

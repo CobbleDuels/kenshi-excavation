@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Meitou.Data.Fcs;
 using Meitou.Data.Gameplay;
 using Meitou.Data.Gameplay.Construction;
@@ -95,17 +97,23 @@ static class Residents
     /// Barred: a locked gate at the mouth, which turns animals away.
     public readonly record struct Wave(Vector2? FromOutside, int Owner, bool Barred = false, string? ForOre = null);
 
+    static readonly ConditionalWeakTable<PopulationData, ConcurrentDictionary<(string Model, int Faction), (string Name, bool Animal)>> NameCache = new();
+
     /// What to call a group: the faction, or the name of the animal.
     public static (string Name, bool Animal) Name(PopulationData data, string model, int faction)
     {
-        string owner = data.Db.Find(data.FactionId(faction) ?? "")?.Name ?? "Somebody";
-        if (data.Db.Find(model) is not { } crew) return (owner, false);
-        var template = SquadTemplate.From(crew);
-        if (HasMembers(template)) return (owner, false);
-        string? animal = template.Animals.Concat(template.Animals2)
-            .Select(a => data.Db.Find(a.Id)?.Name).FirstOrDefault(n => !string.IsNullOrEmpty(n));
-        if (animal is not null && !animal.EndsWith('s')) animal += "s";
-        return (animal ?? owner, animal is not null);
+        var cache = NameCache.GetOrCreateValue(data);
+        return cache.GetOrAdd((model, faction), key =>
+        {
+            string owner = data.Db.Find(data.FactionId(key.Faction) ?? "")?.Name ?? "Somebody";
+            if (data.Db.Find(key.Model) is not { } crew) return (owner, false);
+            var template = SquadTemplate.From(crew);
+            if (HasMembers(template)) return (owner, false);
+            string? animal = template.Animals.Concat(template.Animals2)
+                .Select(a => data.Db.Find(a.Id)?.Name).FirstOrDefault(n => !string.IsNullOrEmpty(n));
+            if (animal is not null && !animal.EndsWith('s')) animal += "s";
+            return (animal ?? owner, animal is not null);
+        });
     }
 
     static bool HasMembers(SquadTemplate template) => template.Leader is not null || template.Squad.Count > 0

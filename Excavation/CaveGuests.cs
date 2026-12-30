@@ -92,7 +92,7 @@ sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IKept, IStateHa
                 return true;
             }
         }
-        Release(world, p);
+        Release(world, p, despawnWhenUnloaded: true);
         _guests[c.Id] = Guest.Spent;
         return false;
     }
@@ -234,8 +234,14 @@ sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IKept, IStateHa
                 yield return (id, cold, world.Characters.Next[i].Position);
     }
 
-    void Release(World world, Platoon p)
+    void Release(World world, Platoon p, bool despawnWhenUnloaded = false)
     {
+        if (despawnWhenUnloaded)
+        {
+            p.ModTags.Remove(mod);
+            CaveLife.ReleasePlatoon(world, p, mod);
+            return;
+        }
         PopulationSystem.HoldPlatoon(world, p.Id, mod, false);
         p.ModTags.Remove(mod);
     }
@@ -254,7 +260,7 @@ sealed class CaveGuests(string mod) : ITickSystem, IModSaveData, IKept, IStateHa
 
     public void Remove(World world, Cave c)
     {
-        if (world.Platoons.FindByTag(mod, GuestTag(c)) is { } guest) Release(world, guest);
+        if (world.Platoons.FindByTag(mod, GuestTag(c)) is { } guest) Release(world, guest, despawnWhenUnloaded: true);
         if (world.Platoons.FindByTag(mod, StormTag(c)) is { } travelers)
         {
             if (Exit(world, c) is { } outside)

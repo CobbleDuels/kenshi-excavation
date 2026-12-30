@@ -41,7 +41,7 @@ sealed class Rumours(DigSettings settings) : ISnapshotSource, IModSaveData, IKep
         c.AddSystem("rumours", _ => new Rumours(settings), SystemAnchor.AfterPart(StandardParts.Combat));
         c.RegisterCommand("ask-rumour", AskCodec, (world, ask) => DigWork.Seat(world, ask) is { } seat && DigWork.MayOrder(world, seat, ask.By));
         c.RegisterSnapshotExtra("rumours", MapCodec);
-        c.AddUi(new RumourUi());
+        c.AddUi(new RumourUi(settings));
     }
 
     public void Inputs(World world, IReadOnlyList<SimCommand> commands)
@@ -245,7 +245,7 @@ public sealed partial class DigWork
 }
 
 /// The rough areas on the map, and the question in the conversation window.
-sealed class RumourUi : IUiExtension
+sealed class RumourUi(DigSettings settings) : IUiExtension
 {
     static readonly Vector4 Pale = new(0.95f, 0.85f, 0.45f, 0.75f);
 
@@ -264,8 +264,9 @@ sealed class RumourUi : IUiExtension
                 yield return new(rumour.At, "SmallPlace", Pale, $"{rumour.Name}?", Words.Of($"Rumour\n{rumour.Name}\nSomewhere within 300 m of here"), 0, 1.3f);
     }
 
-    static IEnumerable<UiDialogueReply> Replies(UiDialogueContext talk)
+    IEnumerable<UiDialogueReply> Replies(UiDialogueContext talk)
     {
+        if (!settings.AskRumours) yield break;
         if (!talk.Conversation.PlayerStarted || talk.Npc is null || talk.Player is not { } player) yield break;
         var npc = talk.Conversation.Npc;
         if (talk.Snapshot.Extra<GuideOffers>()?.Offers.Any(o => o.Npc == npc) == true) yield break; // a guide has replies of his own
