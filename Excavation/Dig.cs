@@ -382,7 +382,7 @@ public sealed partial class Dig
         w.Write(Id);
         w.Write(Plan.Shape.IsStairs ? -2 : Array.FindIndex(Shape.Known, f => f.Name == Plan.Shape.Name));
         w.Write(IsRamp || Plan.Shape.IsStairs ? Plan.Shape.End : Plan.Shape.Scale);
-        w.Write(Plan.Shape.Tallness);
+        w.Write(Plan.Shape.Second);
         w.Write(Plan.Origin.X); w.Write(Plan.Origin.Y); w.Write(Plan.Forward.X); w.Write(Plan.Forward.Y);
         w.Write(Downward); w.Write(_floor);
         if (IsRamp || Plan.Shape.IsStairs) w.Write(_rise);
@@ -405,7 +405,7 @@ public sealed partial class Dig
         int pick = r.ReadInt32(); // -1: ramp, -2: stairs, and the size is their length
         float size = r.ReadSingle();
         float tallness = version >= 10 ? r.ReadSingle() : 1;
-        var shape = pick == -2 ? Shape.Stairs(size) : pick < 0 ? Shape.Ramp(size) : Shape.Known[pick].Scaled(size, tallness);
+        var shape = pick == -2 ? Shape.Stairs(size, tallness) : pick < 0 ? Shape.Ramp(size) : Shape.Known[pick].Scaled(size, tallness);
         var plan = new Plan(shape, new(r.ReadSingle(), r.ReadSingle()), new(r.ReadSingle(), r.ReadSingle()));
         bool downward = r.ReadBoolean();
         float floor = r.ReadSingle(), rise = pick < 0 ? r.ReadSingle() : 0;

@@ -122,7 +122,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
         // A tunnel dug from outside into a space that is higher or lower slopes to its floor: a second way in and out.
         if (!down && index == TunnelShape && Meeting(plan, floor) is var (edge, meets))
         {
-            var way = plan with { Shape = Shape.Stairs(edge + Levels.Landing) };
+            var way = plan with { Shape = Shape.Stairs(edge + Levels.Landing, scale) };
             float climb = meets - floor;
             if (MathF.Atan(MathF.Abs(climb) / MathF.Max(edge - Levels.Top, 1)) * 180 / MathF.PI > MaxSlope) return Refuse(TooSteepIn);
             if (Check(way, floor, false, climb) is { } no) return new(way, floor, null, no);
@@ -138,7 +138,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
     }
 
     const int TunnelShape = 1;
-    internal const string TooSteepIn = "Too steep to reach the space inside: start farther from it, or closer to its height";
+    internal const string TooSteepIn = "Too steep to reach the space inside: use a bigger size and start farther from it";
 
     /// Is there no step on the way, up to the space it opens into? The floor of a cave rises and falls by itself.
     bool Even(Dig way)
@@ -162,11 +162,12 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
     /// or one on the same level, which needs no slope.
     (float Edge, float Floor)? Meeting(Plan plan, float floor)
     {
-        for (float x = Levels.Top + Step; x + Levels.Landing <= Levels.Longest; x += Step)
+        float beside = plan.Shape.HalfWidthAt(0) + Step / 2;
+        for (float x = Levels.Top + Step; x <= plan.Shape.End; x += Step)
         {
             // A wall that is not straight touches one side of the tunnel first: the slope ends there, or a step would be left beside it.
             float? touched = null;
-            for (float y = -54; y <= 54 && touched is null; y += Step / 2) touched = FloorIn(x, y) ?? FloorIn(x - Step / 2, y);
+            for (float y = -beside; y <= beside && touched is null; y += Step / 2) touched = FloorIn(x, y) ?? FloorIn(x - Step / 2, y);
             if (touched is not { } found) continue;
             // And from there on it has to be open where people walk.
             foreach (var (ahead, aside) in ((float, float)[])[(Step, 0), (Levels.Landing, 0), (Levels.Landing, Step), (Levels.Landing, -Step)])
@@ -373,14 +374,14 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
     }
 
     /// A room one level up or down, with the stairs or the ramp that leads to it.
-    internal Target? SnapLevel(DigView neighbor, Vector2 point, int index, float scale, float tallness, int level)
+    internal Target? SnapLevel(DigView neighbor, Vector2 point, int index, float scale, float tallness, int level, int turn = 0)
     {
         var shape = Shape.All[index].Scaled(scale, tallness);
         if (neighbor.IsRamp || neighbor.Downward || Vector2.Distance(point, neighbor.Plan.Origin) > neighbor.Plan.Shape.Reach + Levels.Range
-            || Snapping.Find(neighbor, point, Shape.Stairs(Levels.Shortest), ToGrid, Levels.Range) is not { } found) return null;
+            || Snapping.Find(neighbor, point, Shape.Stairs(Levels.Shortest, Levels.Widths[turn]), ToGrid, Levels.Range) is not { } found) return null;
         float floor = neighbor.JoinFloor, rise = level * Levels.Height, to = WorldLayout.RawToHeight(WorldLayout.HeightToRaw(floor + rise));
         rise = to - floor;
-        var way = found.Plan with { Shape = Shape.Stairs(Levels.Length(found.Distance, shape)) };
+        var way = found.Plan with { Shape = Shape.Stairs(Levels.Length(found.Distance, shape), Levels.Widths[turn]) };
         var plan = new Plan(shape, ToGrid(way.ToMap(new(way.Shape.End - 10, 0))) + way.Forward * shape.Outward, way.Forward, 0, 18);
         var stairs = new Tunnel(way, floor, 0, Ramp: Levels.Slope(way, floor, rise));
         string? blocker = neighbor.Finished && !neighbor.IsOpenAt(way.Access) ? "That part was never dug"

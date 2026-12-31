@@ -71,7 +71,7 @@ public sealed partial class DigWork
         Target? target = command.Below
             ? planner.AimBelow(command.Point, command.Shape, command.Scale / 4f, neighbor, owner)
             : command.Level != 0 && neighbor is not null
-            ? planner.SnapLevel(neighbor, command.Point, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof], command.Level)
+            ? planner.SnapLevel(neighbor, command.Point, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof], command.Level, command.Turn)
             : neighbor is not null
             ? planner.Snap(neighbor, command.Point, command.Tool, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof])
             : planner.AimAt(from.Value, command.Point, command.Tool, command.Shape, command.Scale / 4f, Shape.Roofs[command.Roof], command.Turn);

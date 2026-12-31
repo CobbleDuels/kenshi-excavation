@@ -11,6 +11,7 @@ static class EntryTests
     [
         ("entry: a second way into a room on another level", g => Room(g, false)),
         ("entry: a second way into a cave on another level", g => Room(g, true)),
+        ("stairs: every width and angle can be walked, and is kept", Stairs),
     ];
 
     static Planner PlannerOf(Game game, World world, DigWork work) =>
@@ -35,6 +36,66 @@ static class EntryTests
                 worst = MathF.Max(worst, MathF.Atan(MathF.Abs(game.Terrain.HeightAt(b.X, b.Y) - game.Terrain.HeightAt(a.X, a.Y)) / 18) * 180 / MathF.PI);
             }
         return worst;
+    }
+
+    static void Stairs(Game game)
+    {
+        var dice = new Random(3);
+        var angles = new SortedSet<int>();
+        var problems = new List<string>();
+        var seen = new HashSet<(int, int, float)>();
+        for (int place = 0; place < 400 && seen.Count < 24; place++)
+        {
+            var start = new Vector2(dice.NextSingle() - 0.5f, dice.NextSingle() - 0.5f) * (WorldLayout.WorldSize * 0.8f);
+            if (game.Height(start) < 400) continue;
+            for (int turn = 0; turn < 4; turn++)
+                foreach (int level in (int[])[-1, 1])
+                    foreach (float far in (float[])[420, 560, 800])
+                    {
+                        if (seen.Contains((turn, level, far))) continue;
+                        if (new Planner(game.Terrain, []).AimAt(new(start.X - 60, 0, start.Y), start, Tool.Enter, 3, 1) is not { Dig: { } room } aim) continue;
+                        (room.Id, room.Owner) = ("00001", game.Player);
+                        foreach (var bite in room._bites) bite.Done = bite.Volume;
+                        if (new Planner(game.Terrain, [room.View()]).SnapLevel(room.View(), aim.Plan.ToMap(new(far, 0)), 3, 1, 1, level, turn) is not { Dig: { } upper, Way: { } way }) continue;
+                        using var world = game.NewWorld();
+                        var work = world.SystemOf<DigWork>()!;
+                        work._cavesDisabled = true;
+                        game.AddPlayer(world, start);
+                        world.TellReady(false);
+                        (way.Id, upper.Id, way.Owner, upper.Owner) = ("00002", "00003", game.Player, game.Player);
+                        foreach (var dig in new[] { room, way, upper })
+                        {
+                            Finish(world, work, dig);
+                            work._digs.Add(dig);
+                        }
+                        game.Run(world, 60);
+                        Check.True(MathF.Abs(way.Plan.Shape.HalfWidthAt(0) - MathF.Max(45 * Levels.Widths[turn], 27)) < 0.1f, "the width asked for");
+                        float steep = Steepest(world, game, way.Plan), goal = game.Terrain.HeightAt(upper.Plan.ToMap(new(80, 0)).X, upper.Plan.ToMap(new(80, 0)).Y);
+                        int angle = (int)MathF.Round(Levels.Degrees(way.Plan.Shape.End));
+                        string what = $"{way.Plan.Shape.HalfWidthAt(0) / 5:0} m wide, level {level}, {way.Plan.Shape.End:0} long: {angle} degrees, steepest {steep:0}, room at {goal - aim.Floor:0}";
+                        if (steep > 38 || MathF.Abs(goal - aim.Floor - level * Levels.Height) > 2) problems.Add(what);
+                        using (var file = new MemoryStream())
+                        {
+                            way.Save(new(file));
+                            file.Position = 0;
+                            var same = Dig.Read(new(file), DigWork.Format);
+                            if (same.View().Tunnel!.Signature != way.View().Tunnel!.Signature || !same.Plan.Shape.Boxes.SequenceEqual(way.Plan.Shape.Boxes)) problems.Add("after a save, " + what);
+                        }
+                        using (var wire = new MemoryStream())
+                        {
+                            Net.WriteLayout(new(wire), way.View());
+                            wire.Position = 0;
+                            var same = Net.ReadLayout(new(wire));
+                            if (!same.Plan.Shape.Boxes.SequenceEqual(way.Plan.Shape.Boxes) || same.Rise != way.View().Rise) problems.Add("over the network, " + what);
+                        }
+                        Console.WriteLine($"     place {place}: {what}");
+                        angles.Add(angle);
+                        seen.Add((turn, level, far));
+                    }
+        }
+        Console.WriteLine($"     {seen.Count} of 24 kinds of stairs, angles {string.Join(" ", angles)}");
+        Check.Equal(8, seen.Select(k => (k.Item1, k.Item2)).Distinct().Count(), "widths that went up and down");
+        Check.Equal("", string.Join("; ", problems), "stairs that went wrong");
     }
 
     /// How much stands over the way before it is dug.
@@ -90,7 +151,7 @@ static class EntryTests
                 {
                     var side = new Vector2(MathF.Cos(i * MathF.Tau / 32), MathF.Sin(i * MathF.Tau / 32));
                     var at = middle + side * far;
-                    var target = PlannerOf(game, world, work).AimAt(new(at.X + side.X * 100, 0, at.Y + side.Y * 100), at, Tool.Enter, 1, 1);
+                    var target = PlannerOf(game, world, work).AimAt(new(at.X + side.X * 100, 0, at.Y + side.Y * 100), at, Tool.Enter, 1, 1.5f);
                     if (target.Dig is { Plan.Shape.IsStairs: true } && MathF.Abs(target.Rise) > 15) found = target;
                 }
             if (found is not { Dig: { } entry }) continue;

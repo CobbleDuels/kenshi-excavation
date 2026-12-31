@@ -38,7 +38,9 @@ public sealed record Shape(string Name, Box[] Boxes, float CircleRadius = 0, flo
 
     /// Neither is the passage to another level: see Levels.
     public const string StairsName = "Stairs";
-    public static Shape Stairs(float length) => new(StairsName, [new(0, length, 45)]);
+    public static Shape Stairs(float length, float width = 1) => new(StairsName, [new(0, length, MathF.Max(45 * width, Passage))], 0, width);
+    /// What a save and a message keep in the place of the tallness: stairs have none, but have a width.
+    internal float Second => IsStairs ? Scale : Tallness;
     public bool IsStairs => Name == StairsName;
 
     const float Passage = 27; // smallest half width people can walk in

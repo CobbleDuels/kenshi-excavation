@@ -161,7 +161,7 @@ public sealed class Excavation : IMod, IModDataPhase
         if (DigMode.Tool == Tool.Ramp || ray.Heading.Y >= -1e-3f) return null;
         (DigView Neighbor, Vector2 Point, float Distance)? best = null;
         bool level = DigMode.Level != 0;
-        var (fresh, reach) = level ? (Shape.Stairs(Levels.Shortest), Levels.Range) : (DigMode.Shape, Snapping.Range);
+        var (fresh, reach) = level ? (Shape.Stairs(Levels.Shortest, Levels.Widths[DigMode.Turn]), Levels.Range) : (DigMode.Shape, Snapping.Range);
         foreach (var o in Digs)
         {
             if (o.IsRamp || DigMode.Tool == Tool.Down && !o.Downward || level && o.Downward || !Share(snapshot, o.Owner)) continue;
@@ -271,6 +271,7 @@ public sealed class Excavation : IMod, IModDataPhase
         {
             float volume = dig.Volume + (aim.Way?.Volume ?? 0), hours = volume / ((_options?.Speed ?? 1) * Math.Max(people, 1)) * HoursPerSecond;
             string dimensions = dig.IsRamp ? FormattableString.Invariant($"{dig.Plan.Shape.End / 10:0} m long, {MathF.Atan(MathF.Abs(dig.Rise)) * 180 / MathF.PI:0}°") : dig.Plan.Shape.Dimensions;
+            if (dig.Plan.Shape.IsStairs) dimensions += FormattableString.Invariant($", {(dig.Rise < 0 ? "down" : "up")} to your dig at {Levels.Degrees(dig.Plan.Shape.End, dig.Rise):0}°");
             DigMode.Aim = (FormattableString.Invariant($"{dig.Name}, {dimensions}{Reached(aim.Way)}{(aim.Neighbor is { } v ? $", joined to {v.Name}" : "")}: {volume:#,0} m3, up to {DigMode.Hours(hours)} for {PeopleCount(Math.Max(people, 1))}{Wears(volume)}"), false);
         }
         else DigMode.Aim = (aim.Reason!, true);
@@ -345,7 +346,7 @@ public sealed class Excavation : IMod, IModDataPhase
             [.. (_layout?.Caves ?? []).Where(o => !CaveOwners.Any(c => c.Id == o.Id && Hidden(c.Owner)))]);
         _target = below ? planner.AimBelow(point, DigMode.Index, DigMode.Scale, neighbor, _faction)
             : neighbor is null ? planner.AimAt(from, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Turn)
-            : DigMode.Level != 0 ? planner.SnapLevel(neighbor, point, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Level)
+            : DigMode.Level != 0 ? planner.SnapLevel(neighbor, point, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Level, DigMode.Turn)
             : planner.Snap(neighbor, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof]);
         if (_target is { Way: { } passage } level && _layout!.Caves.Any(o => !CaveOwners.Any(c => c.Id == o.Id && Hidden(c.Owner))
             && (DigWork.Meets(level.Plan, o) || DigWork.Meets(passage.Plan, o))))
@@ -381,8 +382,8 @@ public sealed class Excavation : IMod, IModDataPhase
         return true;
     }
 
-    static string Reached(Dig? way) => way is null ? "" : Levels.IsFlight(way.Plan.Shape)
-        ? $", {(way.Rise < 0 ? "down" : "up")} the stairs" : $", {(way.Rise < 0 ? "down" : "up")} a ramp";
+    static string Reached(Dig? way) => way is null ? "" : FormattableString.Invariant(
+        $", {(way.Rise < 0 ? "down" : "up")} {(Levels.IsFlight(way.Plan.Shape) ? "stairs" : "a ramp")} {way.Plan.Shape.HalfWidthAt(0) / 5:0} m wide at {Levels.Degrees(way.Plan.Shape.End):0}°");
 
     /// What digging that much costs in pickaxes, in untrained hands.
     string Wears(float volume) => (_options?.Wear ?? 1) * volume / Pickaxe.Durability is > 0 and var worn
