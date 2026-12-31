@@ -180,7 +180,7 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
             var m = plan.ToMap(new(x, y));
             foreach (var o in digs)
                 if (o is { Finished: true, Downward: false, IsRamp: false, Below: null, Breach: null, Tunnel: { } space } && o.IsOpenAt(m) && space.InPlan(m.X, m.Y)) return space.FloorAt(m.X, m.Y);
-            foreach (var c in caves ?? [])
+            foreach (var c in (caves ?? []).Where(o => !o.IsTown))
                 if (Vector2.DistanceSquared(m, new(c.Origin.X, c.Origin.Z)) < c.Reach * c.Reach && c.InPlan(m.X, m.Y)) return c.FloorAt(m.X, m.Y);
             return null;
         }
