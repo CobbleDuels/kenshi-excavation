@@ -614,7 +614,8 @@ public sealed partial class DigWork
         bool capped = false;
         foreach (var b in world.Buildings.All)
         {
-            if (b.TownBuilt || b.Stowed || b.Carried is not null || b.Container is not null || !_fitted.Add(b.Id) || _digs.Exists(d => d.Building == b.Id)) continue;
+            // A house of a town that somebody bought was always there: its land stays as the map has it.
+            if (b.LevelPlacement is not null || b.TownBuilt || b.Stowed || b.Carried is not null || b.Container is not null || !_fitted.Add(b.Id) || _digs.Exists(d => d.Building == b.Id)) continue;
             var at = new Vector2(b.Position.X, b.Position.Z);
             if (!_digs.Exists(d => d.Covers(at, 9)) && !Array.Exists(Caves, c => c.InPlan(at.X, at.Y)) || Halls.SizeOf(b.Record) is not { } shape)
             {
