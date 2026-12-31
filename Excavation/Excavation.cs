@@ -280,7 +280,7 @@ public sealed class Excavation : IMod, IModDataPhase
             AddRamp(figures, aim.Plan, aim.Floor, link, color, 1);
         figures.Insert(0, (ramp ? Hologram.Ramp(aim.Plan, aim.Floor, aim.Rise, 0, color, 1)
             : down ? Hologram.From(aim.Plan, aim.Floor, below ? aim.Floor + FloorLink.Depth - 4 : aim.Dig?.Top ?? aim.Floor + 60, color, 1, 1)
-            : Hologram.From(new Tunnel((aim.Dig?.Plan ?? aim.Plan), aim.Floor, 0), DrawStart(aim.Plan), color, 1, 1)) with { Pulse = 1 });
+            : Hologram.From(new Tunnel((aim.Dig?.Plan ?? aim.Plan), aim.Floor, 0, Ramp: Levels.Slope(aim.Plan, aim.Floor, aim.Rise)), DrawStart(aim.Plan), color, 1, 1)) with { Pulse = 1 });
         if (aim.Stairs is { } way) figures.Insert(1, Hologram.From(way, DrawStart(way.Plan), color, 1, 1) with { Pulse = 1 });
         if (!clicked) return;
         if (aim.Dig is null)
@@ -341,7 +341,8 @@ public sealed class Excavation : IMod, IModDataPhase
         // What an enemy dug is drawn like any other hole, but the preview must not tell where it runs inside the rock.
         var hidden = Digs.Where(d => Hidden(d.Owner)).Select(d => d.Id).Concat(CaveOwners.Where(c => Hidden(c.Owner)).Select(c => c.Id));
         var planner = new Planner(_c.Terrain, [.. Digs.Where(d => !Hidden(d.Owner))],
-            BreachTerrain.Without(TerrainEditLayer.Shared.Current, _c.Id, hidden), NavigationSync.Paths);
+            BreachTerrain.Without(TerrainEditLayer.Shared.Current, _c.Id, hidden), NavigationSync.Paths,
+            [.. (_layout?.Caves ?? []).Where(o => !CaveOwners.Any(c => c.Id == o.Id && Hidden(c.Owner)))]);
         _target = below ? planner.AimBelow(point, DigMode.Index, DigMode.Scale, neighbor, _faction)
             : neighbor is null ? planner.AimAt(from, point, DigMode.Tool, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Turn)
             : DigMode.Level != 0 ? planner.SnapLevel(neighbor, point, DigMode.Index, DigMode.Scale, Shape.Roofs[DigMode.Roof], DigMode.Level)

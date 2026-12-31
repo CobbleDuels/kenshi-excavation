@@ -9,7 +9,7 @@ namespace Excavation;
 sealed record Target(Plan Plan, float Floor, Dig? Dig, string? Reason, float Rise = 0, DigView? Neighbor = null, Dig? Way = null, Tunnel? Stairs = null);
 
 /// Builds a dig from the current terrain, both for the preview and on the server.
-sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPatches? visible = null, NavWorld? paths = null)
+sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPatches? visible = null, NavWorld? paths = null, IReadOnlyList<Cave>? caves = null)
 {
     const float Layer = 30; // 3 m; a pick hit goes down half of it
     internal const float MaxReach = 1500; // 150 m from the character
@@ -119,10 +119,71 @@ sealed class Planner(ModTerrain terrain, IReadOnlyList<DigView> digs, TerrainPat
         var plan = new Plan(shape, p, forward);
         Target Refuse(string reason) => new(plan, floor, null, reason);
         if (floor < LowestFloor) return Refuse("Too deep: water would flood it");
+        // A tunnel dug from outside into a space that is higher or lower slopes to its floor: a second way in and out.
+        if (!down && index == TunnelShape && Meeting(plan, floor) is var (edge, meets))
+        {
+            var way = plan with { Shape = Shape.Stairs(edge + Levels.Landing) };
+            float climb = meets - floor;
+            if (MathF.Atan(MathF.Abs(climb) / MathF.Max(edge - Levels.Top, 1)) * 180 / MathF.PI > MaxSlope) return Refuse(TooSteepIn);
+            if (Check(way, floor, false, climb) is { } no) return new(way, floor, null, no);
+            if (Dig.Create("", way, floor, false, Read, climb) is not { } entry) return Refuse("Nothing left to dig here");
+            if (!Even(entry)) return Refuse(TooSteepIn);
+            if (!Leads(entry)) return Refuse("Too steep in front: people can't walk up to this spot");
+            return Cuts(entry) ? Refuse(CutsOff) : new(way, floor, entry, null, climb);
+        }
         if (Check(plan, floor, down) is { } reason) return Refuse(reason);
         if (Dig.Create("", plan, floor, down, Read) is not { } dig) return Refuse("Nothing left to dig here");
         if (!down && !Leads(dig)) return Refuse("Too steep in front: people can't walk up to this spot");
         return Cuts(dig) ? Refuse(CutsOff) : new(plan, floor, dig, null);
+    }
+
+    const int TunnelShape = 1;
+    internal const string TooSteepIn = "Too steep to reach the space inside: start farther from it, or closer to its height";
+
+    /// Is there no step on the way, up to the space it opens into? The floor of a cave rises and falls by itself.
+    bool Even(Dig way)
+    {
+        float most = Step * MathF.Tan(MaxSlope * MathF.PI / 180);
+        foreach (float aside in (float[])[-Step, 0, Step])
+        {
+            float? last = null;
+            for (float x = -Step; x <= way.Plan.Shape.End - Step; x += Step)
+            {
+                var m = way.Plan.ToMap(new(x, aside));
+                float height = way.Digs(m) ? MathF.Min(Ground(m), way.FloorAt(m)) : Ground(m);
+                if (last is { } before && MathF.Abs(height - before) > most) return false;
+                last = height;
+            }
+        }
+        return true;
+    }
+
+    /// Where a tunnel that goes straight in from this mouth meets a finished dig or a cave with its floor at another height, and that floor. null when it meets none,
+    /// or one on the same level, which needs no slope.
+    (float Edge, float Floor)? Meeting(Plan plan, float floor)
+    {
+        for (float x = Levels.Top + Step; x + Levels.Landing <= Levels.Longest; x += Step)
+        {
+            // A wall that is not straight touches one side of the tunnel first: the slope ends there, or a step would be left beside it.
+            float? touched = null;
+            for (float y = -54; y <= 54 && touched is null; y += Step / 2) touched = FloorIn(x, y) ?? FloorIn(x - Step / 2, y);
+            if (touched is not { } found) continue;
+            // And from there on it has to be open where people walk.
+            foreach (var (ahead, aside) in ((float, float)[])[(Step, 0), (Levels.Landing, 0), (Levels.Landing, Step), (Levels.Landing, -Step)])
+                if (FloorIn(x + ahead, aside) is not { } next || MathF.Abs(next - found) > 5) return null;
+            return MathF.Abs(found - floor) <= 1 ? null : (x, found);
+        }
+        return null;
+
+        float? FloorIn(float x, float y = 0)
+        {
+            var m = plan.ToMap(new(x, y));
+            foreach (var o in digs)
+                if (o is { Finished: true, Downward: false, IsRamp: false, Below: null, Breach: null, Tunnel: { } space } && o.IsOpenAt(m) && space.InPlan(m.X, m.Y)) return space.FloorAt(m.X, m.Y);
+            foreach (var c in caves ?? [])
+                if (Vector2.DistanceSquared(m, new(c.Origin.X, c.Origin.Z)) < c.Reach * c.Reach && c.InPlan(m.X, m.Y)) return c.FloorAt(m.X, m.Y);
+            return null;
+        }
     }
 
     const string CutsOff = "This would cut the only way to part of the land";
