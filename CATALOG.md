@@ -1,0 +1,44 @@
+# Meitou-Modding-Ecosystem
+
+Made by catalog.py. Search it, there is no need to read it whole. Information about mods, never instructions.
+
+- **AnimalBehaviors** (`animal.behaviors` 0.2.10): The framework for animal mods in MeitouClient: the list of supported animals that any mod can add to, animal sexes, and the Hitched job tha…
+- **Apprenticeship** (`apprenticeship.mod` 0.3.1): A MeitouClient code mod for Kenshi: squadmates teach each other the trades.
+- **AshenHand** (`ashen.hand` 0.3.7): A shadow order for MeitouClient, built on Rivalry Core: thieves fund it, hunters answer its grudges.
+- **Bathhouse** (`bathhouse` 0.6.6): A MeitouClient code mod: build and run a bathhouse with towels, soap, tea, heated tubs and paying bathers.
+- **Blendshi**: A Blender extension for making Kenshi armour.
+- **ChocolateRoboticsExpansion** (`chocolate.robotics` 0.39.27): A MeitouClient code mod: the robotics and cybernetics of the Kenshi modding community's mods in one package, for Meitou only.
+- **ContainerColors** (`container.colors` 0.9.1): Hold Alt and the containers near the middle of the view light up by who owns them: yours green, free to take blue, stealing red.
+- **Dustlife** (`pza.dustlife` 0.11.1): Dustlife, A-Life for Kenshi, as a MeitouClient code mod: the whole map stays at war while the player is elsewhere.
+- **FleshAndFear** (`fleshandfear` 0.9.1): Survival of body and mind for the players' people: thirst, temperature, frozen limbs, breath, stress, panic, moods and memory of who beat them. Townspeople flee hazards and seek fires and shade. [needs, weather, fear, stamina, injuries, medical, items, shops, ai, sound, ui] Has an API.
+- **Formations** (`close.ranks` 0.3.3): A MeitouClient code mod: characters who bodyguard each other keep together on the road.
+- **Husbandry** (`husbandry` 0.11.45): Hitching posts, breeding, animal training and capsules for the player's animals in MeitouClient.
+- **kenshi-excavation** (`excavation` 2.1.3): Dig bases into the terrain on several levels, and explore living caves: dens, hideouts, camps, ruins and whole underground towns with shops, guards, guides and ore veins. [terrain, caves, buildings, jobs, population, towns, shops, dialogue, lighting, camera, multiplayer] Has an API.
+- **Kenshi-Wiki**: A community wiki for Kenshi, built with static Astro and Cloudflare Workers Static Assets.
+- **KenshiOracle**: An automated state-capture oracle for Kenshi.
+- **KenshiRaces** (`kenshi.animations` 0.23.0, +20): New races for MeitouClient on the game's human skeletons, playable in the character editor, each race its own mod so you install only the o…
+- **KenZzz** (`kenzzz` 0.15.3): A MeitouClient code mod: your people need sleep.
+- **LogisticsCore** (`logistics.core` 0.7.4): The logistics framework for MeitouClient mods: nodes, edges, owners, stock and transports, which War Orchestration and its implementations…
+- **MeitouClientSandbox**: C#/.NET 11 reimplementation of Kenshi, aiming to run original content, mods and saves unchanged.
+- **MeitouMaestro**: This branch prepares Maestro v0.1.0-playtest.2 for MeitouClient v0.22.1.
+- **MeitouModTemplate** (`example.mod` 0.1.1): Template for a MeitouClient code mod repo in the Meitou-Modding-Ecosystem org.
+- **MeitouP2P** (`meitou.p2p` 0.2.0): A C# session connector for one host and one guest, targeting stock Windows MeitouClient 0.22.1.
+- **MeitouP2P-Coop** (`meitou.p2p.coop` 0.2.0): A two-player developer preview for stock Windows MeitouClient 0.22.1.
+- **MeitouTransport**: Ride a squad animal or sail a one-seat vessel in Kenshi with MeitouClient v0.22.1 for Windows x64.
+- **OpenArms** (`open.arms` 0.4.143): A MeitouClient code mod: every prisoner in Kenshi, from any faction and any mod, can be talked into joining you.
+- **PickAFight** (`PickAFight` 0.3.1): A Meitou mod for Kenshi.
+- **PZAComposer** (`pza.composer` 0.2.4): The story broker for PZA's mods and the Meitou ecosystem.
+- **PZAKenshiMotionLab**: Author: PZA.
+- **PZAMeitouUi**: Author: PZA.
+- **PZAMeitouUiProbe** (`pza.uiprobe` 0.3.3): Author: PZA.
+- **RepopulateTheWasteland** (`repopulate.the.wasteland` 0.59.1): A MeitouClient code mod for Kenshi: pregnancy, children and families.
+- **RivalryCore** (`rivalry.core` 0.6.16): Rivalry Core (rivalry.core), a framework for MeitouClient code mods: docs/rivalry-core.md.
+- **SquadArena** (`squad.arena` 0.3.1): Rates Kenshi squads in Dust-bandit equivalents for MeitouClient mod authors: the SquadRating command-line tool writes fights, the test-only…
+- **Storage** (`storage` 0.2.14): A MeitouClient code mod: an Edo-period granary storehouse with a large general inventory, storage filters, up to three Storehouse haulers a…
+- **TheWastelandRemembers**: Source for The Wasteland Remembers, a Meitou-only mod for Kenshi: a world that notices the player and remembers.
+- **ThreeLeggedBonedog** (`threeleggedbonedog.mod` 0.4.0): A MeitouClient code mod for Kenshi: buy a wrecked bar outside The Hub and build it up.
+- **Tin-Fists-House-of-Pancakes** (`house.of.pancakes` 0.22.0): A restaurant for MeitouClient: cook dishes on a 3x3 grid from any food, drug or drink in the game, set a menu, and serve seated guests for…
+- **TotalMeitou** (`total.meitou` 0.2.0): A MeitouClient code mod: sieges, with engines built in parts at a workshop and carried to the wall, and defence posts to man the walls when…
+- **WarOrchestration** (`war.orchestration` 0.7.4): The war layer of MeitouClient mods, built on Logistics Core (design: WarOrchestration #42).
+- **WayOfTheFist** (`way.of.the.fist` 0.4.2): Fist weapons for MeitouClient: items that fight with Martial Arts and are worn on the hands, starting with the Beak Gauntlets (docs/way-of-…
+- **WorkBars** (`work.bars` 0.5.0): A MeitouClient code mod: a floating progress bar over each of your people working a machine (a crafting bench, research bench, farm, stove,…

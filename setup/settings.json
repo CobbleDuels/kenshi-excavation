@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -sfm 10 @HOME@/briefs/@REPO@.md || echo 'The brief about the other mods could not be read. Tell the user.'",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|mcp__.*create_pull_request",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "i=$(cat); case \"$i\" in *\"gh pr create\"*|*\"gh pr ready\"*|*create_pull_request*) ;; *) exit 0;; esac; case \"$i\" in *--draft*|*'\"draft\":true'*|*'\"draft\": true'*|*\"[no card change]\"*) exit 0;; esac; cd \"$CLAUDE_PROJECT_DIR\" || exit 0; c=$(git diff --name-only origin/beta...HEAD 2>/dev/null); echo \"$c\" | grep '\\.cs$' | grep -qvE '^(tests|tools|engine|Play)/|^[^/]*\\.Tests/' || exit 0; echo \"$c\" | grep -qx ecosystem.json && exit 0; echo 'Code changed and ecosystem.json did not. If what the mod does or its API changed, update the card and commit it. If the card is still true, write [no card change] in the PR description and try again.' >&2; exit 2",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
