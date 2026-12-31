@@ -862,7 +862,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     }
 
     internal const float RockPerStone = 100; // m³: a tunnel leaves about 15
-    const string RawStone = "1515-gamedata.base";
+    internal const string RawStone = "1515-gamedata.base";
 
     const int LooseStones = 200;
 

@@ -89,6 +89,7 @@ public sealed class Excavation : IMod, IModDataPhase
         Pickaxe.StockShops(data);
         TownGuides.AddTalk(data);
         Settlers.AddFactions(data);
+        Boulders.Add(data);
     }
 
     public void Initialize(ModContext c)
@@ -118,6 +119,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("dig-options", _ => new DigOptionsSource(), anchor);
         c.AddSystem("breaches", _ => new BreachSource(), anchor);
         Hooks.Part(c, "Ore", () => Ore.Install(c));
+        Hooks.Part(c, "Boulders", () => Boulders.Install(c));
         Hooks.Part(c, "Rumours", () => Rumours.Install(c, _settings));
         Hooks.Part(c, "TownGuides", () => TownGuides.Install(c, _settings));
         c.AddSystem("town-thieves", _ => new Thieves(c.Id, _settings), anchor);
