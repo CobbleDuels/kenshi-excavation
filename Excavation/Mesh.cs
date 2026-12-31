@@ -18,6 +18,8 @@ public sealed class Mesh
 
     public bool Empty => _vertices.Count == 0;
 
+    internal IEnumerable<(Vector3, Vector3, Vector3)> Triangles => Enumerable.Range(0, _vertices.Count / 3).Select(i => (_vertices[i * 3].P, _vertices[i * 3 + 1].P, _vertices[i * 3 + 2].P));
+
     public (Vector3 Min, Vector3 Max) Bounds => (_vertices.Aggregate(new Vector3(float.MaxValue), (m, v) => Vector3.Min(m, v.P)), _vertices.Aggregate(new Vector3(float.MinValue), (m, v) => Vector3.Max(m, v.P)));
 
     /// The triangle faces the side of the normal.

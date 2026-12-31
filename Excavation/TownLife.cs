@@ -409,12 +409,25 @@ static class TownLife
         return null;
     }
 
+    /// Is somebody of a player's in the house or by it?
+    static bool VisitorAt(World world, string house)
+    {
+        const float near = 150;
+        if (world.Buildings.Find(house) is not { } site) return false;
+        var table = world.Characters;
+        for (int i = 0; i < table.HighWater; i++)
+            if (table.Next[i].Alive && table.Cold(i) is { IsPlayer: true } && Vector3.DistanceSquared(table.Next[i].Position, site.Position) <= near * near) return true;
+        return false;
+    }
+
     internal static void UpdateShopDoor(World world, string house, int faction, bool bar)
     {
         if (world.SystemOf<LockSystem>() is not { } locks) return;
         bool open = bar || world.Hour >= ShopOpens && world.Hour < ShopCloses;
         // Locked up once each evening. Whoever picks the lock or breaks in after that finds it open.
         if (!open && locks.IsHouseLocked(world, house)) return;
+        // The game forgets that a house is locked when its people use the door. It would be shut again in the face of whoever picked it.
+        if (!open && (world.Hour < ShopCloses || world.Hour > ShopCloses + 0.5f) && VisitorAt(world, house)) return;
         bool locked = false;
         foreach (var door in world.Fixtures.OfBuilding(house))
         {

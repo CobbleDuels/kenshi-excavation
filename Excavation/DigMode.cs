@@ -203,8 +203,8 @@ public static class DigMode
         ? $"{dig.Name} {dig.Progress * 100:0}%: {(dig.People == 0 ? Reason(dig.Why) : $"{dig.People} digging, {Hours(dig.Hours)} left")}{(Digs.Length > 1 ? $"  (+{Digs.Length - 1} more)" : "")}"
         : Planned.Pieces > 0 ? FormattableString.Invariant($"Planned: {Planned.Pieces} {(Planned.Pieces == 1 ? "shape" : "shapes")}, {Planned.Volume:#,0} m3{(Planned.Pickaxes > 0 ? $", up to {Planned.Pickaxes} {(Planned.Pickaxes == 1 ? "pickaxe" : "pickaxes")}" : "")}. Select people and press F.")
         : Tool == Tool.Reinforce ? $"The one who reinforces must be within {DigWork.WallReach / 10:0} m of where you click."
-        : Level < 0 ? "One level down [L]: point past a wall of your base for stairs or a ramp, or at the floor of a large room to dig right under it."
-        : Level > 0 ? "One level up [L]: point past a wall of your base, near it for stairs, farther for a ramp."
+        : Level < 0 ? "One level down [L]: point past a wall of your base for stairs or a ramp, [R] changes their width, or at the floor of a large room to dig right under it."
+        : Level > 0 ? "One level up [L]: point past a wall of your base, near it for stairs, farther for a ramp. [R] changes their width."
         : "Click places a shape. Near another one it snaps to the wall; hold Ctrl to place it freely.";
 
     internal static string Reason(Stall why) => why switch
