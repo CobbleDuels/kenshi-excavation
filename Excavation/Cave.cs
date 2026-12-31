@@ -149,21 +149,23 @@ public sealed class Cave : ICavity
             }).ToArray();
         _phase = seed % 1000 * 0.37f;
         (_min, _max) = (new(float.MaxValue), new(float.MinValue));
-        foreach (var t in segments)
-        {
-            var clearance = new Vector2(MathF.Max(t.WidthA, t.WidthB) * 1.35f + 34);
-            _min = Vector2.Min(_min, Vector2.Min(t.A, t.B) - clearance);
-            _max = Vector2.Max(_max, Vector2.Max(t.A, t.B) + clearance);
-        }
-        if (Colossal is { } vast)
-        {
-            _min = Vector2.Min(_min, Vector2.Min(Kept[^1].A, Kept[^1].B) - new Vector2(ColossalHall.HalfWidth + 110));
-            _max = Vector2.Max(_max, Vector2.Max(Kept[^1].A, Kept[^1].B) + new Vector2(ColossalHall.HalfWidth + 110));
-        }
+        foreach (var (from, to) in Boxes) (_min, _max) = (Vector2.Min(_min, from), Vector2.Max(_max, to));
         Origin = new((_min.X + _max.X) / 2, segments.Min(t => MathF.Min(t.FloorA, t.FloorB)) - 2, (_min.Y + _max.Y) / 2);
         Reach = Vector2.Distance(_min, _max) / 2;
         Heights = (Origin.Y - 2, segments.Max(t => MathF.Max(t.FloorA + 1.6f * t.HeightA, t.FloorB + 1.6f * t.HeightB)) + 30);
         if (Colossal is { } high) Heights = (Heights.Min, MathF.Max(Heights.Max, high.Base + ColossalHall.Roof + 60));
+    }
+
+    /// Seen from above, a box around each piece of the cave.
+    internal IEnumerable<(Vector2 From, Vector2 To)> Boxes
+    {
+        get
+        {
+            foreach (var t in Segments) yield return Around(t, MathF.Max(t.WidthA, t.WidthB) * 1.35f + 34);
+            if (Colossal is not null) yield return Around(Kept[^1], ColossalHall.HalfWidth + 110);
+
+            static (Vector2, Vector2) Around(Segment t, float clearance) => (Vector2.Min(t.A, t.B) - new Vector2(clearance), Vector2.Max(t.A, t.B) + new Vector2(clearance));
+        }
     }
 
     float _mouthFloor = float.NaN;

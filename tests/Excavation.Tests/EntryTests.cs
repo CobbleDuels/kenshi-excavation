@@ -11,6 +11,7 @@ static class EntryTests
     [
         ("entry: a second way into a room on another level", g => Room(g, false)),
         ("entry: a second way into a cave on another level", g => Room(g, true)),
+        ("stairs: from any wall of a room", Sides),
         ("stairs: every width and angle can be walked, and is kept", Stairs),
     ];
 
@@ -36,6 +37,58 @@ static class EntryTests
                 worst = MathF.Max(worst, MathF.Atan(MathF.Abs(game.Terrain.HeightAt(b.X, b.Y) - game.Terrain.HeightAt(a.X, a.Y)) / 18) * 180 / MathF.PI);
             }
         return worst;
+    }
+
+    /// Stairs from the back wall and from both side walls: nowhere from the room to the other room a step that nobody can walk.
+    static void Sides(Game game)
+    {
+        var dice = new Random(3);
+        var count = new Dictionary<(int Turn, int Level, int Wall), (int Good, int Bad)>();
+        for (int place = 0; place < 3000 && count.Values.Sum(v => v.Good + v.Bad) < 32; place++)
+        {
+            var start = new Vector2(dice.NextSingle() - 0.5f, dice.NextSingle() - 0.5f) * (WorldLayout.WorldSize * 0.8f);
+            if (game.Height(start) < 400) continue;
+            bool used = false; // the next plan at this place would still read the ground as this one left it
+            foreach (int turn in (int[])[2, 1, 0, 3]) // the ones with the fewest places first
+                foreach (int level in (int[])[1, -1])
+                    foreach (int wall in (int[])[1, -1, 0])
+                    {
+                        var had = count.GetValueOrDefault((turn, level, Math.Abs(wall)));
+                        if (used || had.Good + had.Bad >= 2) continue;
+                        if (new Planner(game.Terrain, []).AimAt(new(start.X - 60, 0, start.Y), start, Tool.Enter, 3, 1) is not { Dig: { } room } aim) continue;
+                        (room.Id, room.Owner) = ("00001", game.Player);
+                        foreach (var bite in room._bites) bite.Done = bite.Volume;
+                        var toward = aim.Plan.ToMap(wall == 0 ? new(620, 0) : new(80, 520 * wall));
+                        if (new Planner(game.Terrain, [room.View()]).SnapLevel(room.View(), toward, 3, 1, 1, level, turn) is not { Dig: { } upper, Way: { } way }) continue;
+                        used = true;
+                        using var world = game.NewWorld();
+                        var work = world.SystemOf<DigWork>()!;
+                        work._cavesDisabled = true;
+                        game.AddPlayer(world, start);
+                        world.TellReady(false);
+                        (way.Id, upper.Id, way.Owner, upper.Owner) = ("00002", "00003", game.Player, game.Player);
+                        foreach (var dig in new[] { room, way, upper })
+                        {
+                            Finish(world, work, dig);
+                            work._digs.Add(dig);
+                        }
+                        game.Run(world, 60);
+                        float worst = 0, at = 0;
+                        foreach (float aside in (float[])[-12, 0, 12])
+                            for (float x = -60; x + 18 <= way.Plan.Shape.End + 60; x += 9)
+                            {
+                                Vector2 a = way.Plan.ToMap(new(x, aside)), b = way.Plan.ToMap(new(x + 18, aside));
+                                float step = MathF.Atan(MathF.Abs(game.Terrain.HeightAt(b.X, b.Y) - game.Terrain.HeightAt(a.X, a.Y)) / 18) * 180 / MathF.PI;
+                                if (step > worst) (worst, at) = (step, x);
+                            }
+                        bool good = worst <= 38;
+                        count[(turn, level, Math.Abs(wall))] = good ? (had.Good + 1, had.Bad) : (had.Good, had.Bad + 1);
+                        if (!good) Console.WriteLine($"     place {place}: {way.Plan.Shape.HalfWidthAt(0) / 5:0} m wide, level {level}, wall {wall}, {way.Plan.Shape.End:0} long: {worst:0} degrees at {at:0}, forward {way.Plan.Forward}, patches {world.Terrain.Patches.Count}");
+                    }
+        }
+        foreach (var (kind, found) in count.OrderBy(c => c.Key)) Console.WriteLine($"     width {kind.Turn}, level {kind.Level}, wall {kind.Wall}: {found.Good} good, {found.Bad} bad");
+        Check.Equal(16, count.Count, "kinds of stairs and walls tried");
+        Check.Equal(0, count.Values.Sum(v => v.Bad), "stairs with a step nobody can walk");
     }
 
     static void Stairs(Game game)
