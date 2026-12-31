@@ -29,8 +29,9 @@
 | <img src="docs/images/camp.jpg" alt="A faction camp under a tent inside a cave"> | <img src="docs/images/bones.jpg" alt="A cave full of bones and fog"> |
 | **Find who lives there.** Animal dens, bandit hideouts, faction camps, ruins and a few whole towns. Each cave looks and sounds like its region: moss in the swamps, sand in the deserts, ash in the Ashlands. | **Make it yours.** Clear a cave, build inside, and dig on from its walls. |
 
-- **Build on several levels**, joined by stairs or ramps inside the rock, or one room right under another.
+- **Build on several levels**, joined by stairs or ramps inside the rock, in four widths, or one room right under another.
 - **Put whole buildings underground.** Place one inside a dig or a cave and the rock opens a hall deep enough for it.
+- **Make it look natural.** Build cave rocks from Raw Stone. They take the color of the stone around them.
 - **Let the mountain hold your walls.** A building on a slope too steep for it is set into the rock, and gates across a cave mouth get the rock closed around them. Servers can turn off the slopes.
 - **Fight for ore.** Some caves end in a rich vein of iron or copper, and digging can uncover one in your own walls. Whoever sees it and gets away brings their faction back for it.
 - **Find underground towns.** Whole houses, shops, residents and guards at the end of a winding cave. One or two in each world are cities of 15 buildings and about 60 people in a single huge hall. Their people dig too: they open new rooms in the rock, move in, and newcomers replace the dead. Send your diggers to help: it grows faster and likes you for it. They are hidden across the map from the start: hear rumours, pay a former resident to guide you, or stumble on one. A guide talks on the way, so listen: some lie and lead you into a trap, and some scoundrels keep their word.
@@ -58,7 +59,7 @@ The in-game guide "How to dig a base" explains the rest.
 | `Tab` | Into rock, down, ramp (and Reinforce on PvP servers) |
 | `Shift` + wheel | Size |
 | `H` | Roof height |
-| `R` | Turn the shape |
+| `R` | Turn the shape, or change the width of stairs |
 | `L`, or `Alt` + wheel | One level down or up |
 | Click | Place a shape, or send people to a planned one |
 | `Ctrl` + click | Place without snapping |

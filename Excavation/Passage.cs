@@ -24,7 +24,7 @@ public sealed class Passage
         if (world.Tick < _next) return null;
 
         var ground = world.Walkability;
-        if (!IsLoaded(ground, c))
+        if (!IsLoaded(ground, c, around: false))
         {
             _start = -1;
             _next = world.Tick + (c.IsTown ? Approaches : interval);
@@ -56,20 +56,30 @@ public sealed class Passage
         _next = _start + interval;
         _start = -1;
         if (_passed) return true;
-        return !_provisional && ++_failures >= 3 ? false : null;
+        // Only what is loaded all around can tell that there is no way in: the way may go through the part that is missing.
+        return !_provisional && IsLoaded(ground, c, around: true) && ++_failures >= 3 ? false : null;
     }
 
-    /// Every zone of the cave and of the ground in front of it: at the edge of what is loaded, every path looks cut.
-    static bool IsLoaded(IWalkability ground, Cave c)
+    /// Every zone of the cave and of the ground straight in front of it: at the edge of what is loaded, every path looks cut. A zone that only a square
+    /// drawn around all of it touches is not waited for: nobody may ever come near enough to load that one. "Around" asks for those too.
+    static bool IsLoaded(IWalkability ground, Cave c, bool around)
     {
         if (Route.Of(ground) is not { } paths) return false;
-        Vector2 center = new(c.Origin.X, c.Origin.Z), far = c.Mouth - c.Forward * 1300;
-        var from = Vector2.Min(center - new Vector2(c.Reach), far);
-        var to = Vector2.Max(center + new Vector2(c.Reach), far);
-        ZoneCoordinate a = WorldLayout.ZoneOf(from.X, from.Y), b = WorldLayout.ZoneOf(to.X, to.Y);
-        for (int x = Math.Min(a.X, b.X); x <= Math.Max(a.X, b.X); x++)
-            for (int z = Math.Min(a.Y, b.Y); z <= Math.Max(a.Y, b.Y); z++)
-                if (!paths.Contains(new(x, z))) return false;
-        return true;
+        var far = c.Mouth - c.Forward * 1300;
+        if (around)
+        {
+            Vector2 center = new(c.Origin.X, c.Origin.Z), reach = new(c.Reach);
+            return Ready(Vector2.Min(center - reach, far), Vector2.Max(center + reach, far));
+        }
+        return Ready(Vector2.Min(c.Mouth, far), Vector2.Max(c.Mouth, far)) && c.Boxes.All(b => Ready(b.From, b.To));
+
+        bool Ready(Vector2 from, Vector2 to)
+        {
+            ZoneCoordinate a = WorldLayout.ZoneOf(from.X, from.Y), b = WorldLayout.ZoneOf(to.X, to.Y);
+            for (int x = a.X; x <= b.X; x++)
+                for (int z = a.Y; z <= b.Y; z++)
+                    if (!paths.Contains(new(x, z))) return false;
+            return true;
+        }
     }
 }

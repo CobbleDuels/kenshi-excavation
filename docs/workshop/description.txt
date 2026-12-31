@@ -1,8 +1,8 @@
 [b]Dig your base into the land itself.[/b] Open halls in mountains, sink pits, cut ramps between levels, and explore living caves.
 
-[b]Multiplayer and PvP.[/b] Dig with friends or tunnel into enemy bases at war. Server owners, test PvP before opening to players and tell me what you find.
+[b]Multiplayer and PvP.[/b] Dig with friends or tunnel into enemy bases at war. Server owners, test PvP before opening to players.
 
-[b]This experimental mod is my first.[/b] Expect rough edges, back up your save, and tell me what breaks in the comments.
+[b]This experimental mod is my first.[/b] Back up your save and tell me what breaks in the comments.
 
 [b]This mod needs [url=https://github.com/VlcekM/MeitouClient]MeitouClient[/url].[/b] The original Kenshi engine cannot run it, even with RE_Kenshi.
 
@@ -13,26 +13,26 @@
 [list]
 [*]Press [b]G[/b], pick a shape and click a rock wall. The blue preview shows the dig. Planning is free.
 [*]Tunnels, round rooms, square rooms, small houses and single pick hits, in any size. Dig into rock, straight down, or a ramp to the cursor.
-[*]Shapes snap to existing walls to join rooms and tunnels.
-[*]Build on several levels: press [b]L[/b] and point past a wall of your base for stairs or a ramp, or at the floor of a large room to dig right under it.
+[*]Build on several levels: press [b]L[/b] and point past a wall of your base for stairs or a ramp in four widths, or at the floor of a large room to dig right under it.
+[*]A tunnel dug from outside slopes into a dig or cave that lies higher or lower.
 [*]Now and then a new room uncovers a small vein of iron or copper in its wall.
 [*]Raise the roof with [b]H[/b] for taller buildings. It takes more digging and a taller mountain.
 [*]Your people dig one bite at a time. Select them and click a shape, or press [b]F[/b] to dig all plans.
 [*]Press [b]X[/b] twice on a finished, empty dig to fill it in.
 [*]Rock keeps out acid rain, dust storms and daylight. Fires and lamps light the caves. Farms need water and wind generators make no power underground.
-[*]Works with both the Meitou interface and the classic Kenshi one.
 [/list]
 
 [h2]Building with the mountain[/h2]
 [list]
 [*][b]Underground.[/b] Build in a dig or a cave. If needed, the rock opens a hall with a way down. Buildings share it until the last one is gone.
 [*][b]Into the slope.[/b] Set a tower or house against a slope, door facing out, and the rock closes around it.
+[*][b]Cave rocks.[/b] Build rocks from Raw Stone to make a dig look like a natural cave. They take the color of the stone around them.
 [*][b]Gates.[/b] A gate turns to fit the mouth of a dig or cave, and rock closes around and over it. A gated cave is yours. Lock it to keep animals out.
 [/list]
 
 [h2]It is hard work[/h2]
 [list]
-[*]Diggers need a Pickaxe. Try mechanical shops, adventure shops and stone camps.
+[*]Diggers need a Pickaxe, sold in mechanical shops, adventure shops and stone camps.
 [*]One untrained person may need most of a day for a tunnel. Labouring and Strength help.
 [*]Digging leaves Raw Stone. Haulers take it to nearby stone storage.
 [*]Pickaxes wear down and break. Right-click a worn one in the backpack to repair it with Iron Plates.
@@ -44,7 +44,6 @@
 [list]
 [*]Caves open as you explore, in new and existing saves. Every world has its own.
 [*]Each cave looks and sounds like its region: moss and puddles in swamps, sand in deserts, ash in the Ashlands, seaweed on the coast.
-[*]Get close to mark a cave as unexplored. Go inside to reveal the residents on the map.
 [/list]
 [b]Who lives there[/b]
 [list]
@@ -71,7 +70,6 @@
 [list]
 [*]The nearest town likes you a little more, unless they were friends of the people you beat.
 [*]After a few days, local animals or people may move in. Ancient machines never come back.
-[*]Rivals also fight each other over caves, with or without you there.
 [/list]
 [b]Making it yours[/b]
 [list]
@@ -82,10 +80,9 @@
 
 [h2]Multiplayer[/h2]
 [list]
-[*]Everyone on the server needs the same mod version. Joining players get it from the Workshop.
+[*]Everyone on the server needs the same mod version.
 [*]Each faction owns its digs. Only your faction can order or cancel its work, and Undo only acts on your own last shape.
 [*]Nobody can dig into another faction's base or a cave it has built in. Allies can join their digs onto yours.
-[*]Co-op teammates share the same digs and plans.
 [/list]
 
 [h2]PvP: tunnel raids[/h2]
@@ -97,7 +94,7 @@
 [*]Use one Iron Plates and [b]Reinforce[/b] with Breaching on. The walls then take three times the work again.
 [*]If defenders go offline or clans make peace, diggers stop at the wall and wait for a new order.
 [/list]
-[b]PvP testing covers a local server with two players.[/b]
+PvP was tested on a local server with two players.
 
 [h2]Keys[/h2]
 [table]
@@ -106,7 +103,7 @@
 [tr][td]Tab[/td][td]Into rock, down, ramp (and Reinforce on PvP servers)[/td][/tr]
 [tr][td]Shift + wheel[/td][td]Size[/td][/tr]
 [tr][td]H[/td][td]Roof height[/td][/tr]
-[tr][td]R[/td][td]Turn the shape[/td][/tr]
+[tr][td]R[/td][td]Turn the shape, width of stairs[/td][/tr]
 [tr][td]L, or Alt + wheel[/td][td]One level down or up[/td][/tr]
 [tr][td]Click[/td][td]Place a shape, or send people to a planned one[/td][/tr]
 [tr][td]Ctrl + click[/td][td]Place without snapping[/td][/tr]
@@ -122,7 +119,6 @@ Digging speed, Hunger while digging, Pickaxe wear, Stone from digging, Digging s
 [h2]Good to know[/h2]
 [list]
 [*]Back up your save before adding or updating the mod or Meitou. In older versions, a newer save's digs stay off but are kept.
-[*]On steep cliffs, tunnel entrances can show a small straight cut.
 [*]To remove the mod, open digging mode, press '?', use [b]Close all caves[/b], and save. Your own digs stay.
 [*]Using Fiefdom? Both load, but don't make a cave a town in both.
 [*]Tested on Meitou 0.60.0. Some features may switch off on newer ones.

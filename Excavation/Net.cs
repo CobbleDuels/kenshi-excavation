@@ -244,7 +244,7 @@ static class Net
         var p = d.Plan;
         w.Write(p.Shape.IsStairs ? (sbyte)-2 : (sbyte)Array.FindIndex(Shape.Known, f => f.Name == p.Shape.Name));
         w.Write(d.IsRamp || p.Shape.IsStairs ? p.Shape.End : p.Shape.Scale);
-        w.Write(p.Shape.Tallness);
+        w.Write(p.Shape.Second);
         Vector(w, p.Origin); Vector(w, p.Forward);
         w.Write(p.Setback); w.Write(p.Link); w.Write(d.Floor); w.Write(d.Rise); w.Write(d.Top); w.Write(d.Advance);
         w.Write((byte)((d.Downward ? LayoutFlags.Downward : 0) | (d.Started ? LayoutFlags.Started : 0) | (d.Finished ? LayoutFlags.Finished : 0)
@@ -276,7 +276,7 @@ static class Net
         if (index < -2 || index >= Shape.Known.Length) throw new InvalidDataException("Unknown excavation shape");
         float size = r.ReadSingle();
         float tallness = r.ReadSingle();
-        var shape = index == -2 ? Shape.Stairs(size) : index == -1 ? Shape.Ramp(size) : Shape.Known[index].Scaled(size, tallness);
+        var shape = index == -2 ? Shape.Stairs(size, tallness) : index == -1 ? Shape.Ramp(size) : Shape.Known[index].Scaled(size, tallness);
         shape = Same(Shapes, (index, size, tallness), shape);
         var plan = new Plan(shape, Vector(r), Vector(r), r.ReadSingle(), r.ReadSingle());
         float floor = r.ReadSingle(), rise = r.ReadSingle(), top = r.ReadSingle(), advance = r.ReadSingle();
