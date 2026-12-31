@@ -86,6 +86,7 @@ static class GuideTests
             var goal = Trap ?? town;
             game.AddPlayer(World, goal.Mouth - goal.Forward * (Trap is null ? 10000 : 1500));
             World.TellReady(false);
+            ((ISnapshotSource)work).Publish(World); // the tests publish nothing, and without it those in the cave see out through the rock
             Guides = World.SystemOf<TownGuides>()!;
             Until(3000, () => Guides._turns.ContainsKey(game.Player) && (Trap is null || Trap.Populated), "no guide is due, or nobody settled the cave");
         }

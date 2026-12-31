@@ -3,6 +3,7 @@ using Meitou.Data.Gameplay.Ai;
 using Meitou.Simulation;
 using Meitou.Simulation.Crime;
 using Meitou.Simulation.Factions;
+using Meitou.Simulation.Locks;
 using Meitou.Simulation.Player;
 using Meitou.Simulation.Population;
 
@@ -153,11 +154,15 @@ sealed partial class TownGuides
     {
         var table = world.Characters;
         var angry = groups.Select(tag => world.Platoons.FindByTag(mod, tag)).OfType<Platoon>().Where(p => p.State == PlatoonState.Loaded)
-            .SelectMany(p => world.Squads.Find(p.SquadId)?.Members ?? []).Where(id => table.TryResolveNext(id, out int slot) && Rumours.Talks(table, slot))
+            .SelectMany(p => world.Squads.Find(p.SquadId)?.Members ?? []).Where(id => table.TryResolveNext(id, out int slot) && CanFight(slot))
             .OrderBy(id => Vector3.DistanceSquared(table.Next[id.Slot].Position, at)).ThenBy(id => id.Slot).ToArray();
         angry = angry[..Math.Min(2, (angry.Length + 1) / 2)];
         foreach (var id in angry) world.GiveOrder(id, TaskType.FocusedMeleeAttack, him);
         return angry.Length > 0;
+
+        // Those already on their way to a fight too: from Meitou 0.61 on, they count as fighting long before the first blow.
+        bool CanFight(int slot) => table.Next[slot].Alive
+            && table.Cold(slot) is { Fleeing: false, InSomething: HeldState.None or HeldState.Bed, DiedTick: < 0, Medical: not { Incapacitated: true } } cold && cold.CarriedBy.IsNone;
     }
 
     static void Pocket(World world, CharacterCold cold, int pay)

@@ -874,23 +874,29 @@ static class CaveView
 
     internal static float Height(float x, float z, TerrainPatches visible) => _c.Terrain._host.Patched.HeightAt(x, z, visible);
 
-    // Meshing is serial. The last colour tile is usually shared by nearby caves and successive digs.
+    // Meshing is serial, but the rocks people place ask too. The last colour tile is usually shared by nearby caves and successive digs.
+    static readonly Lock ToneLock = new();
     static ((int X, int Z) Tile, RgbaImage? Image)? _colourTile;
 
     static Vector3? ToneAt(float x, float z)
     {
-        const int side = TerrainMaps.OverlayTiles;
-        float u = (x / (float)WorldLayout.WorldSize + 0.5f) * side, v = (z / (float)WorldLayout.WorldSize + 0.5f) * side;
-        var leaf = (Math.Clamp((int)u, 0, side - 1), Math.Clamp((int)v, 0, side - 1));
-        if (_colourTile is not { } cached || cached.Tile != leaf)
+        lock (ToneLock) return Read();
+
+        Vector3? Read()
         {
-            string file = TerrainMaps.OverlayTile(Halls.Install!, "colour", leaf.Item1, leaf.Item2);
-            _colourTile = (leaf, File.Exists(file) ? TextureLoader.LoadImage(File.ReadAllBytes(file)) : null);
+            const int side = TerrainMaps.OverlayTiles;
+            float u = (x / (float)WorldLayout.WorldSize + 0.5f) * side, v = (z / (float)WorldLayout.WorldSize + 0.5f) * side;
+            var leaf = (Math.Clamp((int)u, 0, side - 1), Math.Clamp((int)v, 0, side - 1));
+            if (_colourTile is not { } cached || cached.Tile != leaf)
+            {
+                string file = TerrainMaps.OverlayTile(Halls.Install!, "colour", leaf.Item1, leaf.Item2);
+                _colourTile = (leaf, File.Exists(file) ? TextureLoader.LoadImage(File.ReadAllBytes(file)) : null);
+            }
+            if (_colourTile.Value.Image is not { } map) return null;
+            int i = Math.Clamp((int)((u - leaf.Item1) * map.Width), 0, map.Width - 1), j = Math.Clamp((int)((v - leaf.Item2) * map.Height), 0, map.Height - 1);
+            int p = (j * map.Width + i) * 4;
+            return new Vector3(map.Pixels[p], map.Pixels[p + 1], map.Pixels[p + 2]) / 255;
         }
-        if (_colourTile.Value.Image is not { } map) return null;
-        int i = Math.Clamp((int)((u - leaf.Item1) * map.Width), 0, map.Width - 1), j = Math.Clamp((int)((v - leaf.Item2) * map.Height), 0, map.Height - 1);
-        int p = (j * map.Width + i) * 4;
-        return new Vector3(map.Pixels[p], map.Pixels[p + 1], map.Pixels[p + 2]) / 255;
     }
 
     /// The terrain shader tints the cliff from the local colour map and applies the biome's brightness.
@@ -1749,6 +1755,12 @@ static class CaveView
     }
 
     /// The cliff texture of the biome, the same the terrain uses on the wall.
+    /// The color the walls have there.
+    internal static Vector3? StoneTint(Vector3 at) => CliffTint(BiomeAt(at.X, at.Z), ToneAt(at.X, at.Z));
+
+    /// The stone of the cliffs there, as on the walls of a cave.
+    internal static string StoneAt(Vector3 at) => $"{Material(BiomeAt(at.X, at.Z))}|coat|{Broken}|0.5";
+
     static string Material(BiomeTerrain? biome, TerrainLayer layer = TerrainLayer.Cliff)
     {
         int cliff = (int)layer;

@@ -1226,7 +1226,8 @@ public sealed partial class DigWork
         {
             string? prefix = patch.Id.StartsWith(fusedPrefix, StringComparison.Ordinal) ? fusedPrefix
                 : patch.Id.StartsWith(wayPrefix, StringComparison.Ordinal) ? wayPrefix : null;
-            if (prefix is null || world.Buildings.Find(patch.Id[prefix.Length..]) is not null) continue;
+            // Up to 2.1.2 the rock also closed around ruins bought in a town: those get their land back.
+            if (prefix is null || world.Buildings.Find(patch.Id[prefix.Length..]) is { LevelPlacement: null }) continue;
             var people = world.Characters;
             bool stands = false;
             for (int s = 0; s < people.HighWater && !stands; s++)

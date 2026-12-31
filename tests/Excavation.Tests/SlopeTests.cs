@@ -6,6 +6,7 @@ using Meitou.Data.World;
 using Meitou.Game.Building;
 using Meitou.Simulation;
 using Meitou.Simulation.Construction;
+using Meitou.Simulation.Population;
 using Meitou.Simulation.Saving;
 
 namespace Excavation.Tests;
@@ -20,6 +21,7 @@ static class SlopeTests
         ("slope: loading a save leaves buildings alone", Loaded),
         ("slope: what was set into the rock survives an import", ImportedFused),
         ("slope: switched off", Off),
+        ("slope: a town house that is taken over keeps its land", TownHouses),
     ];
 
     static BuildingBuildData[] Houses(Game game) => [.. game.Db.OfType(FcsRecordType.Building).OrderBy(r => r.StringId, StringComparer.Ordinal)
@@ -180,5 +182,47 @@ static class SlopeTests
             Check.Equal(0, Cuts(game, world).Length, "pieces of land changed with the setting off");
         }
         finally { settings.Slopes = true; }
+    }
+
+    /// The houses of the towns, ruins too, become sites of the player's when they are bought. They were always there: the rock stays away from them.
+    static void TownHouses(Game game)
+    {
+        var steep = new List<(TownSite Site, Meitou.Data.World.TownBuilding Building)>();
+        int houses = 0;
+        foreach (var site in game.Data.Sites)
+            foreach (var b in site.Buildings)
+            {
+                if (!b.HasInterior || b.IsGate || b.IsWall || Halls.BuildData(b.BuildingId) is not { IsWallGate: false } data || Halls.SizeOf(b.BuildingId) is not { } size) continue;
+                houses++;
+                if (!Footing.Snaps(data) && Footing.Buried(data, b.Position, b.Resolved?.Placement.Rotation ?? Quaternion.CreateFromAxisAngle(Vector3.UnitY, b.Yaw), size.Bounds, game.Height)) steep.Add((site, b));
+            }
+        Console.WriteLine($"     {steep.Count} of {houses} houses stand where a new one would be set into the rock, {steep.Count(s => s.Building.Destroyed)} of them ruins: "
+            + string.Join(", ", steep.GroupBy(s => s.Site.Record.Name).OrderByDescending(g => g.Count()).Take(25).Select(g => $"{g.Key} {g.Count()}")));
+        Check.True(steep.Count > 0, "no house to try");
+        var town = steep.Where(s => s.Site.Record.Name == "Squin").ToList();
+        Check.True(town.Count > 2, "too few houses to try in Squin");
+        using var world = NewWorld(game);
+        world.TellReady(false);
+        game.AddPlayer(world, new(town[0].Site.Position.X, town[0].Site.Position.Z));
+        game.Run(world, 200);
+        var fixtures = world.Fixtures;
+        var bought = town.Where(s => fixtures.TakeOverBuilding(world, s.Building.Key)).Select(s => s.Building.Key).ToList();
+        var sites = bought.Where(k => world.Buildings.Find(k) is not null).ToList();
+        Console.WriteLine($"     bought {bought.Count} of {town.Count} in Squin, {sites.Count} of them sites");
+        Check.True(sites.Count > 0, "none of the bought houses became a site");
+        game.Run(world, 60);
+        Check.Equal("", string.Join(' ', Cuts(game, world)), "land changed around houses of a town");
+        // A save of an old version, with the rock around one of them.
+        var hurt = world.Buildings.Find(sites[0])!;
+        var work = world.SystemOf<DigWork>()!;
+        Check.True(work.Fuse(world, hurt) || Fused.For(world, hurt, null, game.Terrain.ReadSamples, game.Terrain.BaseHeightAt) is { } old && Old(old), "could not make an old save");
+        bool Old(TerrainPatch patch) { work.QueueCut(world, patch, patch.Id); return true; }
+        game.Run(world, 5);
+        Check.True(Cuts(game, world).Length > 0, "the old save has nothing to repair");
+        // It waits for those who stand there to leave.
+        int waited = 0;
+        while (Cuts(game, world).Length > 0 && waited < 6000) { game.Run(world, 60); waited += 60; }
+        Console.WriteLine($"     given back after {waited} ticks");
+        Check.Equal("", string.Join(' ', Cuts(game, world)), "the land around a house of a town was not given back");
     }
 }
