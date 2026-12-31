@@ -29,9 +29,11 @@ static class Boulders
 
     static string Model(Kind k) => $"newland/Assets/Rocks/{k.Model}.mesh";
 
+    /// Names may be in each player's language: the game leaves them out when it compares the data of two players.
     public static void Add(ModDataContext data)
     {
         if (data.Data.Find(DefaultStart) is null || data.Data.Find(DigWork.RawStone) is null || data.Data.Find(Stone) is null) return;
+        Hooks.Run("names in the player's language", () => Words.Use(Meitou.Localisation.Loc.Language.Code)); // this comes before the rest of the mod starts
         var known = new List<FcsReference>();
         foreach (var k in Kinds)
         {
@@ -42,13 +44,13 @@ static class Boulders
             (part.Ints["material match chance"], part.Ints["rotation axis"], part.Floats["density"]) = (100, 1, 1);
             part.References["material"] = [new FcsReference(Stone, 0, 0, 0)];
 
-            var rock = data.Add(k.Id, FcsRecordType.Building, k.Name);
+            var rock = data.Add(k.Id, FcsRecordType.Building, Words.Of(k.Name));
             rock.Bools["is interior furniture"] = true;
             (rock.Ints["build materials"], rock.Ints["max operators"], rock.Ints["exterior material"], rock.Ints["itemtype limit"]) = (k.Cost, -1, 8, 4);
             (rock.Floats["build speed mult"], rock.Floats["building height"], rock.Floats["hardness"], rock.Floats["max slope"]) = (1, 6, 30, 35);
             (rock.Floats["scale"], rock.Floats["vertical position tolerance"], rock.Floats["interior integrity"]) = (k.Scale, 20, 100);
-            (rock.Strings["building category"], rock.Strings["building group"]) = ("INTERIOR", Group);
-            rock.Strings["Description"] = "Makes a place you dug look like a natural cave. It takes the color of the stone around it.";
+            (rock.Strings["building category"], rock.Strings["building group"]) = ("INTERIOR", Words.Of(Group));
+            rock.Strings["Description"] = Words.Of("Makes a place you dug look like a natural cave. It takes the color of the stone around it.");
             rock.References["parts"] = [new FcsReference(k.Id + "-part", 0, 100, 0)];
             rock.References["construction"] = [new FcsReference(DigWork.RawStone, k.Cost, 0, 0)];
             known.Add(new(k.Id, 0, 0, 0));
