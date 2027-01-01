@@ -1,6 +1,6 @@
 namespace Excavation;
 
-/// What a save knows of a growing town while Excavation Towns is not there to read it. It goes back as it is, but the game may number its factions
+/// What a save knows of a growing town from when a clan could rule one. It goes back as it is, but the game may number its factions
 /// anew in the meantime (see FactionNumbers): then the old and new numbers go in front of it, for whoever reads it.
 static class KeptTowns
 {

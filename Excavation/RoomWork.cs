@@ -131,7 +131,8 @@ class RoomWork(DigWork owner)
     protected virtual void Begun(Cave cave, Dig room, double now) => cave.Digging.Start(now);
     protected virtual void Thank(Cave cave, int helper, float part) { }
     protected virtual void Settled(Cave cave, Dig[] rooms) { }
-    protected virtual bool AtWork(CharacterCold cold, float hour, int from, int to) => hour >= from && hour < to;
+    /// By day everybody is at work. Skeletons need no sleep, so they go on at night.
+    protected virtual bool AtWork(CharacterCold cold, float hour, int from, int to) => cold.Race is { IsRobot: true } || hour >= from && hour < to;
     /// Whether the people of that room work in it by day.
     protected virtual bool HasBench(Cave cave, Dig room) => false;
     /// What else stands in a room.

@@ -120,6 +120,6 @@ Digging speed, Hunger while digging, Pickaxe wear, Stone from digging, Digging s
 [list]
 [*]Back up your save before adding or updating the mod or Meitou. In older versions, a newer save's digs stay off but are kept.
 [*]To remove the mod, open digging mode, press '?', use [b]Close all caves[/b], and save. Your own digs stay.
-[*]Using Fiefdom? Both load, but don't make a cave a town in both.
+[*]Using Fiefdom? Make a base you dug its town, hire Diggers there and give each a pickaxe: they dig what you plan nearby.
 [*]Tested on Meitou 0.61.0. Some features may switch off on newer ones.
 [/list]

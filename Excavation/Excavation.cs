@@ -108,6 +108,7 @@ public sealed class Excavation : IMod, IModDataPhase
         c.AddSystem("digs", _ =>
         {
             Surface.Look();
+            FiefdomLink.Offer(job);
             return _digWork = new DigWork(c.Id, _settings, c.Terrain, job);
         }, anchor);
         c.AddSystem("chests", _ => new Chests(c.Id), anchor);
