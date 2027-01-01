@@ -158,7 +158,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         }
     }
 
-    internal const string NoTowns = "Your underground town is safe in the save, but it stands still: running a town has left Excavation and will come back as a mod of its own, Excavation Towns";
+    internal const string NoTowns = "Your underground town is safe in the save, but it stands still: running a town has left Excavation";
     bool _toldTowns;
 
     internal const string Unread = "This save's digs could not be read: a newer Excavation made it. They stay safe in the save, but digging is off until you update the mod";

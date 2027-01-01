@@ -82,7 +82,7 @@ The in-game guide "How to dig a base" explains the rest.
 
 - The mod speaks English and Brazilian Portuguese, and follows the language of the game. On a server, everybody reads their own.
 - On a server, everyone needs the same version of the mod.
-- Founding and running a town of your own left the mod in 2.1.0 and is planned to come back as a separate one, Excavation Towns. Towns in older saves stay in the save, and stand still until then.
+- Founding and running a town of your own left the mod in 2.1.0. Towns in older saves stay in the save, and stand still. The underground towns you find in the world are still there.
 - From 1.12.0 on, a save made with a newer version of the mod keeps its digs: digging stays off until you update. Versions before 1.12.0 still lose them.
 - To remove the mod from a save, open digging mode, press `?` and use **Close all caves**, then save. Your own digs stay as they are.
 - The mod needs MeitouClient 0.46.2 or newer. The last version it was tested on is 0.61.0. On newer versions some features may switch off.

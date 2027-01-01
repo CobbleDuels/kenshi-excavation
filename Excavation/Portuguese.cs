@@ -173,7 +173,7 @@ static class Portuguese
         ("Excavation: a feature does not work with MeitouClient {name}. Look for an update of the mod", "Excavation: um recurso não funciona com o MeitouClient {name}. Procure uma atualização do mod"),
         ("Excavation: {n} features do not work with MeitouClient {name}. Look for an update of the mod", "Excavation: {n} recursos não funcionam com o MeitouClient {name}. Procure uma atualização do mod"),
         ("This save's digs could not be read: a newer Excavation made it. They stay safe in the save, but digging is off until you update the mod", "Não deu para ler as escavações deste save: ele é de um Excavation mais novo. Elas estão seguras no save, mas a escavação fica desligada até você atualizar o mod"),
-        (DigWork.NoTowns, "Sua cidade subterrânea está segura no save, mas parada: o gerenciamento de cidades saiu do Excavation e vai voltar em um mod próprio, o Excavation Towns"),
+        (DigWork.NoTowns, "Sua cidade subterrânea está segura no save, mas parada: o gerenciamento de cidades saiu do Excavation"),
         ("There are no plans to cancel: what is started is canceled one by one, with X", "Não há planos para cancelar: o que já começou se cancela um por um, com X"), ("{n} planned shapes canceled", "{n} formas planejadas canceladas"),
         ("Dig's job number changed. Reissue any old digging orders.", "O número do trabalho Cavar mudou. Dê de novo as ordens antigas de escavação."),
         // Digging.
