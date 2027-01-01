@@ -173,9 +173,11 @@ public sealed class Cave : ICavity
     /// Computed on first read, after Kind initializers ran: Chambered changes the floor model.
     internal float MouthFloor => float.IsNaN(_mouthFloor) ? (_mouthFloor = FloorAt(Mouth.X, Mouth.Y)) : _mouthFloor;
 
-    public string Signature => $"{Id} {Seed}";
+    string? _signature;
+    public string Signature => _signature ??= $"{Id} {Seed}";
     public Vector3 Origin { get; }
     public float Reach { get; }
+    internal (Vector2 Min, Vector2 Max) Bounds => (_min, _max);
     public (float Min, float Max) Heights { get; }
 
     /// Seen from above: distance to the wall (positive inside), floor, half width and half height.

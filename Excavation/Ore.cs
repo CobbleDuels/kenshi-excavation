@@ -262,7 +262,7 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
         Hooks.Part(c, "FoliageResourceNodes.Near", () => Hooks.Patch(c, typeof(FoliageResourceNodes), nameof(FoliageResourceNodes.Near), postfix: new(typeof(Ore), nameof(AddOurs))));
         Hooks.Part(c, "ProductionSystem.ProduceStep", () => Hooks.Patch(c, typeof(ProductionSystem), "ProduceStep", prefix: new(typeof(Ore), nameof(Before)), postfix: new(typeof(Ore), nameof(After))));
         OreRock[]? drawnRocks = null;
-        (string Key, ModMesh[] Meshes, OreKind Kind)[] drawnMeshes = [];
+        (string Key, ModMesh[] Meshes, OreKind Kind, Vector3 At)[] drawnMeshes = [];
         c.AddFrame(frame =>
         {
             if (frame.TitleOpen || frame.Snapshot.Extra<OreRocks>() is not { } ore) return;
@@ -272,24 +272,38 @@ sealed partial class Ore : ISnapshotSource, IStateHashed, IModSaveData, IKept, I
             if (!ReferenceEquals(rocks, drawnRocks))
             {
                 bool complete = true;
-                var list = new List<(string Key, ModMesh[] Meshes, OreKind Kind)>(rocks.Length);
+                var list = new List<(string Key, ModMesh[] Meshes, OreKind Kind, Vector3 At)>(rocks.Length);
                 for (int i = 0; i < rocks.Length; i++)
                 {
                     var rock = rocks[i];
                     if (rock.Left == 0 || _looks[(int)rock.Kind] is not { } look) continue;
                     if (look.File.Length == 0 && _install() is { } folder && Directory.CreateDirectory(CaveView.Folder).Exists) // a loose mesh of the game comes out untextured: it is saved again with its texture
                         Mesh.Load(Path.Combine(folder, Local(look.Mesh))).Save(look.File = Path.Combine(CaveView.Folder, $"excavation-ore-{NameOf(rock.Kind)}.mesh"), look.Material);
-                    if (look.File.Length > 0) list.Add(("ore-" + rock.Cave, [new ModMesh(look.File, Place(rock))], rock.Kind));
+                    if (look.File.Length > 0) list.Add(("ore-" + rock.Cave, [new ModMesh(look.File, Place(rock))], rock.Kind, rock.At));
                     else complete = false;
                 }
                 drawnMeshes = [.. list];
                 drawnRocks = complete ? rocks : null;
             }
+            if (drawnMeshes.Length == 0) return;
+            var eye = frame.CameraEye;
+            var target = frame.CameraTarget;
             for (int i = 0; i < drawnMeshes.Length; i++)
-                c.Meshes.Draw(drawnMeshes[i].Key, drawnMeshes[i].Meshes);
+                if (Near(drawnMeshes[i].At, eye) || Near(drawnMeshes[i].At, target))
+                    c.Meshes.Draw(drawnMeshes[i].Key, drawnMeshes[i].Meshes);
         });
         Func<string?> find = () => c.Terrain._host.Install?.DataDirectory; // not known yet while mods start
         _install = () => Hooks.Run("ore rocks", null, find);
+    }
+
+    // A cave is drawn while its mouth is within CaveView.SeeUpTo (+600 once its rock is loaded). A long cave can stretch thousands of units from
+    // its mouth, so keep a wide margin before dropping its ore rock; far rocks only feed the frame's draw list.
+    const float DrawReach = 10000;
+
+    static bool Near(Vector3 at, Vector3 eye)
+    {
+        float dx = at.X - eye.X, dz = at.Z - eye.Z;
+        return dx * dx + dz * dz < DrawReach * DrawReach;
     }
 
     static string Local(string path) => path.Replace('\\', '/').Replace("./data/", "");

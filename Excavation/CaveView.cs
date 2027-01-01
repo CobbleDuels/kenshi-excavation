@@ -1004,7 +1004,8 @@ static class CaveView
 
     public static void Draw(DigView[] digs, Cave[] caves)
     {
-        if (_drawCavities && !Hooks.Run("the rock of caves", false, () => { Render(digs, caves); return true; })) GiveUp();
+        if (!_drawCavities) return;
+        if (!Hooks.RunWith("the rock of caves", (Digs: digs, Caves: caves), false, static s => { Render(s.Digs, s.Caves); return true; })) GiveUp();
     }
 
     /// Without the rock nothing else of it may stay: the hidden trench would be a hole nobody sees.
@@ -1112,7 +1113,7 @@ static class CaveView
                     if (finished.IsCompletedSuccessfully) (d.Next, d.Wait) = (finished.Result, LoadingFrames);
                     else _c.Log($"could not build the rock of {id}: {finished.Exception?.InnerException?.Message}"); // the previous one stays until something changes there
                 }
-                if (d.Next is { } fresh && (--d.Wait <= 0 || d.Wait < LoadingFrames - 3 && Hooks.Run("waiting for the rock to load", false, () => IsLoaded(fresh))))
+                if (d.Next is { } fresh && (--d.Wait <= 0 || d.Wait < LoadingFrames - 3 && Hooks.RunWith("waiting for the rock to load", fresh, false, static f => IsLoaded(f))))
                 {
                     Discard(d.Current);
                     (d.Current, d.Next) = (fresh, null);
@@ -1133,6 +1134,12 @@ static class CaveView
         {
             var (id, cavity) = _openCavities[i];
             if (!Drawings.TryGetValue(id, out var d)) continue;
+            // Finished digs and floors all over the world stay in the links; only those near the eye are drawn this frame.
+            if (cavity is not Cave)
+            {
+                float reach = SeeUpTo + 600 + cavity.Reach, dx = cavity.Origin.X - eye2.X, dz = cavity.Origin.Z - eye2.Y;
+                if (dx * dx + dz * dz > reach * reach) continue;
+            }
             var group = _links[id].Group;
             bool within = cavity is Tunnel && Array.Exists(group, c => c.Inside(_eye) > 0);
             Show(d.Current, within);
