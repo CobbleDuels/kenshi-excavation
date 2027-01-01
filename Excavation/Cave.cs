@@ -67,7 +67,7 @@ public sealed class Cave : ICavity
     /// How the town grows and who rules it, as it was in the save: kept whole, as up to 2.0 a clan could rule one.
     internal byte[]? TownData;
     internal readonly RoomState Digging = new();
-    internal object? TownExtra; // what that mod makes of it
+    internal object? TownExtra = null; // what that mod makes of it
     internal double TownVisit, TownVisitUntil, TownRaid, TownRaidUntil;
     internal int TownVisits, TownRaids, TownPatrolLeg;
     public int Waves;

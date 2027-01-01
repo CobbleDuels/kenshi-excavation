@@ -10,7 +10,7 @@ namespace Excavation;
 class TownRules
 {
     /// Others can take the place of these, as the tests of old saves do, before any world starts.
-    internal static TownRules? Active;
+    internal static TownRules? Active = null;
     static readonly TownRules Own = new();
     internal static TownRules Now => Active ?? Own;
 
