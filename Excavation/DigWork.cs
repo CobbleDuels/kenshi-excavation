@@ -158,7 +158,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         }
     }
 
-    internal const string NoTowns = "Your underground town is safe in the save, but it stands still: running a town has left Excavation and will come back as a mod of its own, Excavation Towns";
+    internal const string NoTowns = "Your underground town is safe in the save, but it stands still: running a town has left Excavation";
     bool _toldTowns;
 
     internal const string Unread = "This save's digs could not be read: a newer Excavation made it. They stay safe in the save, but digging is off until you update the mod";
@@ -309,6 +309,17 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             float was = ground(n.Position.X, n.Position.Z, before);
             if (MathF.Abs(n.Position.Y - was) <= WorldTerrain.StandSlack) n.Position.Y += ground(n.Position.X, n.Position.Z, world.Terrain.Patches) - was;
         }
+    }
+
+    /// Hired diggers begin what is planned around them by themselves. What was begun and stopped since waits for the player's word.
+    void BeginAround(World world, int faction, Vector3 from)
+    {
+        bool begun = false;
+        foreach (var o in _digs)
+            if (o.Owner == faction && !o.Ordered && !o.Started && !o.Finished && o.Progress == 0 && InReach(o, from, false)) begun |= Order(world, faction, o.Id);
+        if (!begun) return;
+        UpdateReady(world);
+        _activityChanged = true;
     }
 
     bool IsOpen(World world, Vector2 p, Dig except) => _digs.Exists(o => o != except && Share(world, o.Owner, except.Owner) && o.IsOpenAt(p));
@@ -469,11 +480,18 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (_warned.Add(id)) Notice(world, cold.Faction, $"{cold.Name} {why}");
     }
 
-    bool HasWork(int faction, CharacterId id) => Array.Exists(_ready, o => o.Owner == faction)
+    /// How far from where they are the people of a town find work by themselves. Those the player leads go wherever they are sent.
+    const float Around = 2500;
+
+    static bool InReach(Dig o, Vector3 from, bool led) => led || Vector2.DistanceSquared(Entrance(o), new(from.X, from.Z)) < Around * Around;
+
+    bool HasWork(World world, int slot, CharacterCold cold) => HasWork(cold.Faction, world.Characters.IdOf(slot), world.Characters.Next[slot].Position, TownLife.Obeys(world, cold));
+
+    bool HasWork(int faction, CharacterId id, Vector3 from, bool led) => Array.Exists(_ready, o => o.Owner == faction && InReach(o, from, led))
         || _targets.TryGetValue(id, out string? target) && Array.Exists(_ready, o => o.Id == target && TownOf(o.Planner) is not null);
 
     /// Where this person works now: the piece they were sent to, or the missing way to it; otherwise the closest open one with fewer people.
-    Dig Choose(CharacterId id, int faction, Vector3 from, Dictionary<Dig, List<int>> teams)
+    Dig Choose(CharacterId id, int faction, Vector3 from, bool led, Dictionary<Dig, List<int>> teams)
     {
         if (_targets.TryGetValue(id, out string? target))
         {
@@ -482,8 +500,8 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             for (int n = 0; o is not null && n < 50; n++, o = Previous(o))
                 if (_ready.Contains(o)) return o;
         }
-        var chosen = (_workplace.TryGetValue(id, out string? spot) ? Array.Find(_ready, o => o.Id == spot && o.Owner == faction) : null)
-            ?? _ready.Where(o => o.Owner == faction).MinBy(o => Vector2.Distance(Entrance(o), new(from.X, from.Z)) + 150 * (teams.TryGetValue(o, out var e) ? e.Count : 0))!;
+        var chosen = (_workplace.TryGetValue(id, out string? spot) ? Array.Find(_ready, o => o.Id == spot && o.Owner == faction && InReach(o, from, led)) : null)
+            ?? _ready.Where(o => o.Owner == faction && InReach(o, from, led)).MinBy(o => Vector2.Distance(Entrance(o), new(from.X, from.Z)) + 150 * (teams.TryGetValue(o, out var e) ? e.Count : 0))!;
         _workplace[id] = chosen.Id;
         return chosen;
     }
@@ -493,7 +511,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     public DecisionCheck CanRun(World world, int slot, int k)
     {
         var cold = world.Characters.Cold(slot)!;
-        if (!cold.IsPlayer || !HasWork(cold.Faction, world.Characters.IdOf(slot))) return DecisionCheck.No("nothing is marked to dig");
+        if (!cold.IsPlayer || !HasWork(world, slot, cold)) return DecisionCheck.No("nothing is marked to dig");
         if (_repairs.ContainsKey(world.Characters.IdOf(slot))) return DecisionCheck.No("repairing the pickaxe");
         if (!HasPickaxe(cold)) return DecisionCheck.No("needs a pickaxe");
         if (_noPath.TryGetValue(world.Characters.IdOf(slot), out long to) && world.Tick < to) return DecisionCheck.No("can't reach the dig");
@@ -634,7 +652,9 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
             if (!characters.Next[s].Alive || characters.Cold(s) is not { } cold) continue;
             if (cold.IsPlayer && world.Tick % 32 == 0 && HasPickaxe(cold)) _diggers.Add(cold.Faction); // on the way, fixes the ones from old saves
             if (cold.IsPlayer && cold.Jobs.Exists(j => j.Type == job)) sent.Add((cold.Faction, s, WhyIdle(world, characters.IdOf(s), cold)));
-            bool works = cold.IsPlayer && HasWork(cold.Faction, characters.IdOf(s)) && cold.Running?.Row == job && cold.Jobs.Exists(j => j.Type == job) && HasPickaxe(cold) && !_repairs.ContainsKey(characters.IdOf(s));
+            if (world.Tick % 32 == 0 && cold.IsPlayer && cold.Jobs.Exists(j => j.Type == job) && HasPickaxe(cold) && !TownLife.Obeys(world, cold))
+                BeginAround(world, cold.Faction, characters.Next[s].Position);
+            bool works = cold.IsPlayer && HasWork(world, s, cold) && cold.Running?.Row == job && cold.Jobs.Exists(j => j.Type == job) && HasPickaxe(cold) && !_repairs.ContainsKey(characters.IdOf(s));
             if (works && Starving(cold))
             {
                 Warn(world, cold, characters.IdOf(s), "is too hungry to keep digging");
@@ -646,7 +666,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
                 if (cold.Running?.Row == job) TaskStart.End(world, s, TaskEnd.Stopped);
                 continue;
             }
-            var dig = Choose(characters.IdOf(s), cold.Faction, characters.Next[s].Position, teams);
+            var dig = Choose(characters.IdOf(s), cold.Faction, characters.Next[s].Position, TownLife.Obeys(world, cold), teams);
             if (!teams.TryGetValue(dig, out var team)) teams[dig] = team = [];
             team.Add(s);
         }

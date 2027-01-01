@@ -64,10 +64,10 @@ public sealed class Cave : ICavity
     internal byte[]? TownPayload => Town is { Identity: { } identity } plan ? _townPayload ??= TownLayoutData.Encode(plan, identity) : null;
     internal ulong? RegionalTownHash => TownPayload is { } payload ? _townHash ??= TownLayoutData.Hash(payload) : null;
     internal readonly SortedDictionary<string, double> TownPosts = new(StringComparer.Ordinal);
-    /// How the town grows and who rules it, as it was in the save: for the mod Excavation Towns, and kept whole without it.
+    /// How the town grows and who rules it, as it was in the save: kept whole, as up to 2.0 a clan could rule one.
     internal byte[]? TownData;
     internal readonly RoomState Digging = new();
-    internal object? TownExtra; // what that mod makes of it
+    internal object? TownExtra = null; // what that mod makes of it
     internal double TownVisit, TownVisitUntil, TownRaid, TownRaidUntil;
     internal int TownVisits, TownRaids, TownPatrolLeg;
     public int Waves;
