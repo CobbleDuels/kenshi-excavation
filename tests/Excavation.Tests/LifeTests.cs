@@ -12,6 +12,7 @@ static class LifeTests
     [
         ("life: a town fills up and a traveler comes", Town),
         ("life: the ore of a cave runs out", OreRunsOut),
+        ("life: skeletons dig their town at night, others by day", NightDiggers),
         ("life: a guide makes his offer once, talks and takes a no", Guide),
         ("life: a paid guide leads the way, waits and arrives", Led),
         ("life: a guide serves the clan he came to and no other", OtherClan),
@@ -35,6 +36,28 @@ static class LifeTests
         });
         Check.True(town.Populated && town.Groups.Count > 0, "nobody lives in the town");
         Check.True(traveled, "no traveler came to the town");
+    }
+
+    static void NightDiggers(Game game)
+    {
+        using var world = game.NewWorld();
+        var work = new RoomWork(world.SystemOf<DigWork>()!);
+        var population = world.SystemOf<Meitou.Simulation.Population.PopulationSystem>()!;
+        string player = game.Data.FactionRecord(game.Player).Id;
+        CharacterCold? Of(bool robot)
+        {
+            foreach (var person in game.Db.OfType(Meitou.Data.Fcs.FcsRecordType.Character))
+            {
+                if (game.Data.Appearances!.Create(person.StringId, player, 1) is null) continue;
+                var id = population.SpawnSandbox(world, person.StringId, default, player: false, faction: game.Player);
+                if (!id.IsNone && world.Characters.Cold(id.Slot) is { Race: { } race } cold && race.IsRobot == robot) return cold;
+            }
+            return null;
+        }
+        var (skeleton, human) = (Of(true), Of(false));
+        Check.True(skeleton is not null && human is not null, "the two who dig are not a skeleton and somebody who sleeps");
+        Check.True(work.AtWork(skeleton!, 23, 6, 21) && work.AtWork(skeleton!, 12, 6, 21), "a skeleton rests");
+        Check.True(!work.AtWork(human!, 23, 6, 21) && work.AtWork(human!, 12, 6, 21), "somebody who sleeps does not keep to the day");
     }
 
     static void Guide(Game game)

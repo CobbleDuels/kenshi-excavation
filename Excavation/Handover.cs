@@ -168,7 +168,7 @@ public sealed partial class DigWork
     internal static bool Joined(Dig a, Dig b) => a.Below?.Parent == b.Id || b.Below?.Parent == a.Id || a.Building is { } hall && hall == b.Building || Meets(a.Plan, b.Plan);
 
     /// Also the gate at the way in, which stands a little outside.
-    static bool Holds(Dig dig, Vector3 at)
+    internal static bool Holds(Dig dig, Vector3 at)
     {
         Vector2 p = new(at.X, at.Z);
         return dig.Covers(p, 60) && (dig.Downward ? at.Y < dig.Top + 30 : at.Y < dig.FloorAt(p) + 30) && at.Y > dig.FloorAt(p) - 30;
