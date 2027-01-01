@@ -5,11 +5,11 @@ using Meitou.Simulation.Population;
 
 namespace Excavation;
 
-/// How the towns under the ground live. Alone they are neighbours with shops and guards whose people dig new rooms and move into them. A second mod,
-/// Excavation Towns, takes the place of this: how towns feed themselves, learn and are ruled. Without it, what the save knows of that is kept as it is.
+/// How the towns under the ground live. Alone they are neighbours with shops and guards whose people dig new rooms and move into them. What an
+/// old save knows of a town a clan ruled is kept as it is.
 class TownRules
 {
-    /// Those of the second mod, set once, before any world starts. Null without it.
+    /// Others can take the place of these, as the tests of old saves do, before any world starts.
     internal static TownRules? Active;
     static readonly TownRules Own = new();
     internal static TownRules Now => Active ?? Own;
