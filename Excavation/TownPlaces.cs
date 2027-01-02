@@ -41,6 +41,7 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IKept, 
 
     readonly SortedSet<int> _done = [];
     readonly SortedDictionary<int, Place> _places = [];
+    int _hidden, _hiddenVersion;
     Search? _search;
     bool _planned, _off;
     bool _none; // this game has no people for a town
@@ -48,7 +49,17 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IKept, 
 
     internal bool Settled => _off || _planned && _done.Count == Sides * Sides;
     internal int Done => _done.Count;
+    internal bool HasHidden => _hidden > 0;
+    internal int HiddenCount => _hidden;
+    internal int HiddenVersion => _hiddenVersion;
     internal IEnumerable<Cave> Hidden => _places.Values.Select(p => p.Hidden).OfType<Cave>();
+
+    /// Copies the towns nobody has come near to yet into <paramref name="into"/> after <paramref name="at"/>.
+    internal void CopyHidden(Cave[] into, int at)
+    {
+        foreach (var place in _places.Values)
+            if (place.Hidden is { } cave) into[at++] = cave;
+    }
 
     #region Names
 
@@ -78,6 +89,8 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IKept, 
         {
             _off = true;
             _places.Clear();
+            _hidden = 0;
+            _hiddenVersion++;
             _search = null;
             return;
         }
@@ -178,6 +191,8 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IKept, 
             _done.Add(s.Block);
             if (town is null) return;
             _places[s.Block] = new(s.Block, town.Seed, town.Mouth) { Hidden = town, Ready = true };
+            _hidden++;
+            _hiddenVersion++;
             work.TakeSquare(Scatterer.SquareOf(town.Mouth));
         }
     }
@@ -214,7 +229,12 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IKept, 
         {
             if (place.Hidden is not { } cave || !Scatterer.Viewers(world).Any(eye => Vector2.Distance(eye, place.Mouth) < Reveal)) continue;
             if (!place.Ready) place.Trench = cave.PrepareTownTrench().GetEnumerator();
-            else if (work.Open(world, cave)) place.Hidden = null;
+            else if (work.Open(world, cave))
+            {
+                place.Hidden = null;
+                _hidden--;
+                _hiddenVersion++;
+            }
         }
     }
 
@@ -262,27 +282,53 @@ sealed class TownPlaces(ModTerrain terrain) : ITickSystem, IModSaveData, IKept, 
         int caves = r.ReadInt32();
         _planned = r.ReadBoolean(); _off = r.ReadBoolean(); _salt = r.ReadInt32();
         for (int n = r.ReadInt32(); n > 0; n--) _done.Add(r.ReadInt32());
+        _hidden = 0;
         for (int n = r.ReadInt32(); n > 0; n--)
         {
             int block = r.ReadInt32();
             var place = new Place(block, r.ReadInt32(), new(r.ReadSingle(), r.ReadSingle()));
-            if (r.ReadBoolean()) place.Hidden = Cave.Read(r, caves);
+            if (r.ReadBoolean())
+            {
+                place.Hidden = Cave.Read(r, caves);
+                _hidden++;
+            }
             _places.Add(block, place);
         }
+        _hiddenVersion++;
     }
 }
 
 public sealed partial class DigWork
 {
     TownPlaces? _townPlaces;
+    TownPlaces? _settledPlaces;
+    Cave[]? _settledCaves;
+    Cave[]? _settled;
+    int _settledHiddenVersion;
 
     internal bool CavesClosed => _cavesDisabled || _cleaning is not null;
     internal int Salt(World world) => _scatterer.SaltOf(world);
     internal bool IsSettled(int square) => _cells.Contains(square);
     internal void TakeSquare(int square) => _cells.Add(square);
 
-    /// Every cave there is, with the towns nobody has come near to yet.
-    internal Cave[] Settled(World world) => (_townPlaces ??= world.SystemOf<TownPlaces>()) is { } places && places.Hidden.Any() ? [.. Caves, .. places.Hidden] : Caves;
+    /// Every cave there is, with the towns nobody has come near to yet. Same array while neither changes.
+    internal Cave[] Settled(World world)
+    {
+        var places = _townPlaces ??= world.SystemOf<TownPlaces>();
+        if (places is not { HasHidden: true })
+        {
+            _settled = null;
+            return Caves;
+        }
+        if (_settled is { } settled && ReferenceEquals(_settledPlaces, places) && ReferenceEquals(_settledCaves, Caves)
+            && _settledHiddenVersion == places.HiddenVersion)
+            return settled;
+        var all = new Cave[Caves.Length + places.HiddenCount];
+        Caves.CopyTo(all, 0);
+        places.CopyHidden(all, Caves.Length);
+        (_settledPlaces, _settledCaves, _settledHiddenVersion) = (places, Caves, places.HiddenVersion);
+        return _settled = all;
+    }
 
     bool WaitsForTown(int square) => _townPlaces?.Waits(square) == true;
 

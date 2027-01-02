@@ -69,6 +69,9 @@ public sealed class Excavation : IMod, IModDataPhase
     DigSound _sound = null!;
     CaveSound _caveSound = null!;
     FloorView _floors = null!;
+    WorldSnapshot _snapshot = null!;
+    Func<int, bool>? _hallShare;
+    Action<Vector3>? _splash;
     volatile DigWork? _digWork; // the one of the loaded world
     volatile DigLayouts? _layout;
     DigActivity? _activity;
@@ -515,13 +518,13 @@ public sealed class Excavation : IMod, IModDataPhase
     {
         // The game stops calling this for good once it throws: what depends on the insides of the game goes on its own, so aiming stays when it is gone.
         if (frame.TitleOpen || frame.BuildModeActive || frame.PhotoModeActive) DigMode.SetActive(false);
-        var snapshot = frame.Snapshot;
+        var snapshot = _snapshot = frame.Snapshot;
         if (frame.TitleOpen || snapshot.Extra<DigLayouts>() is not { } layout)
         {
-            Hooks.Run("light of towns", () => TownLight.Hide(_c));
-            Hooks.Run("floors between rooms", () => _floors.Frame(frame, null));
-            Hooks.Run("digging sounds", _sound.Stop);
-            Hooks.Run("cave sounds", _caveSound.Stop);
+            Hooks.RunWith("light of towns", this, static self => TownLight.Hide(self._c));
+            Hooks.RunWith("floors between rooms", (Self: this, Frame: frame), static s => s.Self._floors.Frame(s.Frame, null));
+            Hooks.RunWith("digging sounds", this, static self => self._sound.Stop());
+            Hooks.RunWith("cave sounds", this, static self => self._caveSound.Stop());
             _layout = null;
             _target = null;
             Hologram.Figures = [];
@@ -536,29 +539,30 @@ public sealed class Excavation : IMod, IModDataPhase
         }
 
         (_layout, _activity, _options, _faction) = (layout, snapshot.Extra<DigActivity>(), snapshot.Extra<DigOptions>(), snapshot.Viewer.Faction);
-        Hooks.Run("halls around buildings", () =>
+        Hooks.RunWith("halls around buildings", (Self: this, Frame: frame), static s =>
         {
-            Halls.Friends(owner => Share(snapshot, owner));
-            Halls.Standing(snapshot, frame.WorldNumber);
+            Halls.Friends(s.Self._hallShare ??= s.Self.ShareForHalls);
+            Halls.Standing(s.Self._snapshot, s.Frame.WorldNumber);
         });
-        Hooks.Run("the land around caves", () => CaveView.Follow(snapshot, layout.Digs, layout.Caves));
-        Hooks.Run("floors between rooms", () => _floors.Frame(frame, layout));
+        Hooks.RunWith("the land around caves", this, static self => CaveView.Follow(self._snapshot, self._layout!.Digs, self._layout.Caves));
+        Hooks.RunWith("floors between rooms", (Self: this, Frame: frame), static s => s.Self._floors.Frame(s.Frame, s.Self._layout));
         DigMode.Breaching = _options?.Breaching == true;
-        Hooks.Run("buildings set into the rock", () => Fused.Allowed = _options?.Slopes != false);
+        Hooks.RunWith("buildings set into the rock", this, static self => Fused.Allowed = self._options?.Slopes != false);
         if (!DigMode.Breaching && DigMode.Tool == Tool.Reinforce) DigMode.Tool = Tool.Enter;
         DigMode.Hosting = snapshot.Viewer is { SeatId: 0, Faction: >= 0 };
-        DigMode.Offer = Hooks.Run<string?>(Giving, null, () => OfferTo(snapshot) is { } offer ? $"{FactionName(frame, offer.From)} offers you a base: {Handover.Contents(offer.Digs, offer.Buildings)}" : null);
+        DigMode.Offer = Hooks.RunWith<(Excavation Self, ModFrame Frame), string?>(Giving, (this, frame), null, static s =>
+            OfferTo(s.Self._snapshot) is { } offer ? $"{FactionName(s.Frame, offer.From)} offers you a base: {Handover.Contents(offer.Digs, offer.Buildings)}" : null);
         _enemies.Clear();
         foreach (var t in snapshot.Treaties)
             if (t.Treaty == FactionTreaty.War && (t.First == _faction || t.Second == _faction)) _enemies.Add(t.First == _faction ? t.Second : t.First);
-        Hooks.Run("drawing of caves", () =>
+        Hooks.RunWith("drawing of caves", (Self: this, Frame: frame), static s =>
         {
-            CaveView.Darkness = _settings.Darkness;
-            if (!frame.Paused) CaveView.Flow((float)frame.Seconds);
-            CaveView.Draw(layout.Digs, layout.Caves);
+            CaveView.Darkness = s.Self._settings.Darkness;
+            if (!s.Frame.Paused) CaveView.Flow((float)s.Frame.Seconds);
+            CaveView.Draw(s.Self._layout!.Digs, s.Self._layout.Caves);
         });
-        Hooks.Run("light of towns", () => TownLight.Frame(_c, layout.Caves, frame.CameraTarget));
-        Hooks.Run("cave sounds", () => _caveSound.Frame(frame, _settings.CaveSound, layout.Caves, at => _c.PlayEffect("50920-Newwworld.mod", at)));
+        Hooks.RunWith("light of towns", (Self: this, Frame: frame), static s => TownLight.Frame(s.Self._c, s.Self._layout!.Caves, s.Frame.CameraTarget));
+        Hooks.RunWith("cave sounds", (Self: this, Frame: frame), static s => s.Self._caveSound.Frame(s.Frame, s.Self._settings.CaveSound, s.Self._layout!.Caves, s.Self._splash ??= s.Self.PlaySplash));
         if (_activity is { } activity)
         {
             bool residentsChanged = _residentActivity is null || !ReferenceEquals(_residentLayout, layout)
@@ -569,14 +573,14 @@ public sealed class Excavation : IMod, IModDataPhase
                 _residents = activity.Residents.Where(x => caves.ContainsKey(x.Value)).ToDictionary(x => x.Key, x => caves[x.Value]);
                 (_residentActivity, _residentLayout) = (activity, layout);
             }
-            Hooks.Run("digging sounds", () => _sound.Frame(frame, Math.Min(_settings.Sound, _options?.Sound ?? 1), activity.Workers, _residents));
+            Hooks.RunWith("digging sounds", (Self: this, Frame: frame), static s => s.Self._sound.Frame(s.Frame, Math.Min(s.Self._settings.Sound, s.Self._options?.Sound ?? 1), s.Self._activity!.Workers, s.Self._residents));
             if (activity.Diggers.Contains(_faction)) Hooks.Run("digging guide", Guide.Introduce);
         }
 
         _figures.Clear();
-        Hooks.Run("drawing of plans", () => DrawPlans(frame, _figures));
-        if (DigMode.Active) Hooks.Run("aim", () => AimAndPlace(frame, _figures));
-        else Hooks.Run("halls around buildings", () => DrawHall(_figures));
+        Hooks.RunWith("drawing of plans", (Self: this, Frame: frame), static s => s.Self.DrawPlans(s.Frame, s.Self._figures));
+        if (DigMode.Active) Hooks.RunWith("aim", (Self: this, Frame: frame), static s => s.Self.AimAndPlace(s.Frame, s.Self._figures));
+        else Hooks.RunWith("halls around buildings", this, static self => DrawHall(self._figures));
         if (_figures.Count == 0) Hologram.Figures = [];
         else
         {
@@ -586,6 +590,9 @@ public sealed class Excavation : IMod, IModDataPhase
         }
         Warn(frame);
     }
+
+    bool ShareForHalls(int owner) => Share(_snapshot, owner);
+    void PlaySplash(Vector3 at) => _c.PlayEffect("50920-Newwworld.mod", at);
 
     /// Tells the player what is off: at the start, and once more when something else stops later.
     void Warn(ModFrame frame)

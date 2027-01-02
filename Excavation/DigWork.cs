@@ -27,6 +27,7 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     internal const string CavePrefix = "cave-"; // ids of the natural caves
 
     internal Meitou.Simulation.Population.PopulationData? _data;
+    Func<int, bool>? _waitsForTown;
     internal readonly List<Dig> _digs = [];
     internal IReadOnlyList<Dig> Digs => _digs;
     internal float Retake => settings.Retake;
@@ -535,11 +536,14 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
     public void SlowWorld(World world)
     {
         if (Kept.Asleep) return;
-        Hooks.Run("gates", () => HoldGates(world));
+        Hooks.RunWith("gates", (Self: this, World: world), static s => s.Self.HoldGates(s.World));
         Migrate(world);
         LiveInCaves(world);
         DigOn(world);
     }
+
+    (int Cell, Cave? Cave)? FindNewCave(World world, Meitou.Simulation.Population.PopulationData data) =>
+        _scatterer.Find(world, data, _cells, _redone, Settled(world), _waitsForTown ??= WaitsForTown);
 
     /// New caves, and what goes on in all of them. Each part stops alone when the game lacks something it needs: the digs go on without it.
     void LiveInCaves(World world)
@@ -550,9 +554,10 @@ public sealed partial class DigWork(string mod, DigSettings settings, ModTerrain
         if (_cleaning is { } faction)
         {
             _cleaning = null;
-            Hooks.Run("closing the caves", () => Clean(world, faction));
+            Hooks.RunWith("closing the caves", (Self: this, World: world, Faction: faction), static s => s.Self.Clean(s.World, s.Faction));
         }
-        if (!_cavesDisabled && _data is { } data && Hooks.Run("new caves", null, () => _scatterer.Find(world, data, _cells, _redone, Settled(world), WaitsForTown)) is { } cell)
+        if (!_cavesDisabled && _data is { } data
+            && Hooks.RunWith("new caves", (Self: this, World: world, Data: data), null, static s => s.Self.FindNewCave(s.World, s.Data)) is { } cell)
         {
             _cells.Add(cell.Cell);
             if (cell.Cave is { } fresh && !Occupied(world, fresh) && world.Terrain.Patches.Count < WorldTerrain.MaxPatches

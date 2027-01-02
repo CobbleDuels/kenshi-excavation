@@ -180,8 +180,10 @@ static class Indoors
     {
         var roofed = new Dictionary<(int, int), Spot>();
         var open = new HashSet<(int, int)>();
-        var (c0, r0) = Cell(cave.Origin.X - cave.Reach, cave.Origin.Z - cave.Reach);
-        var (c1, r1) = Cell(cave.Origin.X + cave.Reach, cave.Origin.Z + cave.Reach);
+        // The cave's own box holds every point that can be under its rock; the square of its half-diagonal is much larger for long caves.
+        var (min, max) = cave.Bounds;
+        var (c0, r0) = Cell(min.X - Step, min.Y - Step);
+        var (c1, r1) = Cell(max.X + Step, max.Y + Step);
         for (int row = Math.Min(r0, r1); row <= Math.Max(r0, r1); row++)
             for (int column = Math.Min(c0, c1); column <= Math.Max(c0, c1); column++)
             {

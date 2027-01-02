@@ -45,6 +45,8 @@ static class RegressionTests
         ("regression: cave claim sees owner edits", CaveClaimOwnerEdit),
         ("regression: cave claim sees moved buildings", CaveClaimMove),
         ("regression: indoors lookup pair is atomic", IndoorsPairAtomic),
+        ("regression: settled caves cache follows hidden towns and caves", SettledCacheFollowsHidden),
+        ("regression: cave survey bounds cover every sampled roof cell", SurveyBounds),
         ("regression: town mouth floor uses town kind", TownMouthFloor),
     ];
 
@@ -858,6 +860,81 @@ static class RegressionTests
             }
         });
         Check.Equal(0, mismatches, "parallel TryGetMap returned a torn sight/map pair");
+    }
+
+    #endregion
+
+    #region Hot-path caches and survey bounds
+
+    static (int Column, int Row) SampleCell(float x, float z)
+    {
+        var (column, row) = WorldLayout.ToSample(x, z);
+        return ((int)Math.Round(column), (int)Math.Round(row));
+    }
+
+    static void SettledCacheFollowsHidden(Game game)
+    {
+        using var world = game.NewWorld();
+        var work = world.SystemOf<DigWork>()!;
+        var places = world.SystemOf<TownPlaces>()!;
+        var cave = game.FindCave(world, CaveKind.Empty, 7000001);
+        var town = game.FindCave(world, CaveKind.Town, 5000001, c => c.Chambered);
+        work.Caves = [cave];
+        places._places.Add(5, new(5, 1, town.Mouth) { Hidden = town, Ready = true });
+        Set(places, "_hidden", 1);
+        Set(places, "_hiddenVersion", (int)Get(places, "_hiddenVersion")! + 1);
+
+        var combined = work.Settled(world);
+        Check.Equal(2, combined.Length, "settled caves with one hidden town");
+        Check.True(ReferenceEquals(cave, combined[0]) && ReferenceEquals(town, combined[1]), "settled order: world caves then hidden towns");
+        Check.True(ReferenceEquals(combined, work.Settled(world)), "settled array should be reused while caves and hidden towns stay the same");
+
+        places._places[5].Hidden = null;
+        Set(places, "_hidden", 0);
+        Set(places, "_hiddenVersion", (int)Get(places, "_hiddenVersion")! + 1);
+        var opened = work.Settled(world);
+        Check.Equal(1, opened.Length, "settled caves after the hidden town opens");
+        Check.True(ReferenceEquals(cave, opened[0]), "opened town should no longer be listed as hidden");
+
+        places._places[5].Hidden = town;
+        Set(places, "_hidden", 1);
+        Set(places, "_hiddenVersion", (int)Get(places, "_hiddenVersion")! + 1);
+        var extra = new Cave("extra", 4242,
+            [new Segment(new Vector2(0, 0), new Vector2(200, 0), 100, 100, 40, 40, 30, 30)],
+            new Vector2(0, 0), new Vector2(1, 0), 20);
+        work.Caves = [cave, extra];
+        var grown = work.Settled(world);
+        Check.Equal(3, grown.Length, "settled caves after the world cave array grew");
+        Check.True(ReferenceEquals(extra, grown[1]) && ReferenceEquals(town, grown[2]), "grown settled array should follow the new caves");
+        Check.True(!ReferenceEquals(combined, grown), "settled array must be rebuilt when the world caves change");
+    }
+
+    static void SurveyBounds(Game game)
+    {
+        using var world = game.NewWorld();
+        var cases = new[]
+        {
+            game.FindCave(world, CaveKind.Empty, 7000001),
+            game.FindCave(world, CaveKind.Ruin, 7000002),
+            game.FindCave(world, CaveKind.Town, 5000001, c => c.Chambered),
+        };
+        float step = WorldLayout.SampleSpacing;
+        foreach (var cave in cases)
+        {
+            var (min, max) = cave.Bounds;
+            var (c0, r0) = SampleCell(min.X - step, min.Y - step);
+            var (c1, r1) = SampleCell(max.X + step, max.Y + step);
+            var (oldC0, oldR0) = SampleCell(cave.Origin.X - cave.Reach, cave.Origin.Z - cave.Reach);
+            var (oldC1, oldR1) = SampleCell(cave.Origin.X + cave.Reach, cave.Origin.Z + cave.Reach);
+            for (int row = Math.Min(oldR0, oldR1); row <= Math.Max(oldR0, oldR1); row++)
+                for (int column = Math.Min(oldC0, oldC1); column <= Math.Max(oldC0, oldC1); column++)
+                {
+                    if (column >= Math.Min(c0, c1) && column <= Math.Max(c0, c1) && row >= Math.Min(r0, r1) && row <= Math.Max(r0, r1)) continue;
+                    var (x, z) = WorldLayout.FromSample(column, row);
+                    float clearance = cave.Clearance((float)x, (float)z);
+                    Check.True(clearance < -step, $"{cave.Id}: sample ({column}, {row}) outside the cave AABB is inside its survey square (clearance {clearance:0.0})");
+                }
+        }
     }
 
     #endregion

@@ -79,6 +79,27 @@ static class Hooks
         }
     }
 
+    /// Runs <paramref name="run"/> with <paramref name="state"/>: hot frame and tick paths pass their locals in a tuple and a static
+    /// lambda, which the compiler caches, instead of allocating a closure and a delegate on every call.
+    public static void RunWith<TState>(string name, TState state, Action<TState> run)
+    {
+        if (!s_stopped.IsEmpty && s_stopped.ContainsKey(name)) return;
+        try { run(state); }
+        catch (Exception e) when (IsGone(e)) { Stop(name, e); }
+    }
+
+    /// The same for a part that answers something.
+    public static T RunWith<TState, T>(string name, TState state, T without, Func<TState, T> run)
+    {
+        if (!s_stopped.IsEmpty && s_stopped.ContainsKey(name)) return without;
+        try { return run(state); }
+        catch (Exception e) when (IsGone(e))
+        {
+            Stop(name, e);
+            return without;
+        }
+    }
+
     static readonly ConcurrentDictionary<string, bool> s_own = new();
 
     /// Asks the game, and once the game no longer has that, does it the mod's own way. Nothing is lost then, so only the log says it.
